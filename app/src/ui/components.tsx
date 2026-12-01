@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useRef } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef } from 'react';
 import type { ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import dialogPolyfill from 'dialog-polyfill';
@@ -16,8 +16,27 @@ export const clock = (time: number | undefined | null) =>
 export const stamp = (time: number | undefined | null) =>
   time ? new Intl.DateTimeFormat('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false }).format(time) : '—';
 
+export function BackLink({ to, className = 'iconbtn', size = 18 }: { to: string; className?: string; size?: number }) {
+  return <Link className={className} to={to} aria-label="返回" data-page-back><Icon name="back" size={size} /></Link>;
+}
+
+export function useIosEdgeBack() {
+  useEffect(() => {
+    if (Capacitor.getPlatform() !== 'ios') return;
+    const back = () => {
+      if (document.hidden || document.querySelector('dialog[open]')) return;
+      const links = Array.from(document.querySelectorAll<HTMLAnchorElement>('a[data-page-back]')).filter(link =>
+        !link.closest('[hidden], [inert], [aria-hidden="true"]') && link.getClientRects().length > 0
+        && getComputedStyle(link).visibility === 'visible');
+      if (links.length === 1) links[0].click();
+    };
+    window.addEventListener('leapmore:edgeback', back);
+    return () => window.removeEventListener('leapmore:edgeback', back);
+  }, []);
+}
+
 export function AppBar({ title, back, leading, sub, action, className = '' }: { title: ReactNode; back?: string; leading?: ReactNode; sub?: ReactNode; action?: ReactNode; className?: string }) {
-  const backButton = back && <Link className="iconbtn" to={back} aria-label="返回"><Icon name="back" size={18} /></Link>;
+  const backButton = back && <BackLink to={back} />;
   return <header className={'appbar ' + className}>
     {leading ? <div className="appbar-leading">{backButton}{leading}</div> : backButton}
     <div className="grow"><div className="title">{title}</div>{sub && <div className="sub">{sub}</div>}</div>{action}

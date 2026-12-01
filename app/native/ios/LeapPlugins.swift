@@ -7,7 +7,7 @@ import Security
 import UIKit
 import WidgetKit
 
-final class LeapBridgeViewController: CAPBridgeViewController {
+final class LeapBridgeViewController: CAPBridgeViewController, UIGestureRecognizerDelegate {
     override var supportedInterfaceOrientations: UIInterfaceOrientationMask { .portrait }
     override var preferredInterfaceOrientationForPresentation: UIInterfaceOrientation { .portrait }
     @available(iOS 26.0, *)
@@ -21,6 +21,25 @@ final class LeapBridgeViewController: CAPBridgeViewController {
         bridge?.registerPluginInstance(LeapCheckInPlugin())
         bridge?.registerPluginInstance(LeapRecorderPlugin())
         if #available(iOS 26.0, *) { bridge?.registerPluginInstance(LeapTripPlugin()) }
+
+        let edgeBack = UIScreenEdgePanGestureRecognizer(target: self, action: #selector(handleEdgeBack(_:)))
+        edgeBack.edges = .left
+        edgeBack.maximumNumberOfTouches = 1
+        edgeBack.delegate = self
+        webView?.addGestureRecognizer(edgeBack)
+    }
+
+    func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        guard presentedViewController == nil, let pan = gestureRecognizer as? UIScreenEdgePanGestureRecognizer else { return false }
+        let velocity = pan.velocity(in: pan.view)
+        return velocity.x > abs(velocity.y)
+    }
+
+    @objc private func handleEdgeBack(_ gesture: UIScreenEdgePanGestureRecognizer) {
+        guard gesture.state == .ended, presentedViewController == nil else { return }
+        let translation = gesture.translation(in: gesture.view)
+        guard translation.x >= 72, translation.x > abs(translation.y) else { return }
+        bridge?.triggerWindowJSEvent(eventName: "leapmore:edgeback")
     }
 }
 
