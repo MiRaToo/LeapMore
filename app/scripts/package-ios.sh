@@ -12,7 +12,7 @@ xcodebuild -project "$project/App.xcodeproj" -scheme App -configuration Release 
 app="$work/Payload/App.app"
 widget="$app/PlugIns/LeapWidget.appex"
 mkdir -p "$work/Payload"
-ditto "$work/build/Build/Products/Release-iphoneos/App.app" "$app"
+ditto --norsrc "$work/build/Build/Products/Release-iphoneos/App.app" "$app"
 plist=/usr/libexec/PlistBuddy
 version=$(node -p "require('./package.json').version")
 for bundle in "$app" "$widget"; do
@@ -43,8 +43,17 @@ for bundle in "$app" "$widget"; do
   test "$("$plist" -c 'Print :com.apple.security.application-groups:0' "$work/entitlements.plist")" = group.com.leapmore.app
 done
 name="LeapMore-v$version-ios.ipa"
-ditto -c -k --keepParent "$work/Payload" "$work/$name"
-unzip -tq "$work/$name"
+# AppleDouble sidecars such as Payload/._App.app are mistaken for apps by sideloaders.
+ditto -c -k --norsrc --keepParent "$work/Payload" "$work/$name"
+unzip -Z1 "$work/$name" | awk '
+  !/^Payload\/($|App\.app\/)/ || /(^|\/)\._/ || /(^|\/)(__MACOSX|\.DS_Store)(\/|$)/ {
+    print "Unexpected IPA entry: " $0 > "/dev/stderr"
+    invalid = 1
+  }
+  END { exit invalid }
+'
+unzip -q "$work/$name" -d "$work/verify"
+codesign --verify --deep --strict "$work/verify/Payload/App.app"
 mkdir -p ios/build
 mv "$work/$name" "ios/build/$name"
 echo "ios/build/$name"
