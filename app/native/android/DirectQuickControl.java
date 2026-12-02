@@ -19,6 +19,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.HashSet;
 import java.util.Locale;
 import java.util.Set;
+import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import javax.net.ssl.HttpsURLConnection;
 
@@ -26,33 +27,45 @@ import javax.net.ssl.HttpsURLConnection;
 final class DirectQuickControl {
     private static final Set<String> vehiclesInFlight = new HashSet<>();
     private final Context context;
-    private final VehicleTile.Action action;
+    private final String action, widgetSlot;
     private final String targetId, vehicleKey, approval;
     private String enteredPin;
-    private final Consumer<String> notify;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final long deadline = SystemClock.elapsedRealtime() + 30000;
     private final Runnable timeout = () -> complete("操作超时，请查看车况", "");
     private WebView runtime;
     private volatile boolean finished;
 
-    private DirectQuickControl(Context context, VehicleTile.Action action, String targetId, String vehicleKey, String approval, String pin, Consumer<String> notify) {
+    private final BiConsumer<String, String> result;
+
+    private DirectQuickControl(Context context, String action, String widgetSlot, String targetId, String vehicleKey, String approval, String pin,
+                               BiConsumer<String, String> result) {
         this.context = context.getApplicationContext();
         this.action = action;
+        this.widgetSlot = widgetSlot;
         this.targetId = targetId;
         this.vehicleKey = vehicleKey;
         this.approval = approval;
         this.enteredPin = pin;
-        this.notify = notify;
+        this.result = result;
     }
 
     static void run(Context context, VehicleTile.Action action, String id, String approval, String pin, Consumer<String> notify) {
+        run(context, action.key, null, id, approval, pin, (message, effect) -> notify.accept(message));
+    }
+
+    static void runWidget(Context context, String action, String slot, String id, BiConsumer<String, String> notify) {
+        run(context, action, slot, id, "", "", notify);
+    }
+
+    private static void run(Context context, String action, String slot, String id, String approval, String pin,
+                            BiConsumer<String, String> notify) {
         try {
             JSONArray key = new JSONArray(id);
             String vehicle = new JSONArray().put(key.getString(0)).put(key.getString(2)).toString();
-            if (!vehiclesInFlight.add(vehicle)) { notify.accept("该车正在执行操作"); return; }
-            new DirectQuickControl(context, action, id, vehicle, approval, pin, notify).start();
-        } catch (Exception ignored) { notify.accept("绑定的车辆无效"); }
+            if (!vehiclesInFlight.add(vehicle)) { notify.accept("该车正在执行操作", ""); return; }
+            new DirectQuickControl(context, action, slot, id, vehicle, approval, pin, notify).start();
+        } catch (Exception ignored) { notify.accept("绑定的车辆无效", ""); }
     }
 
     private static String read(InputStream source) throws Exception {
@@ -79,7 +92,7 @@ final class DirectQuickControl {
             runtime.setWebViewClient(new WebViewClient() {
                 @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) { return true; }
                 @Override public void onPageFinished(WebView view, String url) {
-                    if (!finished) view.evaluateJavascript(script + "\n;LeapDirect.run(" + JSONObject.quote(action.key) + "," + JSONObject.quote(targetId) + "," + JSONObject.quote(approval) + ");", null);
+                    if (!finished) view.evaluateJavascript(script + "\n;LeapDirect.run(" + JSONObject.quote(action) + "," + JSONObject.quote(targetId) + "," + JSONObject.quote(approval) + ");", null);
                 }
             });
             main.postDelayed(timeout, 30000);
@@ -90,7 +103,11 @@ final class DirectQuickControl {
     private JSONObject current() {
         if (finished || SystemClock.elapsedRealtime() >= deadline) return null;
         try {
-            JSONObject entry = new JSONObject(LeapWidgetPlugin.storage(context).getString("tiles", "{}")).optJSONObject(action.key);
+            if (widgetSlot != null) {
+                if (!WidgetDirectReceiver.canRun(context, widgetSlot, action, targetId)) return null;
+                return new JSONObject().put("id", targetId).put("preset", false).put("widgetAction", action);
+            }
+            JSONObject entry = new JSONObject(LeapWidgetPlugin.storage(context).getString("tiles", "{}")).optJSONObject(action);
             return entry != null && targetId.equals(entry.optString("id")) ? entry : null;
         } catch (Exception ignored) { return null; }
     }
@@ -99,7 +116,8 @@ final class DirectQuickControl {
         @JavascriptInterface public String enteredPin() { return current() == null ? "" : enteredPin; }
         @JavascriptInterface public String input() { JSONObject entry = current(); return entry == null ? "" : entry.toString(); }
         @JavascriptInterface public String vault(String key) {
-            if (current() == null || !("leapmotor-session".equals(key) || key.matches("remote-control:(mode|pin):[0-9a-f]{64}"))) return null;
+            String pattern = widgetSlot == null ? "remote-control:(mode|pin):[0-9a-f]{64}" : "widget-control:pin:[0-9a-f]{64}";
+            if (current() == null || !("leapmotor-session".equals(key) || key.matches(pattern))) return null;
             try { return LeapVaultPlugin.stored(context, key); } catch (Exception ignored) { return null; }
         }
         @JavascriptInterface public String credentials(String account,String device) {
@@ -148,7 +166,7 @@ final class DirectQuickControl {
 
     private void complete(String message, String effect) {
         if (finished) return;
-        if (!effect.isEmpty() && current() != null) {
+        if (widgetSlot == null && !effect.isEmpty() && current() != null) {
             try {
                 SharedPreferences store = LeapWidgetPlugin.storage(context);
                 JSONArray effects = new JSONArray(store.getString("quick-demo", "[]"));
@@ -162,6 +180,6 @@ final class DirectQuickControl {
         main.removeCallbacks(timeout);
         vehiclesInFlight.remove(vehicleKey);
         if (runtime != null) { runtime.removeJavascriptInterface("QuickHost"); runtime.destroy(); }
-        notify.accept(message);
+        result.accept(message, effect);
     }
 }

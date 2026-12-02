@@ -145,6 +145,16 @@ html[data-theme] .home .hero { background-image: none; }
 .name-chev { display: inline-flex; align-items: center; justify-content: center; color: inherit; }
 .hero-title .name-input { font-size: inherit; }
 .hero-lock .pending-lock { margin-top: 6px; }
+.hero-sentry { --sentry-ink: #8f1e29; margin-bottom: 4px; }
+html[data-theme="dark"] .hero-sentry { --sentry-ink: #ffa3a8; }
+.sentry-indicator {
+  display: inline-flex; align-items: center; gap: 5px; flex: none; color: var(--sentry-ink);
+  font-size: 11px; line-height: 1.25; font-weight: 670; white-space: nowrap;
+}
+.sentry-indicator::before {
+  content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor;
+  box-shadow: 0 0 0 2px color-mix(in srgb, currentColor 16%, transparent);
+}
 .hero-lock .lock-open-status { color: #a44955; }
 html[data-theme="dark"] .hero-lock .lock-open-status { color: #f5a0aa; }
 button.vcard { appearance: none; font: inherit; text-align: left; color: inherit; }
@@ -953,6 +963,10 @@ html[data-theme="dark"] .cabin-stage::before { opacity: .9; }
 .climate-bar .iconbtn { width: 44px; height: 44px; }
 .climate-inside { display: inline-flex; align-items: baseline; gap: 2px; font-size: 23px; font-weight: 500; line-height: 1; }
 .climate-inside small { font-size: 16px; }
+.climate-readings { display: flex; align-items: flex-start; gap: clamp(8px, 3vw, 16px); }
+.climate-readings > span { min-width: 0; }
+.climate-readings .sub { display: block; max-width: 92px; overflow: hidden; text-overflow: ellipsis; }
+.climate-weather { border-inline-start: 1px solid var(--line); padding-inline-start: clamp(8px, 3vw, 16px); }
 .climate-schedule { justify-self: end; min-height: 44px; padding: 0 5px; color: var(--text); font: inherit; font-size: 13px; background: none; border: 0; }
 .climate-scroll-content { display: flex; flex-direction: column; min-height: 100%; }
 .climate-page.page { display: flex; flex: 1 0 auto; flex-direction: column; min-height: 0; padding: 0; gap: 0; }

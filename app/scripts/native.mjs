@@ -126,6 +126,8 @@ if (platform === 'android') {
     }
     if (!xml.includes('WidgetControlActivity')) xml = xml.replace('</application>', `        <activity android:name=".WidgetControlActivity" android:exported="false" android:excludeFromRecents="true"
             android:taskAffinity="\${applicationId}.widget" android:theme="@style/Leap.WidgetControl" android:windowSoftInputMode="adjustResize" />\n    </application>`);
+    if (!xml.includes('WidgetDirectReceiver')) xml = xml.replace('</application>',
+      '        <receiver android:name=".WidgetDirectReceiver" android:exported="false" />\n    </application>');
     if (!xml.includes('LeapWidget$Small')) xml = xml.replace('</application>', ['Small', 'Medium', 'Large'].map((size, i) =>
       `        <receiver android:name=".LeapWidget$${size}" android:label="LeapMore ${['2×2','4×2','4×4'][i]}" android:exported="false">
             <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
@@ -148,10 +150,11 @@ if (platform === 'android') {
   const hionic = 'node_modules/hionic/bin/hcap';
   if (!existsSync('openharmony/entry')) js(hionic, 'platform', 'add', 'openharmony');
   // hcap overlays dist on its native bridge. Replace the Vite asset directories to drop stale bundles and demo models.
-  for (const folder of ['assets', 'viewer', 'car3d-demo']) {
+  for (const folder of ['assets', 'viewer', 'car3d-demo', 'native']) {
     rmSync('openharmony/entry/src/main/resources/rawfile/www/' + folder, { recursive: true, force: true });
   }
   js(hionic, 'copy', 'openharmony');
+  js('scripts/quick-worker.mjs', platform);
   js('scripts/widget-assets.mjs', 'harmony');
   js('scripts/harmony-project.mjs');
 }

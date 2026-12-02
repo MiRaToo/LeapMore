@@ -1,14 +1,43 @@
-import { CloudSessionExpired, LiveVehicleClient, exchangeCarToken } from '../../src/data/cloud/LiveClient';
+import { CloudSessionExpired, LiveVehicleClient, renewVehicleCredentials, vehicleCredentialsRejected } from '../../src/data/cloud/LiveClient';
 import type { LiveVehicles } from '../../src/data/cloud/LiveClient';
 import { CloudRateLimited, VehiclePolling } from '../../src/data/cloud/polling';
 import { cloudFrame, RepeatedReportParking } from '../../src/data/cloud/records';
 
-// The recording host exposes only HTTP and the result callback. No control or password bridge is installed.
+// The sampler can replace only its bound session and never receives an operation password.
 export function tripSampler(credentials: string, account: string, id: string, vin: string) {
-  const session = JSON.parse(credentials) as LiveVehicles;
-  let car = session.car;
-  let client = new LiveVehicleClient(car, session.account, session.deviceId);
+  let original = credentials;
+  let session = JSON.parse(credentials) as LiveVehicles;
+  const device = session.deviceId;
+  let pendingSave = false;
+  let client = new LiveVehicleClient(session.car, session.account, device);
   let checkedAt = 0, mayLocate = false;
+  function save(part: Partial<LiveVehicles>) {
+    const next = { ...session, ...part };
+    const encoded = JSON.stringify(next);
+    const stored = QuickHost.tripSession?.(original, encoded);
+    pendingSave = stored === ''; // The keychain may be locked during a background sample.
+    if (stored) original = stored;
+    session = stored && stored !== encoded ? JSON.parse(stored) as LiveVehicles : next;
+    if (session.account.userId !== account || session.deviceId !== device) throw new CloudSessionExpired();
+    if (session !== next || part.car) {
+      client = new LiveVehicleClient(session.car, session.account, device);
+      checkedAt = 0;
+    }
+    return session === next;
+  }
+  async function renew() {
+    const car = await renewVehicleCredentials(session.account, device, async next => save({ account: next }));
+    if (car) save({ car });
+  }
+  async function read(afterCredentialRenewal = false) {
+    if (Date.now() - checkedAt >= 60_000) {
+      const vehicle = (await client.getVehicles()).find(v => v.id === id && v.vin.toUpperCase() === vin.toUpperCase());
+      if (!vehicle || vehicle.shared && !vehicle.grants?.mileage) return null;
+      mayLocate = !vehicle.shared || !!vehicle.grants?.location;
+      checkedAt = Date.now();
+    }
+    return client.getState(id, 6000, afterCredentialRenewal);
+  }
   const polling = new VehiclePolling();
   const startedAt = Date.now();
   const parking = new RepeatedReportParking();
@@ -16,21 +45,14 @@ export function tripSampler(credentials: string, account: string, id: string, vi
     const finish = (result: object) => QuickHost.finish('', JSON.stringify(result));
     try {
       if (account !== session.account.userId || !vin || !id) throw new CloudSessionExpired();
-      if (car.expiresAt <= Date.now() + 30_000) {
-        if (session.account.expiresAt <= Date.now() + 30_000) throw new CloudSessionExpired();
-        car = await exchangeCarToken(session.account, session.deviceId);
-        client = new LiveVehicleClient(car, session.account, session.deviceId);
-        checkedAt = 0;
-      }
-      if (Date.now() - checkedAt >= 60_000) {
-        const vehicle = (await client.getVehicles()).find(v => v.id === id && v.vin.toUpperCase() === vin.toUpperCase());
-        if (!vehicle || vehicle.shared && !vehicle.grants?.mileage) {
-          finish({ interrupt: '车辆行程授权已变更' }); return;
-        }
-        mayLocate = !vehicle.shared || !!vehicle.grants?.location;
-        checkedAt = Date.now();
-      }
-      const state = await client.getState(id, 6000);
+      if (pendingSave) save({});
+      if (session.car.expiresAt <= Date.now() + 30_000) await renew();
+      const state = await read().catch(async error => {
+        if (!vehicleCredentialsRejected(error)) throw error;
+        await renew();
+        return read(true);
+      });
+      if (!state) { finish({ interrupt: '车辆行程授权已变更' }); return; }
       if (state.vehicleId !== id) { finish({ interrupt: '车辆信息不匹配' }); return; }
       polling.observe(state);
       const report = mayLocate && locationAllowed ? state : { ...state, latitude: null, longitude: null };

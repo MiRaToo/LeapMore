@@ -33,10 +33,16 @@ public class VehicleRecorderTest {
     private static final String scope = "00000000000000000000000000000001";
     private static final String vin = "TEST-RECORDER";
     private static final AtomicInteger renewals = new AtomicInteger();
+    private static final AtomicInteger exchanges = new AtomicInteger();
+    private static boolean rejectListSignature;
+    private static boolean rejectStateSignature;
+    private static boolean rejectAllSignatures, primarySignature, refuseRenewal, state401;
     private static boolean rejectExchange;
     private static boolean mileage = true;
+    private static String carType = "T03";
     private static volatile long reported;
     private static volatile int listReads;
+    private static int routeReads;
 
     @BeforeClass
     public static void interceptCloud() {
@@ -46,7 +52,7 @@ public class VehicleRecorderTest {
                 return new HttpsURLConnection(url) {
                     @Override
                     public int getResponseCode() {
-                        return 200;
+                        return state401 && url.getPath().endsWith("/query") ? 401 : 200;
                     }
                     @Override
                     public OutputStream getOutputStream() {
@@ -55,7 +61,8 @@ public class VehicleRecorderTest {
                     @Override
                     public InputStream getInputStream() {
                         try {
-                            return new ByteArrayInputStream(RecorderCloud.bytes(response(url).toString()));
+                            return new ByteArrayInputStream(RecorderCloud.bytes(
+                                response(url, getRequestProperty("token")).toString()));
                         } catch (Exception e) {
                             throw new AssertionError(e);
                         }
@@ -84,30 +91,42 @@ public class VehicleRecorderTest {
             }
         });
     }
-    private static JSONObject response(URL url) throws Exception {
+    private static JSONObject response(URL url, String token) throws Exception {
         String path = url.getPath();
         if (path.endsWith("/getnewtoken")) {
             renewals.incrementAndGet();
+            if (refuseRenewal) return RecorderCloud.json("code", 45);
             return RecorderCloud.json(
                 "code", 0, "data", RecorderCloud.json("token", "renewed", "refreshToken", "rotated"));
         }
-        if (path.endsWith("/login"))
+        if (path.endsWith("/login")) {
+            exchanges.incrementAndGet();
             return rejectExchange ? RecorderCloud.json("code", 500)
                                   : RecorderCloud.json("code", 0, "data",
-                                      RecorderCloud.json("accessToken", "a.b.AQID", "signParam",
+                                      RecorderCloud.json("accessToken", "a.b.AQID", "accountId", "vehicle-user", "signParam",
                                           RecorderCloud.json("r2", "AQID", "r3", "AQID")));
+        }
         if (path.endsWith("/list")) {
             listReads++;
+            if (rejectListSignature && "old".equals(token))
+                return RecorderCloud.json("code", 302010205);
             return RecorderCloud.json("code", 0, "data",
                 RecorderCloud.json("sharedcars",
-                    new JSONArray().put(RecorderCloud.json("carId", "car", "vin", vin, "carType", "T03",
+                    new JSONArray().put(RecorderCloud.json("carId", "car", "vin", vin, "carType", carType,
                         "moduleRights", mileage ? "400" : "300"))));
         }
-        if (path.endsWith("/getCarRoute"))
+        if (path.endsWith("/getCarRoute")) {
+            routeReads++;
             return RecorderCloud.json("code", 0, "data",
                 RecorderCloud.json("vin", vin, "appRegion", "https://fixture.leapmotor.cn"));
+        }
+        if (path.endsWith("/query") && (rejectAllSignatures || rejectStateSignature && "old".equals(token)))
+            return RecorderCloud.json("code", 302010205);
         if (path.endsWith("/query") && url.getHost().equals("appgateway.leapmotor.com"))
-            return RecorderCloud.json("code", 100);
+            return RecorderCloud.json("code", primarySignature ? 302010205 : 100);
+        if (path.endsWith("/query") && carType.equals("C10"))
+            return RecorderCloud.json("code", 0, "data", RecorderCloud.json("vin", vin,
+                "signalMap", RecorderCloud.json("sts", reported, "1204", 74)));
         if (path.endsWith("/query") && url.getHost().equals("fixture.leapmotor.cn"))
             return RecorderCloud.json("code", 0, "data",
                 RecorderCloud.json("vin", vin, "collectTimeMs", reported, "signal",
@@ -183,6 +202,111 @@ public class VehicleRecorderTest {
             assertEquals(1, renewals.get());
         } finally {
             threads.shutdownNow();
+        }
+    }
+
+    @Test
+    public void signatureRejectionRenewsBeforeRetestingVehicleAccessOrRoute() throws Exception {
+        Context c = testContext();
+        reported = System.currentTimeMillis();
+        for (boolean listFailure : new boolean[] {true, false}) {
+            seed(c, session(false));
+            exchanges.set(0);
+            routeReads = 0;
+            rejectListSignature = listFailure;
+            rejectStateSignature = !listFailure;
+            try {
+                assertEquals(reported, new VehicleRecorderClient(c, binding()).poll().at);
+                assertEquals(1, exchanges.get());
+                assertEquals(1, routeReads);
+            } finally {
+                rejectListSignature = false;
+                rejectStateSignature = false;
+            }
+        }
+    }
+
+    @Test
+    public void repeatedSignatureRejectionStopsAfterOneRenewal() throws Exception {
+        Context c = testContext();
+        seed(c, session(false));
+        exchanges.set(0);
+        routeReads = 0;
+        rejectAllSignatures = true;
+        try {
+            new VehicleRecorderClient(c, binding()).poll();
+            fail("expected signature failure");
+        } catch (RecorderCloud.Failure expected) {
+            assertEquals("signature", expected.kind);
+            assertEquals(Integer.valueOf(302010205), expected.businessCode);
+            assertEquals(1, exchanges.get());
+            assertEquals(1, routeReads);
+        } finally {
+            rejectAllSignatures = false;
+        }
+    }
+
+    @Test
+    public void refresh45AndT03PrimaryRejectionRecoverOnTheRegionalRoute() throws Exception {
+        Context c = testContext();
+        JSONObject saved = session(false);
+        saved.getJSONObject("account").put("expiresAt", 0);
+        seed(c, saved);
+        reported = System.currentTimeMillis();
+        exchanges.set(0);
+        renewals.set(0);
+        routeReads = 0;
+        primarySignature = refuseRenewal = true;
+        try {
+            VehicleRecorderClient client = new VehicleRecorderClient(c, binding());
+            assertEquals(reported, client.poll().at);
+            assertEquals(reported, client.poll().at);
+            assertEquals(1, renewals.get());
+            assertEquals(1, exchanges.get());
+            assertEquals(1, routeReads);
+            JSONObject next = new JSONObject(LeapVaultPlugin.stored(c, "leapmotor-session"));
+            assertEquals("vehicle-user", RecorderCloud.headers(next, new JSONObject(), vin, "T03", false).getString("userId"));
+            assertEquals("account", RecorderCloud.headers(next, new JSONObject(), vin, "T03", true).getString("userId"));
+        } finally {
+            primarySignature = refuseRenewal = false;
+        }
+    }
+
+    @Test
+    public void repeatedState401LeavesRecorderAbleToReadNextPoll() throws Exception {
+        Context c = testContext();
+        seed(c, session(false));
+        reported = System.currentTimeMillis();
+        exchanges.set(0);
+        VehicleRecorderClient client = new VehicleRecorderClient(c, binding());
+        state401 = true;
+        try {
+            client.poll();
+            fail("expected state request rejection");
+        } catch (RecorderCloud.Failure e) {
+            assertEquals("vehicleAuth", e.kind);
+            assertEquals(401, e.httpStatus);
+        } finally {
+            state401 = false;
+        }
+        assertEquals(reported, client.poll().at);
+        assertEquals(1, exchanges.get());
+    }
+
+    @Test
+    public void c10CanReadRegionalStateAndReuseItsRoute() throws Exception {
+        Context c = testContext();
+        seed(c, session(false));
+        reported = System.currentTimeMillis();
+        routeReads = 0;
+        carType = "C10";
+        try {
+            VehicleRecorderClient client = new VehicleRecorderClient(c, binding());
+            assertEquals(74, client.poll().value("1204", ""), 0);
+            assertEquals(74, client.poll().value("1204", ""), 0);
+            assertEquals(1, routeReads);
+        } finally {
+            carType = "T03";
         }
     }
 

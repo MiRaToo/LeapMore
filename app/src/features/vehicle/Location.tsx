@@ -6,7 +6,7 @@ import { ControlNotice, useCommands } from './commands';
 import { useVehicleControls } from './controls';
 import { AmapView } from './AmapView';
 import { AmapKeySheet, useAmapKey } from './AmapKey';
-import { openAmapNavigation, useAmapAddress } from './amapServices';
+import { amapVehicleScope, openAmapNavigation, useAmapAddress } from './amapServices';
 import { PlaceSearchSheet } from './PlaceSearchSheet';
 import type { Favorite } from '../../data/preferences';
 import { readSetting } from '../../data/localDatabase';
@@ -64,7 +64,7 @@ export function LocationPage() {
   const point = raw && raw.coordinate !== 'unknown' ? mapPoint(raw) : null;
   const formatted = raw ? raw.lat.toFixed(m.simulated ? 4 : 6) + ', ' + raw.lon.toFixed(m.simulated ? 4 : 6) : '暂无定位';
   const updated = raw ? m.simulated ? '2 分钟前' : stamp(raw.at) : '';
-  const addressResult = useAmapAddress(m.canResolveVehicleAddress ? point : null, !m.simulated);
+  const addressResult = useAmapAddress(m.canResolveVehicleAddress ? point : null, !m.simulated, amapVehicleScope(m.profileScope, m.vehicle));
   const demoAddress = m.simulated && m.canResolveVehicleAddress && key && raw;
   const addressLabel = demoAddress ? '上海市浦东新区花木路 · 精度约 15 米' : addressResult.data;
   return <><AppBar title="车辆位置" back="/home" sub={updated ? '定位 ' + updated : undefined} /><div className="page no-nav location-page">

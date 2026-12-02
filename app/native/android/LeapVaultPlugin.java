@@ -108,7 +108,7 @@ public class LeapVaultPlugin extends Plugin {
                     call.getBoolean("checkAccount", false), call.getString("rejectedAccount", ""));
                 call.resolve(JSObject.fromJSONObject(s));
             } catch (RecorderCloud.Failure e) {
-                call.reject("车辆会话不可用", e.kind);
+                call.reject("车辆会话不可用", e.kind, e.details());
             } catch (Exception e) {
                 call.reject("暂时无法续期，请稍后重试", "transient");
             }

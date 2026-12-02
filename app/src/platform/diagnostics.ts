@@ -3,7 +3,7 @@ import { Capacitor } from '@capacitor/core';
 import { ACCOUNT_BASE, CAR_BASE, GLOBAL_HOST } from '../data/cloud/liveCrypto';
 import { requestJson } from '../data/cloud/liveHttp';
 import { attachLoginNetwork, rememberFailure } from '../data/readDiagnostics';
-import { failureFacts, failureLabels, type LoginStage } from '../data/serviceFailure';
+import { failureFacts, failureLabels, renewalStages, type LoginStage } from '../data/serviceFailure';
 import { abortCompatibility } from './abortCompatibility';
 import { nativeSettings } from './settings';
 
@@ -64,7 +64,8 @@ export async function timedCheck(action: () => Promise<{ result: string; httpSta
   try { result = await action(); }
   catch (error) {
     const { kind, ...codes } = failureFacts(error);
-    result = { result: failureLabels[kind], ...codes };
+    const stage = codes.renewalStage;
+    result = { result: (stage ? renewalStages[stage] + ' · ' : '') + failureLabels[kind], ...codes };
   }
   return { ...result, at: new Date(started).toISOString(), durationMs: Math.max(0, Date.now() - started) };
 }

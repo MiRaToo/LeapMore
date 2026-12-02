@@ -129,12 +129,13 @@ public class LeapRecordingService extends Service {
             call.reject("无法读取原生采样");
         }
     }
-    private void settle(String error) {
+    private void settle(String error) { settle(error, null); }
+    private void settle(String error, JSObject details) {
         for (PluginCall call : waiting) {
             if (error.isEmpty())
                 call.resolve(new JSObject().put("owned", true).put("report", latest));
             else
-                call.reject("原生车况查询未成功", error);
+                call.reject("原生车况查询未成功", error, details);
         }
         waiting.clear();
     }
@@ -231,19 +232,22 @@ public class LeapRecordingService extends Service {
         network.execute(() -> {
             RecordingSample sample = null;
             String issue = "";
+            JSObject details = null;
             try {
                 sample = target.poll();
             } catch (RecorderCloud.Failure e) {
                 issue = e.kind;
+                details = e.details();
             } catch (Exception e) {
                 issue = "network";
             }
             RecordingSample result = sample;
             String error = issue;
-            handler.post(() -> complete(target, result, error));
+            JSObject facts = details;
+            handler.post(() -> complete(target, result, error, facts));
         });
     }
-    private void complete(VehicleRecorderClient target, RecordingSample sample, String error) {
+    private void complete(VehicleRecorderClient target, RecordingSample sample, String error, JSObject details) {
         if (client != target || stopped || running != this)
             return;
         busy = false;
@@ -260,7 +264,7 @@ public class LeapRecordingService extends Service {
             return;
         } else {
             diagnostics.result(error, now);
-            settle(error);
+            settle(error, details);
             if (error.equals("revoked") || error.equals("binding") || error.equals("auth")) {
                 stop(this, error);
                 return;

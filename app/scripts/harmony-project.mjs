@@ -4,10 +4,12 @@ const entry = 'openharmony/entry/src/main';
 const { version, buildNumber } = JSON.parse(readFileSync('package.json', 'utf8'));
 const overlay = 'native/harmony';
 const ets = entry + '/ets';
-for (const [file, folder] of [['LeapNative.ets', 'plugins'], ['CheckIn.ets', 'plugins'], ['WidgetCard.ets', 'widget'], ['WidgetAbility.ets', 'widget']]) {
+for (const [file, folder] of [['LeapNative.ets', 'plugins'], ['CheckIn.ets', 'plugins'], ['WidgetCard.ets', 'widget'],
+  ['WidgetAbility.ets', 'widget'], ['WidgetDirect.ets', 'widget'], ['WidgetWorker.d.ts', 'widget']]) {
   mkdirSync(ets + '/' + folder, { recursive: true });
   copyFileSync(overlay + '/' + file, ets + '/' + folder + '/' + file);
 }
+copyFileSync('dist/native/WidgetWorker.js', ets + '/widget/WidgetWorker.js');
 function edit(file, edit) { writeFileSync(file, edit(readFileSync(file, 'utf8').replace(/\r\n/g, '\n'))); }
 
 edit(ets + '/pages/Index.ets', source => {
@@ -19,12 +21,13 @@ edit(ets + '/pages/Index.ets', source => {
     this.capacitorPlugins = [
       { pluginName: 'LeapAuth', pluginObject: new LeapAuth(context) },
       { pluginName: 'LeapNet', pluginObject: new LeapNet() },
-      { pluginName: 'LeapVault', pluginObject: new LeapVault() },
+      { pluginName: 'LeapVault', pluginObject: new LeapVault(context) },
       { pluginName: 'LeapWidget', pluginObject: new LeapWidget(context) }
     ];
   }`)
     .replace('cordovaPlugs:this.cordovaPlugs', 'capacitorPlugins:this.capacitorPlugins');
 });
+edit(ets + '/pages/Index.ets', source => source.replace('new LeapVault()', 'new LeapVault(context)'));
 edit(ets + '/pages/Index.ets', source => source.includes('new LeapSettings(') ? source : source
   .replace('LeapAuth, LeapNet, LeapVault, LeapWidget', 'LeapAuth, LeapNet, LeapSettings, LeapVault, LeapWidget')
   .replace("{ pluginName: 'LeapNet', pluginObject: new LeapNet() },", "{ pluginName: 'LeapNet', pluginObject: new LeapNet() },\n      { pluginName: 'LeapSettings', pluginObject: new LeapSettings(context) },"));

@@ -1,6 +1,7 @@
 import { Want } from '@kit.AbilityKit';
 import { FormExtensionAbility, formInfo, formBindingData, formProvider } from '@kit.FormKit';
 import { widgetData, widgetPrefs } from '../plugins/LeapNative';
+import { handleWidgetTap } from './WidgetDirect';
 
 export default class WidgetAbility extends FormExtensionAbility {
   onAddForm(want: Want): formBindingData.FormBindingData {
@@ -16,6 +17,9 @@ export default class WidgetAbility extends FormExtensionAbility {
   onUpdateForm(formId: string): void {
     const prefs = widgetPrefs(this.context);
     formProvider.updateForm(formId, widgetData(prefs, prefs.getSync('widget-' + formId, 2) as number, this.context.config.colorMode)).catch(() => {});
+  }
+  async onFormEvent(formId: string, message: string): Promise<void> {
+    await handleWidgetTap(this.context, formId, message);
   }
   onRemoveForm(formId: string): void {
     const prefs = widgetPrefs(this.context);

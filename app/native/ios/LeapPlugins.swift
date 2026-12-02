@@ -242,10 +242,16 @@ final class LeapAuthPlugin: CAPPlugin, CAPBridgedPlugin {
 final class LeapWidgetPlugin: CAPPlugin, CAPBridgedPlugin {
     let identifier = "LeapWidgetPlugin"
     let jsName = "LeapWidget"
-    let pluginMethods: [CAPPluginMethod] = ["update", "clear", "take", "publishQuick", "takeDemo", "openShortcuts"].map {
+    let pluginMethods: [CAPPluginMethod] = ["update", "clear", "take", "publishQuick", "takeDemo", "openShortcuts", "directAvailable"].map {
         CAPPluginMethod(name: $0, returnType: CAPPluginReturnPromise)
     }
     private let storage = LeapWidgetStorage.defaults
+
+    @objc func directAvailable(_ call: CAPPluginCall) {
+        guard #available(iOS 17.0, *) else { call.resolve(["available": false]); return }
+        guard storage != nil else { call.reject("桌面卡片共享存储不可用"); return }
+        call.resolve(["available": true])
+    }
 
     @objc func openShortcuts(_ call: CAPPluginCall) {
         DispatchQueue.main.async {

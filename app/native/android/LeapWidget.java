@@ -43,13 +43,13 @@ public abstract class LeapWidget extends AppWidgetProvider {
     static void publishPickerPreviews(Context context) {
         if (Build.VERSION.SDK_INT < 35) return;
         SharedPreferences storage = LeapWidgetPlugin.storage(context);
-        int previewVersion = 4;
+        int previewVersion = 5;
         if (storage.getInt("previewVersion", 0) == previewVersion) return;
         AppWidgetManager manager = AppWidgetManager.getInstance(context);
         int category = AppWidgetProviderInfo.WIDGET_CATEGORY_HOME_SCREEN;
         try {
             JSONObject example = new JSONObject("""
-                {"range":"195 km","soc":"42%","state":"已驻车","charging":"未插枪",
+                {"vehicleName":"C10 增程","range":"782 km","rangeLabel":"CLTC","soc":"42%","fuel":"38%","state":"已驻车","sentry":true,"charging":"未插枪",
                 "chargeStatus":"unplugged","locked":"已锁","inside":"24.0℃","odometer":"4200 km",
                 "simulated":true,"canLock":true,"canControl":true}
                 """);
@@ -68,9 +68,7 @@ public abstract class LeapWidget extends AppWidgetProvider {
     @Override
     public void onUpdate(Context context, AppWidgetManager manager, int[] ids) {
         SharedPreferences storage = LeapWidgetPlugin.storage(context);
-        JSONObject snapshot;
-        try { snapshot = new JSONObject(storage.getString("snapshot", "{}")); }
-        catch (Exception ignored) { snapshot = new JSONObject(); }
+        JSONObject snapshot = WidgetDirectReceiver.snapshot(storage);
         boolean stale = System.currentTimeMillis() - storage.getLong("at", 0) > 15 * 60_000;
         manager.updateAppWidget(ids, new Card(context, snapshot, false).render(size(), stale));
     }
@@ -83,7 +81,9 @@ public abstract class LeapWidget extends AppWidgetProvider {
         private final int ink;
         private final int muted;
         private final int accent;
-        private final int tile;
+        private final int divider;
+        private final int power;
+        private final int selected;
 
         Card(Context context, JSONObject snapshot, boolean preview) {
             this.context = context;
@@ -94,7 +94,9 @@ public abstract class LeapWidget extends AppWidgetProvider {
             ink = context.getColor(dark ? R.color.widget_ink_dark : R.color.widget_ink_light);
             muted = context.getColor(dark ? R.color.widget_muted_dark : R.color.widget_muted_light);
             accent = context.getColor(dark ? R.color.widget_accent_dark : R.color.widget_accent_light);
-            tile = context.getColor(dark ? R.color.widget_tile_dark : R.color.widget_tile_light);
+            divider = context.getColor(dark ? R.color.widget_divider_dark : R.color.widget_divider_light);
+            power = context.getColor(dark ? R.color.widget_power_dark : R.color.widget_power_light);
+            selected = context.getColor(dark ? R.color.widget_selected_dark : R.color.widget_selected_light);
         }
 
         RemoteViews render(int size, boolean stale) {
@@ -103,34 +105,44 @@ public abstract class LeapWidget extends AppWidgetProvider {
             boolean canControl = !stale && snapshot.optBoolean("canControl");
             boolean unlocked = "上锁".equals(snapshot.optString("lockAction"));
             boolean trunkOpen = snapshot.optBoolean("trunkOpen");
+            boolean sentry = !stale && snapshot.optBoolean("sentry");
+            int sentryInk = context.getColor(dark ? R.color.widget_sentry_dark : R.color.widget_sentry_light);
             String fuel = snapshot.optString("fuel");
             String soc = snapshot.optString("soc", "—");
             boolean hasVehicle = snapshot.length() > 0;
-            int rangeSize = small ? 24 : large ? 34 : 28;
+            int rangeSize = small ? 25 : large ? 49 : 35;
 
             RemoteViews view = layout(R.layout.leap_widget);
             background(view, R.id.widget_root, dark ? R.drawable.leap_widget_bg_dark : R.drawable.leap_widget_bg);
-            text(view, R.id.widget_status, !hasVehicle ? "待同步" : stale ? "缓存车况" : snapshot.optString("state"), muted);
-            visible(view, R.id.widget_status, !small || stale);
+            String feedback = stale ? "" : snapshot.optString("directFeedback");
+            text(view, R.id.widget_name, snapshot.optString("vehicleName", "LeapMore"), ink);
+            view.setTextViewTextSize(R.id.widget_name, TypedValue.COMPLEX_UNIT_SP, small ? 11 : large ? 15 : 13);
+            view.setTextViewTextSize(R.id.widget_sentry, TypedValue.COMPLEX_UNIT_SP, small ? 9 : 11);
+            view.setTextViewTextSize(R.id.widget_status, TypedValue.COMPLEX_UNIT_SP, small ? 9 : 11);
+            if (small) view.setViewPadding(R.id.widget_overview, dp(7), dp(6), dp(7), dp(5));
+            visible(view, R.id.widget_gap_header, large);
+            visible(view, R.id.widget_gap_energy, large);
+            view.setInt(R.id.widget_actions_rule, "setBackgroundColor", divider);
+            text(view, R.id.widget_status, !hasVehicle ? "待同步" : stale ? "缓存车况" :
+                feedback.isEmpty() ? snapshot.optString("state") : feedback, muted);
+            visible(view, R.id.widget_status_line, true);
+            visible(view, R.id.widget_status, !small || !sentry || !feedback.isEmpty());
+            visible(view, R.id.widget_sentry, sentry);
+            view.setTextColor(R.id.widget_sentry, sentryInk);
             text(view, R.id.widget_range, withSmallUnit(snapshot.optString("range", "— km"), " km"), ink);
             view.setTextViewTextSize(R.id.widget_range, TypedValue.COMPLEX_UNIT_SP, rangeSize);
             text(view, R.id.widget_range_label, snapshot.optString("rangeLabel", "续航"), muted);
-            text(view, R.id.widget_soc, withSmallUnit(soc, "%"), ink);
-            view.setTextViewTextSize(R.id.widget_soc, TypedValue.COMPLEX_UNIT_SP, rangeSize);
-            text(view, R.id.widget_soc_label, "电量", muted);
-            visible(view, R.id.widget_soc_group, !large);
-            visible(view, R.id.widget_brand_status, size == 4);
-            visible(view, R.id.widget_brand_large, large);
-
+            text(view, R.id.widget_soc, soc, ink);
+            view.setContentDescription(R.id.widget_soc, "电量 " + soc);
+            visible(view, R.id.widget_soc, !large);
             view.removeAllViews(R.id.widget_charge_side);
-            view.removeAllViews(R.id.widget_charge_main);
-            view.addView(size == 4 ? R.id.widget_charge_side : R.id.widget_charge_main, chargeRow(small));
+            view.addView(R.id.widget_charge_side, chargeRow(small));
             visible(view, R.id.widget_levels, large);
             visible(view, R.id.widget_metrics, large);
             view.removeAllViews(R.id.widget_levels);
             view.removeAllViews(R.id.widget_metrics);
             if (large) {
-                view.addView(R.id.widget_levels, level("电量", soc, R.drawable.leap_widget_icon_battery, accent));
+                view.addView(R.id.widget_levels, level("电量", soc, R.drawable.leap_widget_icon_battery, power));
                 if (!fuel.isEmpty()) {
                     view.addView(R.id.widget_levels, level("油量", fuel, R.drawable.leap_widget_icon_fuel, context.getColor(dark ? R.color.widget_fuel_dark : R.color.widget_fuel_light)));
                 }
@@ -161,15 +173,14 @@ public abstract class LeapWidget extends AppWidgetProvider {
             String status = snapshot.optString("chargeStatus");
             boolean charging = "charging".equals(status);
             boolean highlighted = charging || "done".equals(status);
-            int foreground = highlighted ? accent : "plugged".equals(status) ? ink : muted;
+            int foreground = highlighted ? power : muted;
             int chip = highlighted ? (dark ? R.drawable.leap_widget_chip_active_dark : R.drawable.leap_widget_chip_active)
                 : (dark ? R.drawable.leap_widget_chip_dark : R.drawable.leap_widget_chip);
             background(view, R.id.widget_chip, chip);
             icon(view, R.id.widget_icon, charging ? R.drawable.leap_widget_icon_bolt : R.drawable.leap_widget_icon_plug, foreground);
-            text(view, R.id.widget_label, snapshot.optString("charging", "状态未知"), foreground);
-            String power = snapshot.optString("power");
-            visible(view, R.id.widget_detail, !small && !power.isEmpty());
-            text(view, R.id.widget_detail, power, ink);
+            visible(view, R.id.widget_icon, !small);
+            String kw = snapshot.optString("power");
+            text(view, R.id.widget_label, kw.isEmpty() ? snapshot.optString("charging", "状态未知") : kw, foreground);
             return view;
         }
 
@@ -186,7 +197,7 @@ public abstract class LeapWidget extends AppWidgetProvider {
             Bitmap bar = Bitmap.createBitmap(400, 12, Bitmap.Config.ARGB_8888);
             Canvas canvas = new Canvas(bar);
             Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
-            paint.setColor(tile);
+            paint.setColor(divider);
             canvas.drawRoundRect(0, 0, 400, 12, 6, 6, paint);
             paint.setColor(color);
             canvas.drawRoundRect(0, 0, 400 * fraction, 12, 6, 6, paint);
@@ -204,16 +215,26 @@ public abstract class LeapWidget extends AppWidgetProvider {
 
         private RemoteViews action(String label, String key, int image, boolean enabled, boolean selected) {
             RemoteViews view = layout(R.layout.leap_widget_action);
-            int background = selected ? (dark ? R.drawable.leap_widget_active_dark : R.drawable.leap_widget_active)
-                : (dark ? R.drawable.leap_widget_action_dark : R.drawable.leap_widget_action);
-            background(view, R.id.widget_action, background);
+            view.setInt(R.id.widget_action, "setBackgroundColor", selected ? this.selected : android.graphics.Color.TRANSPARENT);
+            view.setInt(R.id.widget_action_rule, "setBackgroundColor", divider);
+            visible(view, R.id.widget_action_rule, !key.equals("lock"));
             int color = selected ? accent : ink;
             text(view, R.id.widget_label, label, color);
             icon(view, R.id.widget_icon, image, color);
             view.setFloat(R.id.widget_action, "setAlpha", enabled ? 1f : .52f);
             String vehicle = snapshot.optString("vehicle");
-            if (enabled && !preview && !vehicle.isEmpty()) view.setOnClickPendingIntent(R.id.widget_action, control(context, key, vehicle));
+            if (enabled && !preview && !vehicle.isEmpty()) {
+                JSONObject actions = snapshot.optJSONObject("directActions");
+                String direct = actions == null ? "" : actions.optString(key);
+                String target = snapshot.optString("directTarget");
+                view.setOnClickPendingIntent(R.id.widget_action, direct.isEmpty() || target.isEmpty() ?
+                    control(context, key, vehicle) : WidgetDirectReceiver.tap(context, key, direct, target));
+            }
             return view;
+        }
+
+        private int dp(int value) {
+            return Math.round(value * context.getResources().getDisplayMetrics().density);
         }
 
         private RemoteViews layout(int id) { return new RemoteViews(context.getPackageName(), id); }

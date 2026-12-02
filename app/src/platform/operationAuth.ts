@@ -8,10 +8,28 @@ export const operationAuthKey = (scope: string) => ['operation-auth', scope] as 
 export const biometricAvailabilityKey = ['system-biometrics'] as const;
 export const validOperationPin = (pin: string) => /^\d{4,6}$/.test(pin);
 
-async function keys(scope: string) {
+async function scopeId(scope: string) {
   const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(scope));
-  const id = Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, '0')).join('');
+  return Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, '0')).join('');
+}
+async function keys(scope: string) {
+  const id = await scopeId(scope);
   return { prefs: 'remote-control:mode:' + id, reuse: 'remote-control:pin:' + id, biometrics: 'remote-control-biometric:' + id };
+}
+
+async function widgetPinKey(scope: string) {
+  return 'widget-control:pin:' + await scopeId(scope);
+}
+export const widgetPinQueryKey = (scope: string) => ['widget-control-pin', scope] as const;
+export async function hasWidgetPin(scope: string): Promise<boolean> {
+  const pin = await secureGet<unknown>(await widgetPinKey(scope));
+  return typeof pin === 'string' && validOperationPin(pin);
+}
+export async function saveWidgetPin(scope: string, pin: string) {
+  await secureSet(await widgetPinKey(scope), pin);
+}
+export async function removeWidgetPin(scope: string) {
+  await secureRemove(await widgetPinKey(scope));
 }
 
 export async function operationAuth(scope: string): Promise<OperationAuth> {

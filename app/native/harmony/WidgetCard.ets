@@ -12,6 +12,7 @@ struct WidgetCard {
   @LocalStorageProp('chargeStatus') chargeStatus: string = '';
   @LocalStorageProp('state') state: string = '待同步';
   @LocalStorageProp('stale') stale: boolean = true;
+  @LocalStorageProp('sentry') sentry: boolean = false;
   @LocalStorageProp('power') power: string = '';
   @LocalStorageProp('locked') locked: string = '—';
   @LocalStorageProp('inside') inside: string = '—';
@@ -24,6 +25,12 @@ struct WidgetCard {
   @LocalStorageProp('canControl') canControl: boolean = false;
   @LocalStorageProp('canTrunk') canTrunk: boolean = false;
   @LocalStorageProp('canFind') canFind: boolean = false;
+  @LocalStorageProp('directTarget') directTarget: string = '';
+  @LocalStorageProp('directFeedback') directFeedback: string = '';
+  @LocalStorageProp('directLock') directLock: string = '';
+  @LocalStorageProp('directClimate') directClimate: string = '';
+  @LocalStorageProp('directTrunk') directTrunk: string = '';
+  @LocalStorageProp('directFind') directFind: string = '';
 
   private get small(): boolean { return this.dimension === 2; }
   private get large(): boolean { return this.dimension === 4; }
@@ -34,6 +41,7 @@ struct WidgetCard {
   private get muted(): Resource { return this.dark ? $r('app.color.widget_muted_dark') : $r('app.color.widget_muted_light'); }
   private get accent(): Resource { return this.dark ? $r('app.color.widget_accent_dark') : $r('app.color.widget_accent_light'); }
   private get selected(): Resource { return this.dark ? $r('app.color.widget_selected_dark') : $r('app.color.widget_selected_light'); }
+  private get sentryInk(): Resource { return this.dark ? $r('app.color.widget_sentry_dark') : $r('app.color.widget_sentry_light'); }
   private get chargeActive(): boolean { return this.chargeStatus === 'charging' || this.chargeStatus === 'done'; }
   private get chargeInk(): Resource { return this.chargeActive ? this.accent : this.chargeStatus === 'plugged' ? this.ink : this.muted; }
 
@@ -45,13 +53,18 @@ struct WidgetCard {
     Image(image).width(size).height(size).fillColor(tint).objectFit(ImageFit.Contain)
   }
 
-  @Builder action(label: string, key: string, image: Resource, enabled: boolean, active: boolean) {
+  @Builder action(label: string, key: string, direct: string, image: Resource, enabled: boolean, active: boolean) {
     Column({ space: 3 }) {
       this.icon(image, active ? this.accent : this.ink, 17)
       Text(label).fontSize(11).fontColor(active ? this.accent : this.ink).maxLines(1)
     }.layoutWeight(1).height(this.small ? 34 : 38).justifyContent(FlexAlign.Center)
       .borderRadius(11).backgroundColor(active ? this.selected : this.tile).opacity(enabled ? 1 : 0.52)
-      .onClick(() => { if (enabled) this.open(key); })
+      .onClick(() => {
+        if (!enabled) return;
+        if (direct && this.directTarget) postCardAction(this, { action: 'message',
+          params: { slot: key, command: direct, target: this.directTarget } });
+        else this.open(key);
+      })
   }
 
   @Builder headline(label: string, value: string, unit: string) {
@@ -72,6 +85,13 @@ struct WidgetCard {
         Text(this.charging).fontSize(10).fontColor(this.chargeInk).maxLines(1)
       }.backgroundColor(this.chargeActive ? this.selected : this.tile).borderRadius(6).padding({ left: 4, right: 4, top: 3, bottom: 3 })
       if (!this.small && this.power) { Text(this.power).fontSize(10).fontColor(this.ink).maxLines(1) }
+    }
+  }
+
+  @Builder sentryBadge() {
+    Row({ space: 4 }) {
+      Row() {}.width(5).height(5).borderRadius(3).backgroundColor(this.sentryInk).accessibilityLevel('no')
+      Text('哨兵模式').fontSize(this.small ? 10 : 11).fontColor(this.sentryInk).fontWeight(FontWeight.Medium).maxLines(1)
     }
   }
 
@@ -98,7 +118,12 @@ struct WidgetCard {
       Row({ space: this.small ? 4 : 8 }) {
         Column({ space: 2 }) {
           this.headline(this.rangeLabel, this.rangeValue, ' km')
-          if (!this.small || this.stale) { Text(this.state).fontColor(this.muted).fontSize(11).maxLines(1) }
+          if (!this.small || this.stale || this.directFeedback) {
+            Row({ space: 5 }) {
+              if (!this.small && this.sentry) { this.sentryBadge() }
+              Text(this.state).fontColor(this.muted).fontSize(11).maxLines(1)
+            }
+          }
         }.layoutWeight(1).alignItems(HorizontalAlign.Start)
         if (!this.large) {
           Column() { this.headline('电量', this.soc, '%') }.layoutWeight(1).alignItems(HorizontalAlign.Start)
@@ -115,7 +140,12 @@ struct WidgetCard {
         this.level('电量', this.soc, $r('app.media.widget_icon_battery'), this.accent)
         if (this.fuel) { this.level('油量', this.fuel, $r('app.media.widget_icon_fuel'), this.dark ? $r('app.color.widget_fuel_dark') : $r('app.color.widget_fuel_light')) }
       }
-      if (this.large || this.small) { this.charge() }
+      if (this.large || this.small) {
+        Row({ space: 5 }) {
+          if (this.small && this.sentry) { this.sentryBadge() }
+          this.charge()
+        }
+      }
       Blank().layoutWeight(1)
       if (this.large) {
         Row({ space: 6 }) {
@@ -125,11 +155,11 @@ struct WidgetCard {
         }.width('100%')
       }
       Row({ space: 5 }) {
-        this.action(this.lockAction, 'lock', this.lockAction === '上锁' ? $r('app.media.widget_icon_lock') : $r('app.media.widget_icon_unlock'), this.canLock, this.lockAction === '上锁')
-        this.action('空调', 'climate', $r('app.media.widget_icon_fan'), this.canControl, this.climateOn)
+        this.action(this.lockAction, 'lock', this.directLock, this.lockAction === '上锁' ? $r('app.media.widget_icon_lock') : $r('app.media.widget_icon_unlock'), this.canLock, this.lockAction === '上锁')
+        this.action('空调', 'climate', this.directClimate, $r('app.media.widget_icon_fan'), this.canControl, this.climateOn)
         if (!this.small) {
-          this.action('后备箱', 'trunk', this.trunkOpen ? $r('app.media.widget_icon_tailgate_open') : $r('app.media.widget_icon_tailgate'), this.canTrunk, this.trunkOpen)
-          this.action('寻车', 'find', $r('app.media.widget_icon_find'), this.canFind, false)
+          this.action('后备箱', 'trunk', this.directTrunk, this.trunkOpen ? $r('app.media.widget_icon_tailgate_open') : $r('app.media.widget_icon_tailgate'), this.canTrunk, this.trunkOpen)
+          this.action('寻车', 'find', this.directFind, $r('app.media.widget_icon_find'), this.canFind, false)
         }
       }.width('100%')
     }.padding(this.small ? 11 : 12).width('100%').height('100%').alignItems(HorizontalAlign.Start)

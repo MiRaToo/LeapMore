@@ -167,8 +167,14 @@ try{
  })()`));
  await b.click('dialog[open] [aria-label="关闭"]');
  await page('/widgets'); assert.ok(await b.run(`${find('寻车')}.getAttribute('aria-label') === '鸣笛寻车'`));
- assert.equal(await b.run("document.querySelectorAll('.widget-medium .widget-stat').length"), 2);
- assert.ok(await b.run("!!document.querySelector('.widget-brand-status .widget-charge-state')"));
+ assert.equal(await b.run("document.querySelectorAll('.widget-medium .widget-stat, .widget-medium .widget-energy').length"), 2);
+ const widgetRangeCaption = () => b.run(`(() => {
+   const label = document.querySelector('.widget-range .widget-stat > span');
+   return [label.textContent, getComputedStyle(label).fontSize];
+ })()`);
+ const [rangeCaption, rangeFontSize] = await widgetRangeCaption();
+ assert.equal(rangeCaption, '续航');
+ assert.ok(await b.run("!!document.querySelector('.widget-telemetry .widget-charge-state')"));
  await click('小 · 2×2'); assert.equal(await b.run(`!!${find('寻车')}`),false);
  await click('大 · 4×4'); assert.equal(await b.run(`!!${find('寻车')}`),true); await shot('widget-320');
 
@@ -225,9 +231,20 @@ try{
  assert.deepEqual(await lockAppearance(),[...closedLock.slice(0,2), true]);
  await page('/energy'); assert.match(await b.run('document.body.innerText'),/里程能耗未授权/);
  await openDemoSettings();
+ await b.click('[aria-label="能源类型"]'); await b.click('dialog[open] [data-value=reev]');
  await b.click('[aria-label=模拟行驶]'); await page('/home'); assert.match(await b.run('document.body.innerText'),/停车挂 P/);
- assert.equal(await b.run('document.querySelector(".hero-actions [aria-label=上锁车门]").disabled'),true);
+ await page('/widgets');
+ assert.deepEqual(await widgetRangeCaption(), ['CLTC', rangeFontSize]);
+ assert.deepEqual(await b.run('[...document.querySelectorAll(".widget-actions button")].map(button => button.disabled)'), [false, true, true, true]);
+ await b.click('.widget-actions [aria-label=上锁车门]'); await click('确认发送');
+ await waitForCommandClose();
+ await page('/home');
+ assert.equal(await b.run('document.querySelector(".hero-actions [aria-label=解锁车门]").disabled'), false);
+ await b.click('.hero-actions [aria-label=解锁车门]'); await click('确认发送');
+ await waitForCommandClose();
+ assert.equal(await b.run('document.querySelector(".hero-actions [aria-label=上锁车门]").disabled'), false);
  await openDemoSettings(); await b.click('[aria-label=模拟行驶]');
+ await b.click('[aria-label="能源类型"]'); await b.click('dialog[open] [data-value=bev]');
  await b.click('[aria-label=数据状态]'); await b.click('dialog[open] [data-value=pending]');
  await page('/home');await b.click('.hero-actions [aria-label=上锁车门]');await click('确认发送');
  await commandStatus('车辆未确认');await click('关闭');

@@ -9,8 +9,9 @@ import { Icon } from '../../ui/Icon';
 import type { IconName } from '../../ui/Icon';
 import { ParkingPhoto, mapPoint } from './Location';
 import { AmapView, homeMapAnchor } from './AmapView';
-import { useAmapAddress } from './amapServices';
+import { amapVehicleScope, useAmapAddress } from './amapServices';
 import { useChargingConfig, usePreheatSchedules } from './chargeSchedules';
+import { SentryIndicator } from './Sentry';
 
 function Meter({ percent, icon, range }: { percent: number | null; icon: 'battery' | 'fuel'; range?: number | null }) {
   return <div className="dual-col"><div className="dual-head"><Icon name={icon} size={16} /><b className="num">{value(percent)}{percent !== null && '%'}</b>
@@ -83,7 +84,8 @@ export function Home({ active, modelSlot }: { active: boolean; modelSlot: RefObj
   function saveName() { if (model.vehicle && nickname.trim()) model.rename(model.vehicle, nickname); setEdit(false); }
   const controlBlocked = !!c.reason('climate');
   const point = v.location && v.location.coordinate !== 'unknown' ? mapPoint(v.location) : null;
-  const { data: locationAddress, hasKey } = useAmapAddress(model.canResolveVehicleAddress ? point : null, active && model.canSee('location') && !model.simulated);
+  const { data: locationAddress, hasKey } = useAmapAddress(model.canResolveVehicleAddress ? point : null,
+    active && model.canSee('location') && !model.simulated, amapVehicleScope(model.profileScope, model.vehicle));
   const mapTitle = locationAddress ? locationAddress.length > 8 ? '…' + locationAddress.slice(-8) : locationAddress : '车辆位置';
   const reev = v.powertrain === 'reev';
   return <div className="home">
@@ -109,7 +111,9 @@ export function Home({ active, modelSlot }: { active: boolean; modelSlot: RefObj
           <div className="soc-line"><Icon name="battery" size={18} /><span className="soc-text num">{value(v.soc)}{v.soc !== null && '%'}</span>
             <div className="soc-bar"><b style={{ width: Math.min(100, Math.max(0, v.soc ?? 0)) + '%' }} /></div></div>}
         <div className="energy-val num">{value(v.range)}<i>km</i></div>
-        <div className="hero-lock"><button className="lock-state" disabled={!model.cabin.action(110) || !!c.reason('lock')} onClick={c.lock}>
+        <div className="hero-lock">
+          {c.sentryActive && <div className="hero-sentry"><SentryIndicator /></div>}
+          <button className="lock-state" disabled={!model.cabin.action(110) || !!c.reason('lock')} onClick={c.lock}>
           <Icon name={c.locked === false ? 'doorUnlock' : 'doorLock'} size={17} />
           <span className={c.locked === false ? 'lock-open-status' : undefined}>{c.locked === null ? '锁状态未知' : c.locked ? '车门已锁' : '车门未锁'}</span></button>
           {model.scenario === 'pending' && <div className="pending-lock"><span className="pill pending">待车端确认</span></div>}</div>

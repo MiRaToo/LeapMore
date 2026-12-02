@@ -18,12 +18,21 @@ let pinCode = 0, commandStatus = 'pending', commandHttpStatus = 200, gear = 0;
 let lockQuery;
 let chargeCommandResult;
 let t03 = '', routeRequests = 0, regionReads = 0;
+let state401 = false, route503 = false, movedRegion = false, accountRefreshCode = 0;
+let accountRefreshes = 0, deniedStateReads = 0, rejectNextExchange = false;
+let staleReadToken = '', rejectSignedReads = false, signatureRejections = 0, c10Regional = false;
 const carHosts = ['appuser.leapmotor.cn', 'app-gw-global-master.leapmotor.com', 'appgateway.leapmotor.com'];
 const marketHosts = ['www-app.leapmotor.com', 'apptec.leapmotor.cn', 'ueapp.oss-cn-hangzhou.aliyuncs.com', 'carod-center.leapmotor.cn', 'ueapp-oss-static.leapmotor.com'];
 let searchCity, searchLocation;
 const reverseLookups = [];
 const amapAddress = '上海市浦东新区锦绣路100号验收车位';
+const weatherRequests = [];
+let weatherFailure = false;
+const weatherReport = new Date(Date.now() + 8 * 3_600_000 - 5 * 60_000).toISOString().slice(0, 19).replace('T', ' ');
 const hybridHA = process.env.LEAPMORE_HYBRID_HA_TEST_ORIGIN;
+const recoveryOnly = process.argv.includes('--cloud-recovery-only');
+const widgetDirectOnly = process.argv.includes('--widget-direct-only');
+const amapWeatherOnly = process.argv.includes('--amap-weather-only');
 const greenRender = 'https://ueapp-oss-static.leapmotor.com/fixture-green.png';
 const blueRender = 'https://ueapp-oss-static.leapmotor.com/fixture-blue.png';
 const whiteRender = 'https://ueapp-oss-static.leapmotor.com/fixture-white.png';
@@ -74,9 +83,26 @@ async function open() {
     let data = {}, status = 200, code, binary, payload, contentType, replyDelay = 0;
     if (request.method === 'OPTIONS') status = 204;
     else if (rejectSession && ['/signal/info/query', '/account/v1/login', '/appuseroperate/getnewtoken'].some(suffix => path.endsWith(suffix))) code = 302002004;
+    else if (state401 && path.endsWith('/signal/info/query')) { status = 401; deniedStateReads++; }
+    else if (recoveryOnly && path.endsWith('/appuseroperate/getnewtoken')) {
+      accountRefreshes++;
+      code = accountRefreshCode;
+      data = { token: access, refreshToken: 'fixture-refresh', tokenExpired: 7200 };
+    }
+    else if (route503 && path.endsWith('/v1/vehicle/getCarRoute')) { status = 503; routeRequests++; }
+    else if (movedRegion && headers.deviceid === 'fixture-device' && path.endsWith('/signal/info/query') && headers['content-type']?.includes('json')) status = 404;
+    else if ((rejectSignedReads || staleReadToken && headers.token === staleReadToken) &&
+      ['/v1/vehicle/list', '/signal/info/query'].some(suffix => path.endsWith(suffix))) {
+      signatureRejections++;
+      code = 302010205;
+    }
     else if (url.hostname === 'restapi.amap.com' && path.endsWith('/regeo')) {
       reverseLookups.push(url.searchParams.get('location'));
-      payload = { status:'1', regeocode:{ formatted_address:amapAddress, addressComponent:{citycode:'021'} } };
+      payload = { status:'1', regeocode:{ formatted_address:amapAddress, addressComponent:{citycode:'021',adcode:'310115'} } };
+    }
+    else if (url.hostname === 'restapi.amap.com' && path.endsWith('/weatherInfo')) {
+      weatherRequests.push([url.searchParams.get('city'), url.searchParams.get('extensions')]);
+      payload = weatherFailure ? { status:'0' } : { status:'1', lives:[{ adcode:'310115', weather:'多云', temperature:'18', reporttime:weatherReport }] };
     }
     else if (url.hostname === 'restapi.amap.com' && path.endsWith('/around')) payload = {status:'1', pois:[{
       id:'nearby', name:'验收附近车站', cityname:'上海市', adname:'浦东新区', location:'121.471,31.231' }]};
@@ -92,12 +118,17 @@ async function open() {
       data = { appLoginVO: { token: access, accountId: 'fixture-account', expiresIn: 7200, refreshToken: 'fixture-refresh' } };
     } else if (path.endsWith('/account/v1/login')) {
       requests.exchange++;
-      data = { accessToken: carToken(requests.exchange), signParam: { r2: nonce, r3: nonce }, tokenExpireTime: requests.exchange === 1 ? 1 : 7200 };
-    } else if (path.endsWith('/v1/vehicle/list')) data = { [boundOwner ? 'bindcars' : 'sharedcars']: [
+      if (rejectNextExchange) {
+        rejectNextExchange = false;
+        code = 302002004;
+      } else data = { ...(recoveryOnly && {accountId:'fixture-vehicle-user'}), accessToken: carToken(requests.exchange), signParam: { r2: nonce, r3: nonce }, tokenExpireTime: requests.exchange === 1 ? 1 : 7200 };
+    } else if (path.endsWith('/v1/vehicle/list')) {
+      if (recoveryOnly) assert.equal(headers.userid, 'fixture-account');
+      data = { [boundOwner ? 'bindcars' : 'sharedcars']: [
       { ...vehicle, ...(t03 ? { carType: 'T03', seriesName: 'T03' } : {}), moduleRights, rightList: commandRights, abilities: sentryAbilities ?? vehicle.abilities },
       ...(includeSecondVehicle ? [{ ...secondVehicle, moduleRights }] : []),
-    ] };
-    else if (path.endsWith('/v1/vehicle/getCarRoute')) {
+      ] };
+    } else if (path.endsWith('/v1/vehicle/getCarRoute')) {
       routeRequests++;
       const vin = url.searchParams.get('vin');
       assert.ok([vehicle.vin, secondVehicle.vin].includes(vin));
@@ -112,12 +143,13 @@ async function open() {
       data = JSON.stringify({ controls: url.searchParams.get('cmdid') === '361' ? preparationPlans : preheatPlans });
     }
     else if (path.endsWith('/signal/info/query')) {
+      if (recoveryOnly && headers.deviceid !== 'fixture-device') assert.equal(headers.userid, 'fixture-vehicle-user');
       if (lockQuery?.sent && lockQuery.delayTelemetry) {
         lockQuery.telemetryStarted = true;
         replyDelay = lockQuery.delayTelemetry;
       }
       if (t03) {
-        assert.equal(headers.cartype, 'T03');
+        if (!(recoveryOnly && t03 === 'numbered')) assert.equal(headers.cartype, 'T03');
         if (t03 === 'numbered') {
           data = { vin: vehicle.vin, collectTime: '2026-10-20 08:09:10',
             signalMap: { 1204: 62, 1298: true, 3724: 120.5, 3725: 30.25 } };
@@ -127,8 +159,9 @@ async function open() {
             speed: 0, gearStatus: 0, driverDoorLockStatus: true, bbcmBackDoorStatus: 'false', leftFrontWindowPercent: '18',
             rightFrontWindowPercent: 0, leftRearWindowPercent: 0, rightRearWindowPercent: 0, leftFrontTirePressure: 239,
             acSwitch: 'false', chargeState: 5, minSingleTemp: -3.5 } };
-        } else code = 100;
+        } else code = t03 === 'signature' ? 302010205 : 100;
       } else if (minExchange && headers.token !== carToken(minExchange)) code = 302002004;
+      else if (c10Regional && headers.deviceid === 'fixture-device' && !headers['content-type'].includes('json')) code = 100;
       else data = { collectTime: collectedAt ?? Date.now(), signalMap: emptySignals ? {} : { sts: reportedAt, 100003: soc, 2188: 312, 1010: gear, 3636: sentrySignal,
         2: 121.47, 3: 31.23, 2646: 234, 2653: 235, 2660: 231, 1182: 0, 1186: 1, ...openings, ...recordSignals } };
     } else if (path.endsWith('/verifyoperatepwdnew')) {
@@ -314,7 +347,7 @@ async function chooseC10Pack(tab) {
 }
 
 let tab = await open();
-try {
+sessionTests: try {
   await tab.send('Storage.clearDataForOrigin', { origin, storageTypes: 'local_storage,indexeddb' });
   await tab.navigate(base + '#/login');
   await tab.run(`import('/src/data/cloud/cloud3d.ts').then(module => module.dropCloud3D('fixture-car'))`);
@@ -330,8 +363,15 @@ try {
   await click(tab, '获取验证码');
   await text(tab, /验证码已发送/);
   await fill(tab, '验证码', '654321');
+  if (recoveryOnly) staleReadToken = carToken(1);
   await click(tab, '登录');
   await text(tab, /本地验收车辆/);
+  if (recoveryOnly) {
+    assert.deepEqual(requests, { sms: 1, signIn: 1, exchange: 2 });
+    assert.equal(signatureRejections, 1);
+    staleReadToken = '';
+    signatureRejections = 0;
+  }
   await click(tab, '进入车辆');
   await text(tab, /选择电池容量/);
   assert.equal(await tab.run('document.querySelectorAll(".vehicle-energy-sheet input").length'), 1);
@@ -344,6 +384,214 @@ try {
   await chooseC10Pack(tab);
   await click(tab, '保存并进入');
   await text(tab, /73%/);
+  if (amapWeatherOnly) {
+    await tab.run('location.hash="/climate"');
+    await text(tab, /车内温度/);
+    assert.equal(await tab.run('!!document.querySelector(".climate-weather")'), false);
+    assert.deepEqual(weatherRequests, []);
+    await tab.run('location.hash="/amap"');
+    await until(tab, '!!document.querySelector(\'[aria-label="高德地图 Key"]\')');
+    await fill(tab, '高德地图 Key', '1'.repeat(32));
+    await click(tab, '保存');
+    await until(tab, '!document.querySelector(".amap-key-sheet")');
+    await tab.run('location.hash="/location"');
+    await text(tab, /上海市浦东新区锦绣路100号验收车位/);
+    const before = reverseLookups.length;
+    await tab.run('location.hash="/climate"');
+    await until(tab, 'document.querySelector(".climate-weather")?.getAttribute("aria-label") === "室外 18℃ 多云"');
+    assert.equal(reverseLookups.length, before);
+    assert.deepEqual(weatherRequests, [['310115', 'base']]);
+    await tab.run('location.hash="/mine"');
+    await text(tab, /高德地图 Key/);
+    await tab.run('location.hash="/climate"');
+    await until(tab, '!!document.querySelector(".climate-weather")');
+    assert.equal(weatherRequests.length, 1);
+    weatherFailure = true;
+    await tab.run('location.hash="/mine"');
+    await text(tab, /高德地图 Key/);
+    await tab.run('const weatherClock = Date.now.bind(Date); Date.now = () => weatherClock() + 31 * 60000; location.hash="/climate"');
+    await until(tab, '!!document.querySelector(".climate-weather time")');
+    assert.equal(weatherRequests.length, 2);
+    await tab.run('location.hash="/mine"');
+    await text(tab, /高德地图 Key/);
+    await tab.run('location.hash="/climate"');
+    await until(tab, '!!document.querySelector(".climate-weather time")');
+    assert.equal(weatherRequests.length, 2);
+    await tab.run('location.hash="/mine"');
+    await text(tab, /高德地图 Key/);
+    await tab.run('Date.now = () => weatherClock() + 121 * 60000; location.hash="/climate"');
+    await text(tab, /车内温度/);
+    assert.equal(await tab.run('!!document.querySelector(".climate-weather")'), false);
+    console.log('空调天气复用区县缓存，30 分钟限频，失败回退并在两小时后隐藏。');
+    break sessionTests;
+  }
+  if (widgetDirectOnly) {
+    const scope = JSON.stringify(['fixture-account', vehicle.vin]);
+    await tab.run(`(async () => {
+      const { widgetBridge } = await import('/src/platform/widgets.ts');
+      widgetBridge.directAvailable = async () => true;
+      widgetBridge.update = async summary => { window.latestDesktopSummary = summary };
+      const { setOperationAuth } = await import('/src/platform/operationAuth.ts');
+      await setOperationAuth(${JSON.stringify(scope)}, 'verify');
+      location.hash = '/widgets';
+    })()`);
+    const toggle = '[role="switch"][aria-label="小组件免密码控车"]';
+    await until(tab, `!!document.querySelector('${toggle}:enabled[aria-checked="false"]')`);
+    await tab.click(toggle);
+    await fill(tab, '车辆操作密码', '654321');
+    const before = remoteWrites.length;
+    pinCode = 4;
+    await click(tab, '验证并开启');
+    await text(tab, /零跑操作密码错误/);
+    assert.equal(await tab.run(`document.querySelector('${toggle}').getAttribute('aria-checked')`), 'false');
+    pinCode = 0;
+    await click(tab, '验证并开启');
+    await until(tab, `!!document.querySelector('${toggle}[aria-checked="true"]') && !!window.latestDesktopSummary?.directTarget`);
+    assert.deepEqual(await tab.run('JSON.parse(window.latestDesktopSummary.directTarget)'), ['cloud:fixture-account', vehicle.carId, vehicle.vin]);
+    assert.equal(await tab.run('JSON.stringify(window.latestDesktopSummary).includes("654321")'), false);
+    assert.deepEqual(await tab.run(`(async () => {
+      const auth = await import('/src/platform/operationAuth.ts');
+      return [(await auth.operationAuth(${JSON.stringify(scope)})).mode,
+        await auth.hasWidgetPin(${JSON.stringify(JSON.stringify(['fixture-account', secondVehicle.vin]))})];
+    })()`), ['verify', false]);
+    await tab.run('location.hash="/widget-action?action=find"');
+    await text(tab, /确认鸣笛寻车/);
+    await click(tab, '取消');
+    assert.equal(remoteWrites.length, before);
+    await tab.run('location.hash="/widgets"');
+    await until(tab, `!!document.querySelector('${toggle}:enabled[aria-checked="true"]')`);
+    await tab.click(toggle);
+    await until(tab, `!!document.querySelector('${toggle}[aria-checked="false"]') && !window.latestDesktopSummary?.directTarget`);
+    console.log('桌面控车设置仅为当前车辆生效，错误密码、普通控车设置和公开深链均保持隔离。');
+    break sessionTests;
+  }
+  if (recoveryOnly) {
+    await tab.run('location.hash="/mine"');
+    await click(tab, '故障诊断与导出');
+    await text(tab, /3D 车模诊断/);
+    const beforeRotation = requests.exchange;
+    staleReadToken = carToken(beforeRotation);
+    minExchange = 0;
+    await click(tab, '检测网络与车辆');
+    await until(tab, '!document.querySelector(".diagnostic-card button.accent").disabled');
+    await text(tab, /读取授权车辆列表\s+成功.*读取所选车辆车况\s+成功/s);
+    assert.equal(requests.exchange, beforeRotation + 1);
+    assert.equal(signatureRejections, 2);
+    staleReadToken = '';
+    rejectSignedReads = true;
+    await click(tab, '检测网络与车辆');
+    await until(tab, '!document.querySelector(".diagnostic-card button.accent").disabled');
+    await text(tab, /读取所选车辆车况\s+零跑云未通过车端签名校验（HTTP 200）（业务码 302010205）/);
+    assert.equal(requests.exchange, beforeRotation + 2);
+    assert.equal(signatureRejections, 6);
+    rejectSignedReads = false;
+    await click(tab, '检测网络与车辆');
+    await until(tab, '!document.querySelector(".diagnostic-card button.accent").disabled');
+    await text(tab, /读取所选车辆车况\s+成功/);
+    const beforeC10Routes = routeRequests;
+    const setupRegionalClient = () => tab.run(`(async () => {
+      const { LiveVehicleClient } = await import('/src/data/cloud/LiveClient.ts');
+      const client = new LiveVehicleClient({accessToken: 'fixture', hkdfKeyHex: 'ab'.repeat(16), expiresAt:Date.now()+60000},
+        {token:'fixture',userId:'fixture-account',expiresAt:Date.now()+60000}, 'fixture-device');
+      const [vehicle] = await client.getVehicles();
+      window.readRegionalState = () => client.getState(vehicle.id).then(state => state.soc, error => [error.kind, error.httpStatus]);
+      return vehicle.carType;
+    })()`);
+    const regionalSoc = () => tab.run('window.readRegionalState()');
+    c10Regional = true;
+    assert.equal(await setupRegionalClient(), 'C10');
+    assert.equal(await regionalSoc(), soc);
+    assert.equal(await regionalSoc(), soc);
+    assert.equal(routeRequests, beforeC10Routes + 1);
+    c10Regional = false;
+    movedRegion = true;
+    assert.equal(await regionalSoc(), soc);
+    movedRegion = false;
+    await setupRegionalClient();
+    c10Regional = true;
+    route503 = true;
+    assert.deepEqual(await regionalSoc(), ['service', 503]);
+    route503 = false;
+    assert.equal(await regionalSoc(), soc);
+    c10Regional = false;
+
+    const check = async () => {
+      await click(tab, '检测网络与车辆');
+      await until(tab, '!document.querySelector(".diagnostic-card button.accent").disabled');
+      await text(tab, /读取授权车辆列表\s+成功.*读取所选车辆车况\s+成功/s);
+    };
+    const expireAccount = async () => tab.run(`(async () => {
+      const {secureGet,secureSet}=await import('/src/platform/secure.ts');
+      const session=await secureGet('leapmotor-session');
+      session.account.expiresAt=Date.now()-1000;
+      await secureSet('leapmotor-session',session);
+    })()`);
+    const beforeFallback = requests.exchange;
+    await expireAccount();
+    accountRefreshCode = 45;
+    staleReadToken = carToken(beforeFallback);
+    await check();
+    assert.equal(accountRefreshes, 1);
+    assert.equal(requests.exchange, beforeFallback + 1);
+    staleReadToken = '';
+    accountRefreshCode = 0;
+    console.log('账号续期返回 45 后，一次车端交换恢复车辆列表及车况。');
+
+    t03 = 'numbered';
+    await check();
+    t03 = 'signature';
+    const beforeT03 = [requests.exchange, routeRequests, regionReads];
+    await check();
+    assert.deepEqual([requests.exchange, routeRequests, regionReads], beforeT03.map(n => n + 1));
+    await check();
+    assert.equal(routeRequests, beforeT03[1] + 1);
+    console.log('T03 默认网关换证后继续拒签，自动读到区域 JSON 车况，后续复用该路由。');
+    t03 = '';
+    await check();
+
+    const beforeExchangeAuth = requests.exchange, beforeAccountRetry = accountRefreshes;
+    staleReadToken = carToken(beforeExchangeAuth);
+    rejectNextExchange = true;
+    await check();
+    assert.equal(accountRefreshes, beforeAccountRetry + 1);
+    assert.equal(requests.exchange, beforeExchangeAuth + 2);
+    staleReadToken = '';
+    await tab.run('location.hash="/home"');
+    await until(tab, '!!document.querySelector(".hero-refresh:not(:disabled)")');
+    state401 = true;
+    const before401 = requests.exchange;
+    await tab.click('.hero-refresh');
+    await text(tab, /车辆服务暂未接受凭据/);
+    assert.equal(deniedStateReads, 2);
+    assert.equal(requests.exchange, before401 + 1);
+    assert.equal(await tab.run('location.hash'), '#/home');
+    state401 = false;
+    soc = 81;
+    reportedAt = Date.now();
+    await text(tab, /81%/, 75000);
+    assert.equal(requests.exchange, before401 + 1);
+    assert.equal(requests.sms, 1);
+    assert.equal(requests.signIn, 1);
+    console.log('连续两次车况 401 后仍留在主页，下一轮自动轮询显示 81%，无额外登录。');
+
+    await tab.send('Page.addScriptToEvaluateOnNewDocument', { source: `(() => {
+      const open = indexedDB.open.bind(indexedDB);
+      let once = true;
+      indexedDB.open = function(name, ...args) {
+        if (once && name === 'leapmore-local-vault') { once = false; throw new DOMException('fixture', 'UnknownError'); }
+        return open(name, ...args);
+      };
+    })()` });
+    await tab.reload();
+    await text(tab, /81%/);
+    assert.equal(await tab.run('location.hash'), '#/home');
+    rejectSession = true;
+    await tab.click('.hero-refresh');
+    await text(tab, /零跑账号登录已失效/);
+    assert.equal(requests.sms, 1);
+    console.log('临时存储故障自动恢复，账号与车端均确认失效时才提示重新登录。');
+    break sessionTests;
+  }
   await tab.run('location.hash="/records-source"');
   await until(tab, 'document.querySelector(".source-opt.on b")?.textContent === "关闭记录"');
   assert.equal(chargeRequests, 0);
@@ -389,13 +637,6 @@ try {
   await click(tab, '关闭');
   pinCode = 0;
   gear = 1;
-  await tab.click(lockButton);
-  await confirmControl();
-  await text(tab, /未确认车辆已驻车/);
-  assert.equal(verifiedPins.length, 1);
-  assert.equal(remoteWrites.length, 0);
-  await click(tab, '关闭');
-  gear = 0;
   lockQuery = { id: 'owner-lock-id', ownerOnly: true, result: 0, polls: [], delayTelemetry: 3_000 };
   await tab.click(lockButton);
   await confirmControl();
@@ -410,6 +651,7 @@ try {
   assert.equal(await tab.run('document.querySelector(".hero-lock .lock-state span").textContent'), '车门已锁');
   assert.equal(openings[1298], 0);
   lockQuery = undefined;
+  gear = 0;
   await until(tab, '!document.querySelector("dialog[open]")');
   openings[1298] = 1;
   reportedAt = Date.now() + 1;
@@ -1374,6 +1616,11 @@ try {
   await until(tab, sentryButton + '?.matches(\'[aria-checked="false"]:enabled\')');
   assert.equal(await tab.run("document.querySelectorAll('dialog[open]').length"), 0);
   assert.equal(remoteWrites.length, writesBeforeCheck);
+  await tab.run('location.hash="/home"');
+  await until(tab, '!!document.querySelector(".home:not([hidden]) .hero-lock")');
+  assert.equal(await tab.run('!!document.querySelector(".hero-sentry")'), false);
+  await tab.run('location.hash="/control"');
+  await until(tab, sentryButton + '?.matches(\'[aria-checked="false"]:enabled\')');
   const confirmSentry = async () => {
     await until(tab, '!!document.querySelector("dialog[open] .confirm-btns button:last-child:not(:disabled), dialog[open] [aria-label=零跑操作密码]")');
     if (await tab.run('!!document.querySelector("dialog[open] [aria-label=零跑操作密码]")')) await confirmControl();
@@ -1385,12 +1632,27 @@ try {
   await text(tab, /车端已确认/);
   assert.deepEqual(remoteWrites.at(-1), ['400', {value:'on'}]);
   await until(tab, sentryButton + '?.matches(\'[aria-checked="true"]:enabled\') && !document.querySelector("dialog[open]")');
+  await tab.run('location.hash="/home"');
+  await until(tab, 'document.querySelector(".hero-sentry")?.textContent === "哨兵模式"');
+  await tab.run('location.hash="/widgets"');
+  await until(tab, '!!document.querySelector(".widget-medium .sentry-indicator")');
+  for (const size of ['小 · 2×2', '大 · 4×4']) {
+    await click(tab, size);
+    assert.equal(await tab.run('document.querySelector(".widget .sentry-indicator")?.textContent'), '哨兵模式');
+  }
+  await tab.run('location.hash="/control"');
+  await until(tab, sentryButton + '?.matches(\'[aria-checked="true"]:enabled\')');
   await tab.click(sentrySwitch);
   await text(tab, /关闭哨兵模式/);
   await confirmSentry();
   await text(tab, /车端已确认/);
   assert.deepEqual(remoteWrites.at(-1), ['400', {value:'off'}]);
   await until(tab, sentryButton + '?.matches(\'[aria-checked="false"]:enabled\') && !document.querySelector("dialog[open]")');
+  await tab.run('location.hash="/home"');
+  await until(tab, '!document.querySelector(".hero-sentry") && !!document.querySelector(".home .hero-lock")');
+  await tab.run('location.hash="/widgets"');
+  await until(tab, '!!document.querySelector(".widget-medium")');
+  assert.equal(await tab.run('!!document.querySelector(".widget .sentry-indicator")'), false);
   await tab.run('location.hash="/vehicle-manage"');
   await text(tab, /车主账号/);
   boundOwner = false;

@@ -6,7 +6,8 @@ import CommonCrypto
 
 enum DirectQuickVault {
     static func supported(_ key: String) -> Bool {
-        key == "leapmotor-session" || key.range(of: "^remote-control:(mode|pin):[0-9a-f]{64}$", options: .regularExpression) != nil
+        key == "leapmotor-session" ||
+        key.range(of: "^(remote-control:(mode|pin)|widget-control:pin):[0-9a-f]{64}$", options: .regularExpression) != nil
     }
     static func query(_ key: String) -> [String: Any] {
         var q: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
@@ -148,7 +149,7 @@ enum DirectQuickRuntime {
         }
     }
 
-    static func run(action: String, target: String, approval: String = "") async -> String {
+    static func run(action: String, target: String, approval: String = "", widgetSlot: String? = nil) async -> String {
         guard let key = try? JSONSerialization.jsonObject(with: Data(target.utf8)) as? [String], key.count >= 3 else { return "请先绑定车辆和预设" }
         let vehicle = json([key[0], key[2]])
         return await withCheckedContinuation { continuation in
@@ -157,18 +158,23 @@ enum DirectQuickRuntime {
                 let inserted = active.insert(vehicle).inserted
                 lock.unlock()
                 guard inserted else { continuation.resume(returning: "该车正在执行操作"); return }
-                let result = evaluate(action: action, target: target, approval: approval)
+                let result = evaluate(action: action, target: target, approval: approval, widgetSlot: widgetSlot)
                 lock.lock(); active.remove(vehicle); lock.unlock()
                 continuation.resume(returning: result)
             }
         }
     }
 
-    private static func evaluate(action: String, target: String, approval: String) -> String {
+    private static func evaluate(action: String, target: String, approval: String, widgetSlot: String?) -> String {
         let deadline = ProcessInfo.processInfo.systemUptime + 28
+        let startedAt = WidgetTap.snapshot().at
         let input: @convention(block) () -> String = {
-            guard ProcessInfo.processInfo.systemUptime < deadline,
-                  let data = LeapWidgetStorage.defaults?.data(forKey: "quick-targets"),
+            guard ProcessInfo.processInfo.systemUptime < deadline else { return "null" }
+            if let slot = widgetSlot {
+                guard WidgetTap.current(slot: slot, action: action, target: target) != nil else { return "null" }
+                return json(["id": target, "preset": false, "widgetAction": action])
+            }
+            guard let data = LeapWidgetStorage.defaults?.data(forKey: "quick-targets"),
                   let rows = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]],
                   let row = rows.first(where: { $0["id"] as? String == target }) else { return "null" }
             return json(row)
@@ -176,10 +182,16 @@ enum DirectQuickRuntime {
         var result: String?
         let finish: @convention(block) (String, String) -> Void = { message, effect in
             guard result == nil else { return }
-            if !effect.isEmpty && input() != "null" { recordDemo(effect) }
+            if let slot = widgetSlot, let at = startedAt {
+                WidgetTap.update(slot: slot, action: action, target: target, at: at, message: message, effect: effect)
+            } else if !effect.isEmpty && input() != "null" { recordDemo(effect) }
             result = message
         }
-        let vault: @convention(block) (String) -> String? = { key in input() == "null" ? nil : DirectQuickVault.read(key) }
+        let vault: @convention(block) (String) -> String? = { key in
+            guard input() != "null", key == "leapmotor-session" ||
+                    key.hasPrefix(widgetSlot == nil ? "remote-control:" : "widget-control:pin:") else { return nil }
+            return DirectQuickVault.read(key)
+        }
         let transport = QuickTransport()
         let http: @convention(block) (String) -> String = { raw in input() == "null" ? "" : transport.send(raw, deadline: deadline) }
         let session: @convention(block) (String, String) -> Bool = { previous, next in

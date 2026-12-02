@@ -20,7 +20,11 @@ private final class CloudTripSampler {
         let finish: @convention(block) (String, String) -> Void = { [weak self] _, raw in
             self?.reply = try? JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String: Any]
         }
-        let js = DirectQuickRuntime.scriptContext(host: ["http": http as Any, "finish": finish as Any])
+        let tripSession: @convention(block) (String, String) -> String = { previous, next in
+            if DirectQuickVault.replaceSession(previous, next) { return next }
+            return DirectQuickVault.read("leapmotor-session") ?? ""
+        }
+        let js = DirectQuickRuntime.scriptContext(host: ["http": http as Any, "finish": finish as Any, "tripSession": tripSession as Any])
         sample = js?.objectForKeyedSubscript("LeapDirect")?.invokeMethod("tripSampler", withArguments: [credentials, vehicle.account, vehicle.id, vehicle.vin])
     }
     func poll(location: Bool) -> [String: Any] {

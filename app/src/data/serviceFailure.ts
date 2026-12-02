@@ -2,13 +2,16 @@ export const failureLabels = {
   dns: '域名解析失败', tls: '安全连接或证书校验失败', timeout: '请求超时',
   permission: '应用缺少网络权限', request: '原生网络请求参数无效',
   connection: '未能连接服务', transport: '未收到可读取的网络响应',
-  auth: '零跑会话已失效', forbidden: '服务拒绝访问', rate: '零跑云限制查询频率',
+  auth: '零跑会话已失效', vehicleAuth: '车辆服务暂未接受凭据', signature: '零跑云未通过车端签名校验', forbidden: '服务拒绝访问', rate: '零跑云限制查询频率',
   response: '服务返回的数据格式异常', service: '服务返回错误',
   empty: '云端本次未返回车况', mismatch: '云端返回的车况与所选车辆不匹配',
   storage: '本机存储空间不足', unknown: '读取失败，原因待确认',
 } as const;
 export type FailureKind = keyof typeof failureLabels;
+export const renewalStages = { account: '账号续期', exchange: '获取车端凭据' } as const;
+export type RenewalStage = keyof typeof renewalStages;
 export class ServiceFailure extends Error {
+  renewalStage?: RenewalStage;
   readonly kind: FailureKind;
   readonly httpStatus?: number;
   readonly businessCode?: number;
@@ -25,8 +28,9 @@ const harmonyKinds: Record<number, FailureKind> = {
   2300005: 'dns', 2300006: 'dns', 2300007: 'connection', 2300028: 'timeout',
   2300035: 'tls', 2300058: 'tls', 2300059: 'tls', 2300060: 'tls', 2300077: 'tls',
 };
-export function failureFacts(error: unknown): { kind: FailureKind; httpStatus?: number; businessCode?: number; nativeCode?: number } {
-  if (error instanceof ServiceFailure) return { kind: error.kind, httpStatus: error.httpStatus, businessCode: error.businessCode };
+export function failureFacts(error: unknown): { kind: FailureKind; httpStatus?: number; businessCode?: number; nativeCode?: number; renewalStage?: RenewalStage } {
+  if (error instanceof ServiceFailure) return { kind: error.kind, httpStatus: error.httpStatus, businessCode: error.businessCode,
+    ...(error.renewalStage && { renewalStage: error.renewalStage }) };
   const value = error && typeof error === 'object' ? error as { name?: unknown; message?: unknown; code?: unknown } : {};
   const native = [value.code, value.message, error].find(v => typeof v === 'string' && /^HARMONY_HTTP_\d{1,9}$/.test(v));
   if (typeof native === 'string') {

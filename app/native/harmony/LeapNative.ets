@@ -137,6 +137,18 @@ export class LeapSettings extends CapacitorPlugin {
 }
 
 export class Vault {
+  private context?: common.Context;
+  constructor(context?: common.Context) { this.context = context; }
+
+  private async withLock<T>(key: string, work: () => Promise<T>): Promise<T> {
+    if (key !== 'leapmotor-session' || !this.context) return work();
+    const file = fileIo.openSync(this.context.filesDir + '/vehicle-session.lock', fileIo.OpenMode.CREATE | fileIo.OpenMode.READ_WRITE);
+    try {
+      await file.lock(true);
+      return await work();
+    } finally { fileIo.closeSync(file); }
+  }
+
   private match(key: string): asset.AssetMap {
     return new Map<asset.Tag, asset.Value>([[asset.Tag.ALIAS, utf8.encodeInto('leapmore:' + key)]]);
   }
@@ -167,6 +179,9 @@ export class Vault {
     return root ? decoder.decodeToString(root).split(':') : [];
   }
   async get(key: string): Promise<string | undefined> {
+    return this.withLock(key, () => this.read(key));
+  }
+  private async read(key: string): Promise<string | undefined> {
     const info = await this.index(key);
     if (!info.length) return undefined;
     const data = new Uint8Array(Number(info[2]));
@@ -180,6 +195,9 @@ export class Vault {
     return decoder.decodeToString(data);
   }
   async set(key: string, value: string): Promise<void> {
+    return this.withLock(key, () => this.write(key, value));
+  }
+  private async write(key: string, value: string): Promise<void> {
     const current = await this.index(key);
     const generation = current[0] === 'a' ? 'b' : 'a';
     const data = utf8.encodeInto(value);
@@ -190,9 +208,19 @@ export class Vault {
     await this.dropParts(key, current).catch(() => {});
   }
   async remove(key: string): Promise<void> {
-    const current = await this.index(key);
-    await this.drop(key);
-    await this.dropParts(key, current);
+    return this.withLock(key, async () => {
+      const current = await this.index(key);
+      await this.drop(key);
+      await this.dropParts(key, current);
+    });
+  }
+  async replaceSession(previous: string, next: string): Promise<boolean> {
+    const key = 'leapmotor-session';
+    return this.withLock(key, async () => {
+      if (await this.read(key) !== previous) return false;
+      await this.write(key, next);
+      return true;
+    });
   }
   private async dropParts(key: string, info: string[]): Promise<void> {
     if (!info.length) return;
@@ -204,10 +232,11 @@ interface VaultValue { value?: string; }
 interface BiometricAvailability { available: boolean; }
 const biometricPrefix = 'remote-control-biometric:';
 export class LeapVault extends CapacitorPlugin {
-  private vault = new Vault();
+  private vault: Vault;
   private jobs: Promise<void> = Promise.resolve();
-  constructor() {
+  constructor(context: common.Context) {
     super();
+    this.vault = new Vault(context);
     this.registerMethod('get', call => this.queue(async () => {
       if (call.getString('key').startsWith(biometricPrefix)) { reject(call, '无法读取安全存储'); return; }
       const value = await this.vault.get(call.getString('key'));
@@ -383,11 +412,14 @@ export class LeapNet extends CapacitorPlugin {
 
 export interface VehicleSummary {
   range?: string; rangeLabel?: string; soc?: string; fuel?: string; charging?: string; chargeStatus?: string;
-  colorScheme?: string; climateOn?: boolean; trunkOpen?: boolean;
+  colorScheme?: string; climateOn?: boolean; trunkOpen?: boolean; sentry?: boolean;
   state?: string; power?: string; locked?: string; inside?: string; odometer?: string;
   lockAction?: string; simulated?: boolean; canLock?: boolean; canControl?: boolean; canTrunk?: boolean; canFind?: boolean;
+  directTarget?: string; directActions?: Record<string, string>; directFeedback?: string;
 }
-interface CardData extends VehicleSummary { dimension: number; stale: boolean; }
+interface CardData extends VehicleSummary {
+  dimension: number; stale: boolean; directLock: string; directClimate: string; directTrunk: string; directFind: string;
+}
 interface WidgetAction { action?: string; }
 let pendingWidget: string | undefined;
 export function acceptWidgetAction(action: string): void {
@@ -396,13 +428,19 @@ export function acceptWidgetAction(action: string): void {
 export function widgetPrefs(context: common.Context): preferences.Preferences {
   return preferences.getPreferencesSync(context, { name: 'leapmore_widget' });
 }
+export function widgetSummary(prefs: preferences.Preferences): VehicleSummary {
+  const at = prefs.getSync('updated', 0) as number;
+  const key = at > 0 && at === prefs.getSync('direct-result-at', 0) ? 'direct-result' : 'summary';
+  return JSON.parse(prefs.getSync(key, '{}') as string) as VehicleSummary;
+}
 export function widgetData(prefs: preferences.Preferences, dimension: number, systemMode?: ConfigurationConstant.ColorMode): formBindingData.FormBindingData {
-  const value = JSON.parse(prefs.getSync('summary', '{}') as string) as VehicleSummary;
+  const value = widgetSummary(prefs);
   const updated = prefs.getSync('updated', 0) as number;
   const stale = Date.now() - updated > 900_000;
   const data: CardData = {
     dimension: dimension,
     stale: stale,
+    sentry: !stale && value.sentry === true,
     range: value.range ?? '— km',
     rangeLabel: value.rangeLabel ?? '续航',
     colorScheme: value.colorScheme ?? (systemMode === ConfigurationConstant.ColorMode.COLOR_MODE_DARK ? 'dark' : 'light'),
@@ -412,7 +450,7 @@ export function widgetData(prefs: preferences.Preferences, dimension: number, sy
     fuel: value.fuel ?? '',
     charging: value.charging ?? '状态未知',
     chargeStatus: value.chargeStatus ?? '',
-    state: !updated ? '待同步' : stale ? '缓存车况' : value.state ?? '状态未知',
+    state: !updated ? '待同步' : stale ? '缓存车况' : value.directFeedback ?? value.state ?? '状态未知',
     power: value.power ?? '',
     locked: value.locked ?? '—',
     inside: value.inside ?? '—',
@@ -422,6 +460,12 @@ export function widgetData(prefs: preferences.Preferences, dimension: number, sy
     canControl: !stale && value.canControl === true,
     canTrunk: !stale && (value.canTrunk ?? value.canControl) === true,
     canFind: !stale && (value.canFind ?? value.canControl) === true,
+    directTarget: stale ? '' : value.directTarget ?? '',
+    directFeedback: stale ? '' : value.directFeedback ?? '',
+    directLock: value.directActions?.['lock'] ?? '',
+    directClimate: value.directActions?.['climate'] ?? '',
+    directTrunk: value.directActions?.['trunk'] ?? '',
+    directFind: value.directActions?.['find'] ?? '',
   };
   return formBindingData.createFormBindingData(data);
 }

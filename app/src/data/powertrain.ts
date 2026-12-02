@@ -17,6 +17,7 @@ export function powertrainRanges(raw: Record<string, unknown>) {
   const cltc = { fuel: km('3256'), ev: km('3257'), total: km('3258') };
   const wltc = { fuel: km('3259'), ev: km('3260'), total: km('3261') };
   const mode = numberOf(raw['3262']) === 0 ? 'CLTC' : 'WLTC';
+  const fallbackMode = mode === 'CLTC' ? 'WLTC' : 'CLTC';
   const [primary, fallback] = mode === 'CLTC' ? [cltc, wltc] : [wltc, cltc];
   const fuel = primary.fuel ?? fallback.fuel;
   // Compare a complete pair from one cycle. CLTC and WLTC can differ even on a BEV.
@@ -29,8 +30,13 @@ export function powertrainRanges(raw: Record<string, unknown>) {
   const ev = primary.ev ?? fallback.ev;
   const live = km('2188');
   const sum = (r: typeof cltc) => r.ev !== null && r.fuel !== null ? r.ev + r.fuel : null;
-  const combined = sum(primary) ?? sum(fallback) ?? (ev === null && live !== null && fuel !== null ? live + fuel : null);
-  return { live, ev, total: primary.total ?? fallback.total, fuel, combined, evidence, mode } as const;
+  const primarySum = sum(primary), fallbackSum = sum(fallback);
+  const combined = primarySum ?? fallbackSum ?? (ev === null && live !== null && fuel !== null ? live + fuel : null);
+  const cycles = {
+    total: primary.total !== null ? mode : fallback.total !== null ? fallbackMode : null,
+    combined: primarySum !== null ? mode : fallbackSum !== null ? fallbackMode : null,
+  };
+  return { live, ev, total: primary.total ?? fallback.total, fuel, combined, evidence, mode, cycles } as const;
 }
 
 export type RangeReadings = ReturnType<typeof powertrainRanges>;

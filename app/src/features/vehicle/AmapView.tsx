@@ -4,8 +4,10 @@ import { useSetting } from '../../data/preferences';
 import { kmBetween } from '../../data/ha/measurements';
 import { Icon } from '../../ui/Icon';
 import { useModelContext } from '../context';
+import { useAmapKey } from './AmapKey';
+import { AmapWebMap } from './AmapWebMap';
+import { maxTileZoom, project, tileSize as TILE, tileZoomFor, unproject } from './amapProjection';
 
-const TILE = 256;
 const VECTOR = 'https://webrd0{s}.is.autonavi.com/appmaptile?lang=zh_cn&size=1&scale=1&style=8&x={x}&y={y}&z={z}';
 const SATELLITE = 'https://webst0{s}.is.autonavi.com/appmaptile?style=6&x={x}&y={y}&z={z}';
 const FALLBACK = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
@@ -25,7 +27,7 @@ export function useMapStyle() {
 type RoutePoint = { lat: number; lon: number; at: number; speed?: number | null; gapBefore?: boolean };
 type ScreenPoint = { x: number; y: number };
 type Camera = { center: [number, number]; zoom: number };
-const zoomLimit = (zoom: number) => Math.max(3, Math.min(18, zoom));
+const zoomLimit = (zoom: number) => Math.max(3, Math.min(maxTileZoom, zoom));
 function spanBetween([a, b]: ScreenPoint[]) {
   return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, length: Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)) };
 }
@@ -45,23 +47,6 @@ function fitRoute(route: RoutePoint[], w: number, h: number, padX = 47, padY = 3
 function tileUrl(tpl: string, z: number, x: number, y: number) {
   const s = ((x + y) % 4) + 1;
   return tpl.replace('{s}', String(s)).replace('{z}', String(z)).replace('{x}', String(x)).replace('{y}', String(y));
-}
-
-function project(lat: number, lon: number, z: number) {
-  lat = Math.max(-85.0511, Math.min(85.0511, lat));
-  const scale = TILE * Math.pow(2, z);
-  const x = ((lon + 180) / 360) * scale;
-  const sin = Math.sin((lat * Math.PI) / 180);
-  const y = (0.5 - Math.log((1 + sin) / (1 - sin)) / (4 * Math.PI)) * scale;
-  return { x, y };
-}
-
-function unproject(x: number, y: number, z: number): [number, number] {
-  const scale = TILE * Math.pow(2, z);
-  const lon = (x / scale) * 360 - 180;
-  const n = Math.PI - (2 * Math.PI * y) / scale;
-  const lat = (180 / Math.PI) * Math.atan(0.5 * (Math.exp(n) - Math.exp(-n)));
-  return [lat, lon];
 }
 
 function mapTiles(mapStyle: MapStyle, z: number, originX: number, originY: number, w: number, h: number) {
@@ -92,14 +77,17 @@ export function RouteThumbnail({ runs, mapStyle }: { runs: RoutePoint[][]; mapSt
   const { center, zoom } = fitRoute(runs.flat(), w, h, 12, 12);
   const p = project(...center, zoom);
   const x = p.x - w / 2, y = p.y - h / 2;
+  const tileZoom = tileZoomFor(zoom, window.devicePixelRatio || 1);
+  const scale = 2 ** (zoom - tileZoom);
   const paths = runs.map(run => run.map((point, index) => {
     const pixel = project(point.lat, point.lon, zoom);
     return `${index && !point.gapBefore ? 'L' : 'M'}${(pixel.x - x).toFixed(1)} ${(pixel.y - y).toFixed(1)}`;
   }).join('')).join('');
   return <div className={'trip-thumbnail-map' + (mapStyle === 'dark' ? ' is-dark' : '')} aria-hidden="true">
     <div className="amap-tiles">
-      {mapTiles(mapStyle, zoom, x, y, w, h).map(tile => <MapTile key={tile.src} tile={tile} style={{
-        left: 100 * tile.left / w + '%', top: 100 * tile.top / h + '%', width: 100 * TILE / w + '%', height: 100 * TILE / h + '%',
+      {mapTiles(mapStyle, tileZoom, x / scale, y / scale, w / scale, h / scale).map(tile => <MapTile key={tile.src} tile={tile} style={{
+        left: 100 * tile.left * scale / w + '%', top: 100 * tile.top * scale / h + '%',
+        width: 100 * TILE * scale / w + '%', height: 100 * TILE * scale / h + '%',
       }} />)}
     </div>
     <svg className="amap-route trip-thumbnail-route" viewBox={`0 0 ${w} ${h}`} fill="none" strokeLinecap="round" strokeLinejoin="round">
@@ -125,6 +113,7 @@ export function AmapView({ lat, lon, height = 240, marker = 'car', name = marker
   camera.current = view;
   const [follow, setFollow] = useState(true);
   const { choice: mapChoice, setChoice: setMapChoice, style: mapStyle } = useMapStyle();
+  const { key: apiKey, revision: keyRevision, useKeyForMap } = useAmapKey();
   const [dragging, setDragging] = useState(false);
   const [opacity, setOpacity] = useSetting('tripMapControlOpacity', 88);
   const [toolsOpen, setToolsOpen] = useState(false);
@@ -161,9 +150,17 @@ export function AmapView({ lat, lon, height = 240, marker = 'car', name = marker
   const p = project(center[0], center[1], z);
   const originX = p.x - size.w * (preview ? homeMapAnchor.x : .5);
   const originY = p.y - size.h * (preview ? homeMapAnchor.y : .5);
-  const tileZoom = Math.floor(z);
+  const pixelRatio = window.devicePixelRatio || 1;
+  const tileZoom = tileZoomFor(z, pixelRatio);
   const tileScale = 2 ** (z - tileZoom);
   const tiles = illustrated ? [] : mapTiles(mapStyle, tileZoom, originX / tileScale, originY / tileScale, size.w / tileScale, size.h / tileScale);
+  const alignPixel = (position: number) => Math.round(position * pixelRatio) / pixelRatio;
+  const publicMap = tiles.map(tile => {
+    const left = alignPixel(tile.left * tileScale), top = alignPixel(tile.top * tileScale);
+    return <MapTile key={tile.key + mapStyle} tile={tile} style={{ left, top,
+      width: alignPixel((tile.left + TILE) * tileScale) - left,
+      height: alignPixel((tile.top + TILE) * tileScale) - top }} />;
+  });
   const trajectory = useMemo(() => {
     let lo = Infinity, hi = -Infinity;
     const segments = route?.map((point, i) => {
@@ -260,8 +257,8 @@ export function AmapView({ lat, lon, height = 240, marker = 'car', name = marker
         {illustrated && <div className="map-bg" style={preview ? undefined : {
           transform: `translate(${carLeft - size.w / 2}px, ${carTop - size.h / 2}px) scale(${Math.max(1, 2 ** (z - 16))})`,
         }} />}
-        {tiles.map(tile => <MapTile key={tile.key + mapStyle} tile={tile} style={{ left: tile.left * tileScale, top: tile.top * tileScale,
-          width: TILE * tileScale, height: TILE * tileScale }} />)}
+        {!illustrated && useKeyForMap && apiKey && mapStyle !== 'satellite' ? <AmapWebMap key={keyRevision} apiKey={apiKey}
+          view={{ zoom: z, x: originX, y: originY, width: size.w, height: size.h }} dragging={dragging} fallback={publicMap} /> : publicMap}
       </div>
       <div className="amap-tint" />
       {segments.length > 0 && <svg className="amap-route" viewBox={`0 0 ${size.w} ${size.h}`} aria-label="行程轨迹">

@@ -1,10 +1,8 @@
 import type { LoginStage } from '../../data/serviceFailure';
-import { CloudSessionExpired, connectLive, exchangeCarToken, LiveVehicleClient, refreshAccountToken } from '../../data/cloud/LiveClient';
+import { CloudSessionExpired, connectLive, LiveVehicleClient, nativeVehicleFailure, renewVehicleCredentials } from '../../data/cloud/LiveClient';
 import type { LiveVehicles } from '../../data/cloud/LiveClient';
 import type { Vehicle } from '../../data/types';
 import { androidSessionVault, secureGet, secureRemove, secureSet } from '../../platform/secure';
-
-import { CloudRateLimited } from '../../data/cloud/polling';
 
 const key = 'leapmotor-session';
 let generation = 0;
@@ -19,37 +17,49 @@ function writeSession(change: () => Promise<void>) {
   return result;
 }
 
-export async function loadCloudSession(force = false, checkIn?: { rejectedToken?: string }, rejectedCar?: string) {
+function sameBinding(session: LiveVehicles, binding: LiveVehicles) {
+  return session.deviceId === binding.deviceId && session.account.userId === binding.account.userId;
+}
+
+export async function loadCloudSession(force = false, checkIn?: { rejectedToken?: string }, rejectedCar?: string, binding?: LiveVehicles) {
   const expected = generation;
   const stored = await secureGet<LiveVehicles>(key);
-  if (!stored || generation !== expected) return null;
-  const refreshAccount = stored.account.token === checkIn?.rejectedToken;
-  const needsAccount = !!checkIn && stored.account.expiresAt <= Date.now() + 60_000;
-  if (!force && !refreshAccount && !needsAccount && stored.car.expiresAt > Date.now() + 60_000) return stored;
+  if (!stored || generation !== expected || binding && !sameBinding(stored, binding)) return null;
+  const rejected = force ? rejectedCar ?? stored.car.accessToken : undefined;
+  const refreshAccount = (session: LiveVehicles) => session.account.token === checkIn?.rejectedToken;
+  const needsRenewal = (session: LiveVehicles) => session.car.accessToken === rejected ||
+    session.car.expiresAt <= Date.now() + 60_000 || refreshAccount(session) ||
+    !!checkIn && session.account.expiresAt <= Date.now() + 60_000;
+  if (!needsRenewal(stored)) return stored;
   const vault = androidSessionVault();
   if (vault) {
     try {
       const result = await vault.credentials({ account: stored.account.userId, device: stored.deviceId,
         checkAccount: !!checkIn, rejectedAccount: checkIn?.rejectedToken,
-        rejectedCar: force ? rejectedCar ?? stored.car.accessToken : undefined });
+        rejectedCar: rejected });
       return generation === expected ? result : null;
     } catch (error) {
       const code = (error as { code?: string })?.code;
       if (generation !== expected || code === 'binding') return null;
-      if (code === 'auth') throw new CloudSessionExpired();
-      if (code === 'rate' && (force || checkIn)) throw new CloudRateLimited();
-      if (force || checkIn) throw error;
+      if (code === 'auth' || force || checkIn) throw nativeVehicleFailure(error);
       return stored;
     }
   }
   if (!renewal) {
-    const pending = renew(stored, expected, refreshAccount).finally(() => { if (renewal === pending) renewal = undefined; });
+    // A concurrent reader may have completed renewal while this reader was loading the vault.
+    const pending = secureGet<LiveVehicles>(key).then(latest => {
+      if (!latest || generation !== expected || !sameBinding(latest, stored)) return null;
+      return needsRenewal(latest) ? renew(latest, expected, refreshAccount(latest)) : latest;
+    }).finally(() => { if (renewal === pending) renewal = undefined; });
     renewal = pending;
   }
-  try { return await renewal; }
+  try {
+    const result = await renewal;
+    return generation === expected ? result : null;
+  }
   catch (error) {
     if (generation !== expected) return null;
-    if (force || refreshAccount || error instanceof CloudSessionExpired) throw error;
+    if (force || refreshAccount(stored) || error instanceof CloudSessionExpired) throw error;
     // Keep the vehicle selection available during a transient network failure.
     return stored;
   }
@@ -67,24 +77,18 @@ async function renew(stored: LiveVehicles, expected: number, refreshAccount: boo
     });
     return session as LiveVehicles | null;
   }
-  let account = stored.account;
-  const refresh = async () => {
-    account = await refreshAccountToken(account, stored.deviceId);
-    return save({ account });
-  };
-  if ((refreshAccount || account.expiresAt <= Date.now() + 60_000) && !await refresh()) return null;
-  let car;
-  try { car = await exchangeCarToken(account, stored.deviceId); }
-  catch (error) {
-    if (!(error instanceof CloudSessionExpired) || account !== stored.account) throw error;
-    if (!await refresh()) return null;
-    car = await exchangeCarToken(account, stored.deviceId);
-  }
-  return save({ car });
+  const car = await renewVehicleCredentials(stored.account, stored.deviceId, async account => !!await save({ account }), refreshAccount);
+  return car ? save({ car }) : null;
 }
 
+const clients = new WeakMap<LiveVehicles, LiveVehicleClient>();
 export function cloudClient(session: LiveVehicles) {
-  return new LiveVehicleClient(session.car, session.account, session.deviceId, session.vehicles);
+  let client = clients.get(session);
+  if (!client) {
+    client = new LiveVehicleClient(session.car, session.account, session.deviceId, session.vehicles);
+    clients.set(session, client);
+  }
+  return client;
 }
 export function rememberCloudVehicles(session: LiveVehicles, vehicles: Vehicle[]) {
   const vault = androidSessionVault();

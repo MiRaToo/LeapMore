@@ -1,14 +1,26 @@
 import { useEffect, useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { skipToken, useQuery, useQueryClient } from '@tanstack/react-query';
+import { App } from '@capacitor/app';
 import { Capacitor } from '@capacitor/core';
 import { request } from '../../platform/network';
 import { nativeSettings } from '../../platform/settings';
 import { useAmapKey } from './AmapKey';
+import type { Vehicle } from '../../data/types';
 
 type Point = { lat: number; lon: number };
 export type AmapPlace = { name: string; address: string; point: Point & { poiId?: string } };
 const locationValue = ({ lat, lon }: Point) => `${lon.toFixed(5)},${lat.toFixed(5)}`;
 const service = 'https://restapi.amap.com/v3/';
+const regionLifetime = 24 * 60 * 60_000;
+const weatherInterval = 30 * 60_000;
+const weatherLifetime = 2 * 60 * 60_000;
+const regionCache = ['amap', 'vehicle-region'] as const;
+const regionKey = (revision: number, scope: string) => [...regionCache, revision, scope] as const;
+type VehicleRegion = { point: Point; adcode: string; at: number };
+type Weather = { weather: string; temperature: number; at: number };
+type WeatherResult = { reading?: Weather; cached: boolean };
+export const amapVehicleScope = (profile: string, vehicle?: Vehicle) =>
+  vehicle ? JSON.stringify([profile, vehicle.id, vehicle.vin]) : '';
 
 export function parseAmapPoint(value: unknown): Point | undefined {
   if (typeof value !== 'string' || !/^-?\d+(?:\.\d+)?,-?\d+(?:\.\d+)?$/.test(value)) return undefined;
@@ -17,13 +29,15 @@ export function parseAmapPoint(value: unknown): Point | undefined {
   return { lat, lon };
 }
 
-export function useAmapAddress(point: Point | null | undefined, enabled = true) {
+export function useAmapAddress(point: Point | null | undefined, enabled = true, vehicleScope = '') {
   const config = useAmapKey();
-  return useAddressAt(point, enabled, config);
+  return useAddressAt(point, enabled, config, vehicleScope);
 }
 
-function useAddressAt(point: Point | null | undefined, enabled: boolean, { key, revision }: ReturnType<typeof useAmapKey>) {
-  const location = point ? locationValue(point) : '';
+function useAddressAt(point: Point | null | undefined, enabled: boolean, { key, revision }: ReturnType<typeof useAmapKey>, vehicleScope = '') {
+  const qc = useQueryClient();
+  const lat = point?.lat, lon = point?.lon;
+  const location = lat != null && lon != null ? locationValue({ lat, lon }) : '';
   const query = useQuery({ queryKey: ['amap', 'address', revision, location], enabled: enabled && !!key && !!location,
     staleTime: 15 * 60_000, gcTime: 30 * 60_000, retry: false, queryFn: async ({ signal }) => {
       const params = new URLSearchParams({ location, key: key! });
@@ -32,9 +46,79 @@ function useAddressAt(point: Point | null | undefined, enabled: boolean, { key, 
       const address = reply.regeocode?.formatted_address;
       const area = reply.regeocode?.addressComponent;
       const city = [area?.citycode, area?.adcode].find((v): v is string => typeof v === 'string' && !!v.trim());
-      return { address: typeof address === 'string' ? address.trim() : '', city };
+      const adcode = typeof area?.adcode === 'string' && /^\d{6}$/.test(area.adcode) ? area.adcode : undefined;
+      return { address: typeof address === 'string' ? address.trim() : '', city, adcode };
     } });
+  const adcode = query.data?.adcode;
+  const at = query.dataUpdatedAt;
+  useEffect(() => {
+    if (!enabled || !key || !vehicleScope || lat == null || lon == null || !adcode || !at) return;
+    qc.setQueryDefaults(regionCache, { gcTime: regionLifetime });
+    qc.setQueryData<VehicleRegion>(regionKey(revision, vehicleScope), previous =>
+      previous && previous.at >= at ? previous : { point: { lat, lon }, adcode, at });
+  }, [enabled, key, revision, vehicleScope, lat, lon, adcode, at, qc]);
   return { hasKey: !!key, data: key ? query.data?.address : undefined, city: key ? query.data?.city : undefined, loading: query.isLoading, isError: !!key && query.isError };
+}
+
+type LiveWeather = { adcode?: unknown; weather?: unknown; temperature?: unknown; reporttime?: unknown };
+function parseWeather(row: LiveWeather | undefined, adcode: string): Weather | undefined {
+  if (!row || row.adcode !== adcode || typeof row.weather !== 'string' || !row.weather.trim() ||
+      typeof row.temperature !== 'string' || !/^-?\d+(?:\.\d+)?$/.test(row.temperature) ||
+      typeof row.reporttime !== 'string' || !/^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/.test(row.reporttime)) return;
+  const at = Date.parse(row.reporttime.replace(' ', 'T') + '+08:00');
+  if (Number.isFinite(at) && at <= Date.now() + 5 * 60_000) return { weather: row.weather.trim(), temperature: Number(row.temperature), at };
+}
+
+export function useAmapWeather(point: Point | null, scope: string, parked: boolean) {
+  const config = useAmapKey();
+  const qc = useQueryClient();
+  const [active, setActive] = useState(!document.hidden);
+  const [, updateClock] = useState(0);
+  useEffect(() => {
+    const visible = () => setActive(!document.hidden);
+    document.addEventListener('visibilitychange', visible);
+    const listener = Capacitor.isNativePlatform() ? App.addListener('appStateChange', event => setActive(event.isActive && !document.hidden)) : undefined;
+    return () => {
+      document.removeEventListener('visibilitychange', visible);
+      void listener?.then(handle => handle.remove()).catch(() => {});
+    };
+  }, []);
+  const now = Date.now();
+  const { data: region } = useQuery<VehicleRegion>({ queryKey: regionKey(config.revision, scope), queryFn: skipToken,
+    gcTime: regionLifetime });
+  const eligible = !!config.key && !!point && !!scope;
+  const nearby = eligible && region && now - region.at < regionLifetime && placeDistance(region.point, point) <= 2000 ? region : undefined;
+  const locate = eligible && active && parked && !nearby;
+  useAddressAt(locate ? point : null, locate, config, scope);
+  const adcode = nearby?.adcode;
+  const queryKey = ['amap', 'weather', config.revision, active ? adcode : undefined] as const;
+  const { data } = useQuery<WeatherResult>({
+    queryKey, enabled: active && !!adcode, staleTime: weatherInterval, gcTime: weatherLifetime,
+    retry: false, refetchInterval: active && adcode ? weatherInterval : false,
+    queryFn: async () => {
+      const previous = qc.getQueryData<WeatherResult>(queryKey)?.reading;
+      try {
+        const params = new URLSearchParams({ key: config.key!, city: adcode!, extensions: 'base' });
+        const reply = await request<{ status?: string; lives?: LiveWeather[] }>(service + 'weather/weatherInfo?' + params);
+        const reading = reply.status === '1' && Array.isArray(reply.lives) ? parseWeather(reply.lives.find(row => row?.adcode === adcode), adcode!) : undefined;
+        if (reading && (!previous || reading.at >= previous.at)) return { reading, cached: false };
+      } catch { /* A brief outage can reuse the last valid report for this district. */ }
+      // Cache the attempt even on failure so returning to the page cannot use extra quota.
+      return { reading: previous, cached: true };
+    },
+  });
+  const expires = data?.reading ? data.reading.at + weatherLifetime : undefined;
+  const regionExpires = region ? region.at + regionLifetime : undefined;
+  const weatherExpired = expires != null && now >= expires;
+  const regionExpired = regionExpires != null && now >= regionExpires;
+  useEffect(() => {
+    const next = Math.min(!weatherExpired && expires != null ? expires : Infinity,
+      !regionExpired && regionExpires != null ? regionExpires : Infinity);
+    if (!active || !Number.isFinite(next)) return;
+    const timer = setTimeout(() => updateClock(clock => clock + 1), next - Date.now() + 1);
+    return () => clearTimeout(timer);
+  }, [active, expires, regionExpires, weatherExpired, regionExpired]);
+  return adcode && data?.reading && !weatherExpired ? { ...data.reading, cached: data.cached } : undefined;
 }
 
 type PlaceResult = { name?: unknown; id?: unknown; location?: unknown; address?: unknown; district?: unknown; cityname?: unknown; adname?: unknown };

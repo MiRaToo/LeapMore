@@ -89,6 +89,8 @@ function useControlsModel() {
   const availablePresets = availableClimatePresets(model.vehicle);
   useEffect(() => setSheet(null), [model.profileScope, model.vehicleId]);
   const locked = model.simulated ? settings.locked : model.current.locked;
+  const sentry = model.simulated ? settings.sentry : current.sentry;
+  const sentryActive = sentry === true && !model.expired && model.scenario !== 'offline' && model.scenario !== 'stale';
   const climateOn = model.simulated ? climate.on : model.current.climateOn;
   const trunk = model.simulated ? settings.trunk : model.current.trunkOpen;
   const shadeOpen = model.simulated ? settings.shade : model.current.sunshadeOpen;
@@ -238,7 +240,7 @@ function useControlsModel() {
     cmd.ask({ kind: 'charge', title, icon: 'plug', description, remote, onComplete, apply: () => patch(update) });
   }
   function find() { cmd.ask({ kind: 'find', title: '鸣笛寻车', icon: 'carHorn', description: '车辆将闪灯并鸣笛。', remote: { kind: 'find' } }); }
-  return { ...cmd, availablePresets, demoControlsReady, settings, toggleSentry, applyPreparation, setDoorLock, setClimatePower, climate, targetTemp, heating, hasComfort, cabinWritable, cabinCommand, sheet, setSheet, locked, lockTitle, climateOn, climateTitle, trunk, trunkTitle,
+  return { ...cmd, availablePresets, demoControlsReady, settings, sentry, sentryActive, toggleSentry, applyPreparation, setDoorLock, setClimatePower, climate, targetTemp, heating, hasComfort, cabinWritable, cabinCommand, sheet, setSheet, locked, lockTitle, climateOn, climateTitle, trunk, trunkTitle,
     window, windowOpen, canToggleWindow, shadeOpen, lock, toggleTrunk, setWindow, toggleWindow, shade, toggleClimate, powerCommand, climateCommand, presetCommand, preset, seatLevel, charging, find };
 }
 const Controls = createContext<ReturnType<typeof useControlsModel> | null>(null);

@@ -50,6 +50,13 @@ test('REEV uses reported total once, or same-cycle components, with a readable p
   assert.deepEqual(read({ 3258: 0 }), { km: 0, source: 'total' });
 });
 
+test('REEV widget labels follow the range fields that supplied the value', () => {
+  assert.deepEqual(powertrainRanges({ 3262: 0, 3258: 0, 3256: 450, 3257: 180 }).cycles, { total: 'CLTC', combined: 'CLTC' });
+  assert.deepEqual(powertrainRanges({ 3262: 0, 3261: 550, 3259: 420, 3260: 130 }).cycles, { total: 'WLTC', combined: 'WLTC' });
+  assert.deepEqual(powertrainRanges({ 3262: 1, 3258: 630, 3256: 450, 3257: 180 }).cycles, { total: 'CLTC', combined: 'CLTC' });
+  assert.deepEqual(powertrainRanges({ 3256: 450, 2188: 180 }).cycles, { total: null, combined: null });
+});
+
 test('remembered REEV survives missing or empty signals, named variants and manual overrides take precedence', () => {
   assert.equal(resolvePowertrain('auto', undefined, null, true).reason, 'remembered');
   assert.equal(resolvePowertrain('auto', namedPowertrain('C11 EREV'), null, false).type, 'reev');

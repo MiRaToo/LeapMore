@@ -129,7 +129,8 @@ export function Diagnostics() {
         <dl>{(Object.keys(checkNames) as CheckName[]).map(key => <div key={key}>
           <dt>{checkNames[key]}</dt><dd>{networkReport.checks[key].result}
             {networkReport.checks[key].nativeCode ? '（鸿蒙 ' + networkReport.checks[key].nativeCode + '）' : ''}
-            {networkReport.checks[key].httpStatus && '（HTTP ' + networkReport.checks[key].httpStatus + '）'}</dd>
+            {networkReport.checks[key].httpStatus && '（HTTP ' + networkReport.checks[key].httpStatus + '）'}
+            {networkReport.checks[key].businessCode !== undefined && '（业务码 ' + networkReport.checks[key].businessCode + '）'}</dd>
         </div>)}</dl>
         <p className="tiny muted">{networkReport.environment.os} · LeapMore {networkReport.environment.version}
           {networkReport.environment.webViewVersion && ' · WebView ' + networkReport.environment.webViewVersion}</p>

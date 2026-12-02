@@ -3,11 +3,15 @@ import { Capacitor, registerPlugin } from '@capacitor/core';
 
 interface DesktopState {
   vehicle: string;
+  vehicleName: string;
+  directTarget?: string;
+  directActions?: Record<string, string>;
   soc: string;
   range: string;
   rangeLabel: string;
   fuel: string;
   state: string;
+  sentry: boolean;
   charging: string;
   chargeStatus: string;
   power: string;
@@ -41,6 +45,7 @@ const plugin = registerPlugin<{
   addTile(options: { slot: string }): Promise<{ message: string }>;
   openShortcuts(): Promise<void>;
   closeControl(): Promise<void>;
+  directAvailable(): Promise<{ available: boolean }>;
 }>('LeapWidget');
 export const widgetBridge = {
   async takeDemo(): Promise<DemoQuickEffect[]> {
@@ -56,6 +61,11 @@ export const widgetBridge = {
   async take(): Promise<WidgetLaunch> { return ['openharmony', 'ios'].includes(Capacitor.getPlatform()) ? plugin.take() : {}; },
   async clear() { if (Capacitor.isPluginAvailable('LeapWidget')) await plugin.clear().catch(() => {}); },
   async closeControl() { await plugin.closeControl().catch(() => {}); },
+  async directAvailable() {
+    const platform = Capacitor.getPlatform();
+    if (platform === 'ios') return (await plugin.directAvailable()).available;
+    return platform === 'android' || platform === 'openharmony';
+  },
 };
 
 export function androidWidgetControl(): WidgetControlRequest | null {

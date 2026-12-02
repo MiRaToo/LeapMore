@@ -2,6 +2,7 @@ package com.leapmore.app;
 
 import android.content.Context;
 import android.util.Base64;
+import com.getcapacitor.JSObject;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -30,9 +31,24 @@ final class RecorderCloud {
 
     static class Failure extends IOException {
         final String kind;
+        final int httpStatus;
+        final Integer businessCode;
+        String renewalStage;
+        JSObject details() {
+            JSObject data = new JSObject();
+            if (httpStatus != 0) data.put("httpStatus", httpStatus);
+            if (businessCode != null) data.put("businessCode", businessCode);
+            if (renewalStage != null) data.put("renewalStage", renewalStage);
+            return data;
+        }
         Failure(String kind) {
+            this(kind, 0, null);
+        }
+        Failure(String kind, int httpStatus, Integer businessCode) {
             super(kind);
             this.kind = kind;
+            this.httpStatus = httpStatus;
+            this.businessCode = businessCode;
         }
     }
 
@@ -68,9 +84,9 @@ final class RecorderCloud {
             }
             int status = conn.getResponseCode();
             if (status == 401 || status == 403 || status == 429)
-                throw new Failure(status == 401 ? "auth" : status == 403 ? "forbidden" : "rate");
+                throw new Failure(status == 401 ? "auth" : status == 403 ? "forbidden" : "rate", status, null);
             if (status < 200 || status >= 300)
-                throw new IOException();
+                throw new Failure("service", status, null);
             try (InputStream in = conn.getInputStream();
                  ByteArrayOutputStream out = new ByteArrayOutputStream()) {
                 byte[] chunk = new byte[8192];
@@ -93,14 +109,16 @@ final class RecorderCloud {
     static JSONObject checked(JSONObject res) throws Exception {
         int code = code(res);
         if (code == 401 || code == 302002004 || code == 302010202 || code == 302010219)
-            throw new Failure("auth");
+            throw new Failure("auth", 200, code);
         if (code == 403)
             throw new Failure("forbidden");
         String message = res.optString("message");
         if (code == 429 || code == 1023 || message.contains("频繁") || message.contains("风控"))
             throw new Failure("rate");
+        if (code == 302002002 || code == 302010205 || code == 39)
+            throw new Failure("signature", 200, code);
         if (code != 0 && code != 200)
-            throw new Failure("service");
+            throw new Failure("service", 200, code);
         return res.getJSONObject("data");
     }
 
@@ -141,7 +159,7 @@ final class RecorderCloud {
     private static void common(JSONObject h) throws Exception {
         h.put("x-region", "CN").put("x-subversion", "3.21.3-2").put("x-api-signature-version", "2.0");
     }
-    static JSONObject headers(JSONObject s, JSONObject params, String vin, String type) throws Exception {
+    static JSONObject headers(JSONObject s, JSONObject params, String vin, String type, boolean accountScope) throws Exception {
         JSONObject car = s.getJSONObject("car");
         JSONObject h = core().put("deviceId", s.getString("deviceId"));
         String key = car.getString("hkdfKeyHex");
@@ -153,7 +171,7 @@ final class RecorderCloud {
         String sig = hex(mac.doFinal(bytes(concat(h, params))));
         common(h);
         h.put("token", car.getString("accessToken"))
-            .put("userId", s.getJSONObject("account").getString("userId"))
+            .put("userId", !accountScope && !car.optString("userId").isEmpty() ? car.getString("userId") : s.getJSONObject("account").getString("userId"))
             .put("sign", sig)
             .put("digest", sig)
             .put("Content-Type", "application/x-www-form-urlencoded");
@@ -175,11 +193,13 @@ final class RecorderCloud {
                           .substring(8, 24);
         JSONObject h = json("APPPlatform", "Android", "APPVersion", VERSION, "C-VERSIONS", "APP", "APPImei",
             device, "Content-Type", "application/json;charset=UTF-8", "XFX-CDN-CROSS-REFRESH-NODE", refresh);
-        JSONObject data = checked(http("GET",
+        JSONObject reply = http("GET",
             ACCOUNT + "/appuseroperate/getnewtoken?timespan=" + time + "&nonce=" + nonce
                 + "&deviceID=" + enc(device) + "&accountId=" + enc(id) + "&accountNumber=" + enc(number)
                 + "&signStr=" + sign,
-            h, null));
+            h, null);
+        if (code(reply) == 45) throw new Failure("auth", 200, 45);
+        JSONObject data = checked(reply);
         String token = data.getString("token");
         if (token.isEmpty())
             throw new IOException();
@@ -199,18 +219,14 @@ final class RecorderCloud {
         JSONObject reply = null;
         for (String variant : Arrays.asList(sig.toUpperCase(Locale.ROOT), sig, null)) {
             h.put("sign", variant).put("digest", variant);
-            try {
-                reply = http("POST", GLOBAL + "/base/base-user/account/v1/login", h, body.toString());
-            } catch (Failure error) {
-                if (variant == null || !(error.kind.equals("auth") || error.kind.equals("forbidden"))) throw error;
-                continue;
+            reply = http("POST", GLOBAL + "/base/base-user/account/v1/login", h, body.toString());
+            JSONObject data;
+            try { data = checked(reply); }
+            catch (Failure error) {
+                if ("signature".equals(error.kind) && variant != null) continue;
+                throw error;
             }
-            JSONObject data = reply.optJSONObject("data");
-            if (data == null || data.optString("accessToken").isEmpty()) {
-                if (code(reply) == 429 || code(reply) == 1023)
-                    checked(reply);
-                continue;
-            }
+            if (data.optString("accessToken").isEmpty()) throw new Failure("response", 200, code(reply));
             String token = data.getString("accessToken");
             JSONObject sp = data.getJSONObject("signParam");
             byte[] b = Base64.decode(token.split("\\.")[2], Base64.URL_SAFE);
@@ -221,7 +237,7 @@ final class RecorderCloud {
                 throw new IOException();
             for (int i = 0; i < key.length; i++)
                 key[i] = (byte) (b[i] ^ r2[i] ^ r3[i]);
-            return json("accessToken", token, "hkdfKeyHex", hex(key), "refreshToken",
+            return json("accessToken", token, "userId", data.isNull("accountId") ? null : data.getString("accountId"), "hkdfKeyHex", hex(key), "refreshToken",
                 data.opt("refreshToken"), "expiresAt",
                 System.currentTimeMillis() + data.optLong("tokenExpireTime", 7200) * 1000L);
         }
@@ -243,21 +259,37 @@ final class RecorderCloud {
         if (!forcedAccount && !(checkAccount && a.optLong("expiresAt") <= soon)
             && car.optLong("expiresAt") > soon && !car.getString("accessToken").equals(rejectedCar))
             return s;
-        boolean renewed = forcedAccount || a.optLong("expiresAt") <= soon;
-        if (renewed) {
-            a = refresh(a, device);
-            original = savePart(ctx, original, "account", a);
+        boolean refreshDue = forcedAccount || a.optLong("expiresAt") <= soon;
+        Failure refreshError = null;
+        if (refreshDue) {
+            JSONObject next = null;
+            try { next = refresh(a, device); }
+            catch (Exception e) {
+                refreshError = atStage(e, "account");
+                if ("rate".equals(refreshError.kind)) throw refreshError;
+            }
+            if (next != null) {
+                a = next;
+                original = savePart(ctx, original, "account", a);
+            }
         }
-        try {
-            car = exchange(a);
-        } catch (Failure e) {
-            if (renewed || !"auth".equals(e.kind))
-                throw e;
-            a = refresh(a, device);
+        try { car = exchange(a); }
+        catch (Exception e) {
+            Failure failure = atStage(e, "exchange");
+            if (!"auth".equals(failure.kind)) throw failure;
+            if (refreshDue) throw refreshError == null ? failure : refreshError;
+            try { a = refresh(a, device); }
+            catch (Exception refreshFailure) { throw atStage(refreshFailure, "account"); }
             original = savePart(ctx, original, "account", a);
-            car = exchange(a);
+            try { car = exchange(a); }
+            catch (Exception exchangeFailure) { throw atStage(exchangeFailure, "exchange"); }
         }
         return new JSONObject(savePart(ctx, original, "car", car));
+    }
+    private static Failure atStage(Exception e, String stage) {
+        Failure failure = e instanceof Failure ? (Failure)e : new Failure("transport");
+        failure.renewalStage = stage;
+        return failure;
     }
     private static String savePart(Context ctx, String original, String field, JSONObject value)
         throws Exception {

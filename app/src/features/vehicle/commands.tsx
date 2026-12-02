@@ -7,7 +7,7 @@ import { useModelContext } from '../context';
 import { Hint, Sheet, SheetButtons } from '../../ui/components';
 import { Icon } from '../../ui/Icon';
 import type { IconName } from '../../ui/Icon';
-import { CloudSessionExpired } from '../../data/cloud/LiveClient';
+import { CloudSessionExpired, CloudVehicleAuthRejected } from '../../data/cloud/LiveClient';
 import { requiresSeatReadback, matchesReportedCommand, seatCommandFeedback, OperationPinRejected, RemoteCommandError } from '../../data/cloud/remote';
 import { chargeControlReady, permitsChargeControl } from '../../data/cloud/chargeControl';
 import { sentryAccessIssue } from '../../data/cloud/sentryControl';
@@ -92,7 +92,7 @@ function useCommandModel(onClose?: () => void) {
     if (m.expired) return ['会话已失效', '/login', '重新登录'] as const;
     if (!m.vehicle) return ['没有已授权的车辆', '/vehicle-access', '查看车辆授权'] as const;
     if (m.scenario === 'offline') return [m.simulated ? '网络不可用，显示缓存车况' : m.stateFailure + (m.current.at ? '，显示上次车况' : '，暂无车况'), '/states', '查看诊断'] as const;
-    if (m.current.driving) return ['行驶中，停车挂 P 后可控车', '/driving-lock', '查看原因'] as const;
+    if (kind !== 'lock' && m.current.driving) return ['行驶中，部分远程操作需停车挂 P 后执行', '/driving-lock', '查看原因'] as const;
     if (kind === 'lock' && lockOperation.current) return ['车门指令已发送，车辆待确认', '/states', '查看状态'] as const;
     if (kind !== 'lock' && !m.canSee('control')) return ['车辆控制未授权', '/vehicle-access', '查看车辆授权'] as const;
     const right = shortcutRight(kind);
@@ -142,7 +142,7 @@ function useCommandModel(onClose?: () => void) {
     if (next.stillRequested && !next.stillRequested()) { close(); return; }
     setCommand(next);
     // Public widget URLs open a review sheet. Opening a URL alone is not a control-button tap.
-    if (!widgetLink && !quickLink && prefs?.mode === 'instant' && prefs.saved) {
+    if (!onClose && !widgetLink && !quickLink && prefs?.mode === 'instant' && prefs.saved) {
       setStep('sending');
       await authorizeSend(next, controller, 'saved', prefs.mode);
     } else {
@@ -179,7 +179,7 @@ function useCommandModel(onClose?: () => void) {
     };
     try {
       const { client, receipt } = await submit(false).catch(error => {
-        if (!submitted && error instanceof CloudSessionExpired) return submit(true);
+        if (!submitted && (error instanceof CloudSessionExpired || error instanceof CloudVehicleAuthRejected)) return submit(true);
         throw error;
       });
       signal.throwIfAborted();

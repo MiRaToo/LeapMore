@@ -57,11 +57,13 @@ export function PublishQuickControls() {
   const m = useModelContext();
   const cars = useQuickTargets();
   const bindings = readSetting<Bindings>(bindingKey, {});
-  const demoBlocked = m.simulated ? (m.debug.driving ? '行驶中，请停车后再试' :
-    m.scenario === 'offline' ? '车辆离线' : m.scenario === 'pending' ? '车辆未确认' : undefined) : undefined;
+  const demo = m.simulated ? {
+    demoDriving: m.debug.driving, demoControl: m.grants.control,
+    demoBlocked: m.scenario === 'offline' ? '车辆离线' : m.scenario === 'pending' ? '车辆未确认' : undefined,
+  } : {};
   const targets = cars.flatMap(car => [
-    { id: car.id, title: car.title, preset: false, demoBlocked, demoControl: m.simulated ? m.grants.control : undefined },
-    ...car.presets.map(p => ({ id: p.id, title: car.title + ' · ' + p.title, preset: true, definition: p.preset, demoBlocked: m.simulated && !m.grants.control ? '车辆控制未授权' : demoBlocked })),
+    { id: car.id, title: car.title, preset: false, ...demo },
+    ...car.presets.map(p => ({ id: p.id, title: car.title + ' · ' + p.title, preset: true, definition: p.preset, ...demo })),
   ]);
   const tiles = Object.fromEntries(slotNames.flatMap(slot => {
     const target = targets.find(t => t.id === bindings[slot] && t.preset === prepareSlot(slot));

@@ -14,8 +14,8 @@ import { combineCharges, combineTrips } from '../data/combinedRecords';
 import { useChargeFees } from './records/useChargeFees';
 import { allGrants, defaultRecordSource, defaultTariff, sourceUsesHA, sourceUsesPhone, themeAccents, themeModes, useSetting } from '../data/preferences';
 import type { Favorite, Grant, Source, ThemeAccent, ThemeMode } from '../data/preferences';
-import { CloudSessionExpired, mapState } from '../data/cloud/LiveClient';
-import type { LiveVehicles } from '../data/cloud/LiveClient';
+import { CloudSessionExpired, mapState, nativeVehicleFailure, vehicleCredentialsRejected } from '../data/cloud/LiveClient';
+import type { LiveVehicleClient, LiveVehicles } from '../data/cloud/LiveClient';
 import { applyConfirmedControls, awaitingControlEcho, confirmedStatePatch, controlEchoWindow } from '../data/cloud/remote';
 import type { ConfirmedControl, RemoteCommand } from '../data/cloud/remote';
 import { CloudRateLimited, recordingTime, VehiclePolling } from '../data/cloud/polling';
@@ -127,20 +127,32 @@ function useModel(widgetControl: boolean) {
   }, [colorScheme, themeAccent]);
   useEffect(() => {
     if (mode !== 'cloud' || cloud) { setBooted(true); return; }
-    let live = true;
-    loadCloudSession().then(session => {
-      if (live) { setCloud(session); setCloudExpired(!session); }
-    }).catch(() => { if (live) setCloudExpired(true); }).finally(() => { if (live) setBooted(true); });
-    return () => { live = false; };
+    let live = true, delay = 1000;
+    let timer: ReturnType<typeof setTimeout>;
+    async function restore() {
+      try {
+        const session = await loadCloudSession();
+        if (live) { setCloud(session); setCloudExpired(!session); setBooted(true); }
+      } catch (error) {
+        if (!live) return;
+        if (error instanceof CloudSessionExpired) { setCloudExpired(true); setBooted(true); return; }
+        if (delay === 2000) { setBooted(true); setToast('暂时无法读取本机会话，稍后会自动重试。'); }
+        timer = setTimeout(restore, delay);
+        delay = Math.min(30_000, delay * 2);
+      }
+    }
+    void restore();
+    return () => { live = false; clearTimeout(timer); };
   }, [mode, cloud]);
   const client = useMemo(() => mode === 'cloud' && cloud ? cloudClient(cloud) : null, [mode, cloud]);
   const profileScope = mode === 'cloud' && cloud ? 'cloud:' + cloud.account.userId : mode ?? 'local';
   const cloudVehicles = useQuery({
     queryKey: ['cloud', 'vehicles', cloud?.deviceId, cloud?.account.userId],
     enabled: !!client, networkMode: 'always', queryFn: async ({ signal }) => {
-      try { return await client!.getVehicles(); }
+      try { return await readCloudVehicle(signal, vehicleClient => vehicleClient.getVehicles()); }
       catch (error) { if (!signal.aborted) rememberFailure(profileScope, 'list', error); throw error; }
-    }, staleTime: 60_000,
+    }, retry: (failures, error) => failures < 1 && !(error instanceof CloudSessionExpired) && !vehicleCredentialsRejected(error) && !(error instanceof CloudRateLimited), staleTime: 60_000,
+    refetchInterval: query => vehicleCredentialsRejected(query.state.error) ? 60_000 : false,
   });
   useEffect(() => {
     if (mode === 'cloud' && cloud && cloudVehicles.data) void rememberCloudVehicles(cloud, cloudVehicles.data).catch(() => {});
@@ -195,27 +207,31 @@ function useModel(widgetControl: boolean) {
     }
   });
   const nativeSampling = manualTrip.state?.ownsSampling === true || background.active;
-  async function readCloudState(signal: AbortSignal) {
+  async function readCloudVehicle<T>(signal: AbortSignal, read: (vehicleClient: LiveVehicleClient, afterCredentialRenewal: boolean) => Promise<T>, retryTransient = false) {
     const session = cloud!;
-    let stateClient = client!;
-    let activeToken = session.car.accessToken;
+    let active = session;
+    let vehicleClient = client!;
     const renew = async (force: boolean) => {
-      const next = await loadCloudSession(force, undefined, activeToken);
+      const next = await loadCloudSession(force, undefined, active.car.accessToken, session);
       signal.throwIfAborted();
-      if (!next || next.account.userId !== session.account.userId || next.deviceId !== session.deviceId) throw new CloudSessionExpired();
-      if (next.car.accessToken !== activeToken) {
-        activeToken = next.car.accessToken;
-        setCloud(current => current === session ? next : current);
-        stateClient = cloudClient(next);
+      if (!next) throw new CloudSessionExpired();
+      if (next.car.accessToken !== active.car.accessToken || next.car.hkdfKeyHex !== active.car.hkdfKeyHex ||
+          next.car.userId !== active.car.userId || next.car.expiresAt !== active.car.expiresAt || next.account.token !== active.account.token) {
+        const previous = active;
+        active = next;
+        setCloud(current => current === previous || current === session ? next : current);
+        vehicleClient = cloudClient(next);
       }
     };
+    signal.throwIfAborted();
     if (session.car.expiresAt <= Date.now() + 60_000) await renew(false);
-    try { return await stateClient.getState(currentId); }
+    try { return await read(vehicleClient, false); }
     catch (error) {
       signal.throwIfAborted();
-      if (error instanceof CloudRateLimited) throw error;
-      if (error instanceof CloudSessionExpired) await renew(true);
-      return stateClient.getState(currentId);
+      const rejected = vehicleCredentialsRejected(error);
+      if (rejected) await renew(true);
+      else if (!retryTransient || error instanceof CloudRateLimited) throw error;
+      return read(vehicleClient, rejected);
     }
   }
   async function controlClient(force = false) {
@@ -249,9 +265,7 @@ function useModel(widgetControl: boolean) {
     queryFn: async ({ signal }) => {
       if (recordCloud && vehicle && hasBackgroundRecorder()) {
         const result = await recorder.read({ scope: recordingScope(cloudKey), queue: recordingJournalScope(cloudKey, vehicle.vin), refresh: true }).catch(error => {
-          if (error?.code === 'auth') throw new CloudSessionExpired();
-          if (error?.code === 'rate') throw new CloudRateLimited();
-          throw error;
+          throw nativeVehicleFailure(error);
         });
         signal.throwIfAborted();
         if (result.owned) {
@@ -269,7 +283,7 @@ function useModel(widgetControl: boolean) {
         }
         if (diagnose) noteRecording(cloudKey, ['attempt']);
         try {
-          const report = await readCloudState(signal);
+          const report = await readCloudVehicle(signal, (vehicleClient, afterCredentialRenewal) => vehicleClient.getState(currentId, undefined, afterCredentialRenewal), true);
           if (diagnose && !signal.aborted) {
             const events: RecordingEvent[] = ['reply'];
             const at = recordingTime(report);
@@ -332,13 +346,13 @@ function useModel(widgetControl: boolean) {
     cloudState.dataUpdatedAt, supportsManualTrips(), nativeSampling, vehiclePolling.delay(), vehicle?.vin);
   const historyIssue = useIOSTripHistory(readCloudHistory && booted && manualTrip.binding ? JSON.stringify(manualTrip.binding) : '',
     manualTrip.state?.lastSample, manualTrip.state?.phase, cloudRecords.importFrames);
-  const stateExpired = cloudState.error instanceof CloudSessionExpired;
+  const stateExpired = cloudState.error instanceof CloudSessionExpired || cloudVehicles.error instanceof CloudSessionExpired;
   useEffect(() => { if (stateExpired && mode === 'cloud') setCloudExpired(true); }, [mode, stateExpired]);
-  const sessionError = [cloudVehicles.error, recordCloud ? cloudRecords.error : null].find(error => error instanceof CloudSessionExpired);
+  const sessionError = recordCloud && cloudRecords.error instanceof CloudSessionExpired ? cloudRecords.error : null;
   useEffect(() => {
     if (mode !== 'cloud' || !sessionError) return;
     let live = true;
-    void loadCloudSession(true, undefined, cloud?.car.accessToken).then(session => {
+    void loadCloudSession(true, undefined, cloud?.car.accessToken, cloud ?? undefined).then(session => {
       if (!live) return;
       if (session) { setCloud(session); setCloudExpired(false); void qc.invalidateQueries({ queryKey: ['cloud'] }); }
       else setCloudExpired(true);
@@ -399,6 +413,7 @@ function useModel(widgetControl: boolean) {
   const powertrain = simulated ? debug.powertrain : powertrainInfo.type;
   const ranges = liveState?.rangeReadings;
   const range = displayedRange(powertrain, ranges);
+  const rangeCycle = range.source === 'total' || range.source === 'combined' ? ranges?.cycles?.[range.source] : null;
   const haTemperature = usesHA || mode === 'ha' ? ha.batteryTemperature : null;
   const cloudTemperature = liveState?.batteryMinTempC == null ? null :
     { celsius: liveState.batteryMinTempC, at: vehicleReport, source: 'cloud' as const, heating: liveState.batteryHeating === true };
@@ -409,7 +424,7 @@ function useModel(widgetControl: boolean) {
     powertrain,
     range: simulated ? powertrain === 'reev' ? 782 : 195 : range.km,
     electricRange: simulated ? powertrain === 'reev' ? 362 : 195 : powertrain === 'bev' ? range.km : ranges?.ev ?? ranges?.live ?? null,
-    rangeLabel: powertrain === 'bev' ? '续航' : simulated || range.source === 'combined' || range.source === 'total' ? '综合续航' : '续航',
+    rangeLabel: powertrain === 'reev' ? (simulated ? 'CLTC' : rangeCycle ?? '续航') : '续航',
     fuel: powertrain === 'bev' ? null : simulated ? 38 : liveState?.fuelPercent ?? null,
     fuelRange: powertrain === 'bev' ? null : simulated ? 420 : liveState?.fuelRangeKm ?? null,
     locked: simulated ? true : liveState?.locked ?? null,

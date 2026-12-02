@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { Link, Navigate, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { useModelContext } from '../context';
 import { authorizeCloud, hasCloudSession, loadCloudSession } from './session';
-import { sendSmsCode } from '../../data/cloud/LiveClient';
+import { CloudSessionExpired, sendSmsCode } from '../../data/cloud/LiveClient';
 import { randomDeviceId } from '../../data/cloud/liveCrypto';
 import { failureFacts, loginFailureMessage, type LoginStage } from '../../data/serviceFailure';
 import { recordLoginFailure } from '../../platform/diagnostics';
@@ -75,7 +75,10 @@ export function Login() {
       if (!session) { setCanResume(false); setNote('本机没有已保存的会话，请登录。'); return; }
       model.chooseMode('cloud', session);
       navigate(session.vehicles.some(v => v.id === model.vehicleId) ? '/home' : '/vehicles', { replace: true });
-    } catch { setCanResume(false); setNote('无法恢复已保存的会话，请重新登录。'); }
+    } catch (error) {
+      if (error instanceof CloudSessionExpired) { setCanResume(false); setNote('已保存的会话已失效，请重新登录。'); }
+      else setNote('暂时无法恢复已保存的会话，请稍后重试。');
+    }
     finally { setBusy(null); }
   }
   return <div className="login"><img className="login-brand" src={asset('leaplink-icon-simple.png')} alt="LeapMore" width={76} height={76} />

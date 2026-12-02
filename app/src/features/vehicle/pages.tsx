@@ -3,7 +3,7 @@ import { PreparationSchedules } from './PreparationSchedules';
 import { loadPreparationPresets } from './PreparationPresets';
 import { TimePicker } from '../../ui/Picker';
 import { useEffect, useState } from 'react';
-import { AppBar, Hint, Section, stamp, Switch, value } from '../../ui/components';
+import { AppBar, Section, stamp, Switch, value } from '../../ui/components';
 import { Icon } from '../../ui/Icon';
 import { useModelContext } from '../context';
 import { ManualTripCard } from '../records/ManualTripCard';
@@ -16,6 +16,8 @@ import { FanSlider, TemperatureSlider } from './ClimateSliders';
 import { climatePresetIcon, manualClimateModes } from '../../data/cloud/climatePresets';
 import { chargeControlReady, permitsChargeControl } from '../../data/cloud/chargeControl';
 import type { ChargeControl } from '../../data/cloud/chargeControl';
+import { amapVehicleScope, useAmapWeather } from './amapServices';
+import { mapPoint } from './navigationDestination';
 
 const chargeActions = {
   stopCharge: { title: '结束充电', icon: 'plug' },
@@ -28,6 +30,9 @@ export function ClimatePage() {
 }
 function ClimateControls() {
   const model = useModelContext();
+  const location = !model.simulated && !model.expired && model.canSee('location') ? model.current.location : null;
+  const point = location && location.coordinate !== 'unknown' ? mapPoint(location) : null;
+  const weather = useAmapWeather(point, amapVehicleScope(model.profileScope, model.vehicle), model.canResolveVehicleAddress);
   const c = useVehicleControls();
   const cabin = useCabinDraft();
   const settings = c.climate;
@@ -86,10 +91,19 @@ function ClimateControls() {
   }
   const scheduleAllowed = model.cabin.action(361);
   const hasCabin = c.hasComfort || model.cabin.fridge('front') || model.cabin.fridge('rear');
+  const inside = <span className="climate-inside num">{model.current.inside == null ? '—' : model.current.inside}<small>℃</small></span>;
   return <><AppBar back="/home" className="climate-bar" title={<>
     <span className="sr-only">{model.name} · 空调</span>
-    <span className="climate-inside num">{model.current.inside == null ? '—' : model.current.inside}<small>℃</small></span>
-  </>} sub="车内温度" action={scheduleAllowed && <button className="climate-schedule" disabled={!!c.reason('prepareSchedule')}
+    {weather ? <span className="climate-readings">
+      <span>{inside}<span className="sub">车内温度</span></span>
+      <span className="climate-weather" aria-label={'室外 ' + weather.temperature + '℃ ' + weather.weather}>
+        <span className="climate-inside num">{weather.temperature}<small>℃</small></span>
+        <span className="sub">{weather.weather}{weather.cached && <time dateTime={new Date(weather.at).toISOString()}>
+          {' · ' + new Date(weather.at).toLocaleTimeString('zh-CN', { timeZone: 'Asia/Shanghai', hour: '2-digit', minute: '2-digit' })}
+        </time>}</span>
+      </span>
+    </span> : inside}
+  </>} sub={weather ? undefined : '车内温度'} action={scheduleAllowed && <button className="climate-schedule" disabled={!!c.reason('prepareSchedule')}
     onClick={openSchedule}>预约备车</button>} />
     <div className="page no-nav climate-page">
       <ControlNotice />
@@ -215,8 +229,7 @@ export function ChargingPage() {
   </div></>;
 }
 export function DrivingLock() {
-  return <><AppBar title="行车中无法控车" back="/home" /><div className="page no-nav">
-    <Hint kind="warn" icon="alert">当前车辆处于行驶状态。请安全停车、挂入 P 挡并刷新车况。</Hint>
-    <Section title="安全限制"><p>行驶期间，解锁、上锁、后备箱、车窗、空调、充电与寻车等远程操作暂停。</p></Section>
+  return <><AppBar title="行驶中的控车限制" back="/home" /><div className="page no-nav">
+    <Section title="安全限制"><p>行驶中仍可发送车门解锁和上锁指令。后备箱、车窗、空调、充电与寻车等远程操作需安全停车并挂入 P 挡后执行。</p></Section>
   </div></>;
 }

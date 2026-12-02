@@ -38,7 +38,7 @@ final class VehicleRecorderClient {
     }
     private void authorize(JSONObject s) throws Exception {
         JSONObject data = RecorderCloud.checked(RecorderCloud.http(
-            "GET", RecorderCloud.LIST + "list", RecorderCloud.headers(s, new JSONObject(), "", ""), null));
+            "GET", RecorderCloud.LIST + "list", RecorderCloud.headers(s, new JSONObject(), "", "", true), null));
         boolean hasVehicleList = false;
         JSONObject selected = null;
         boolean shared = false;
@@ -117,7 +117,7 @@ final class VehicleRecorderClient {
     }
     private JSONObject read(JSONObject s, String base, boolean form) throws Exception {
         JSONObject p = RecorderCloud.json("vin", vin),
-                   h = RecorderCloud.headers(s, p, vin, t03 ? "T03" : type);
+                   h = RecorderCloud.headers(s, p, vin, t03 ? "T03" : type, false);
         if (!form)
             h.put("Content-Type", "application/json");
         return RecorderCloud.http("POST", base + "/app/app-signal-service/signal/info/query", h,
@@ -126,50 +126,56 @@ final class VehicleRecorderClient {
     private RecordingSample parse(JSONObject reply) throws Exception {
         return RecordingSample.from(reply, vin, t03, mayLocate, System.currentTimeMillis());
     }
-    private RecordingSample read(JSONObject s) throws Exception {
+    private static boolean canTryRoute(RecorderCloud.Failure failure) {
+        return failure.kind.equals("empty") || failure.kind.equals("service")
+            && (Integer.valueOf(100).equals(failure.businessCode) || failure.httpStatus == 404);
+    }
+    private RecordingSample read(JSONObject s, boolean afterCredentialRenewal) throws Exception {
         long now = System.currentTimeMillis();
         if (now - checkedAt >= 60_000
             || !checkedToken.equals(s.getJSONObject("car").getString("accessToken")))
             authorize(s);
-        if (t03 && routeUntil > now)
-            return parse(read(s, route, routeForm));
-        JSONObject reply = read(s, RecorderCloud.CAR, true);
+        if (routeUntil > now) {
+            try { return parse(read(s, route, routeForm)); }
+            catch (RecorderCloud.Failure e) {
+                if (!canTryRoute(e) && !(t03 && afterCredentialRenewal && e.kind.equals("signature"))) throw e;
+                routeUntil = 0;
+                probeAfter = 0;
+            }
+        }
         try {
-            RecordingSample result = parse(reply);
+            RecordingSample result = parse(read(s, RecorderCloud.CAR, true));
             if (t03)
                 standardRoute = true;
             return result;
         } catch (RecorderCloud.Failure e) {
-            if (!t03 || standardRoute || now < probeAfter
-                || !(e.kind.equals("service") || e.kind.equals("empty"))
-                || !Arrays.asList(0, 100, 302002002, 302010205, 39).contains(RecorderCloud.code(reply)))
+            boolean retrySignature = t03 && afterCredentialRenewal && e.kind.equals("signature");
+            if (now < probeAfter || !retrySignature && (!canTryRoute(e) || standardRoute && e.httpStatus != 404))
                 throw e;
-            probeAfter = now + 60_000;
             JSONObject params = RecorderCloud.json("vin", vin);
             JSONObject data = RecorderCloud.checked(
                 RecorderCloud.http("GET", RecorderCloud.LIST + "getCarRoute?vin=" + RecorderCloud.enc(vin),
-                    RecorderCloud.headers(s, params, vin, "T03"), null));
-            if (!data.optString("vin", vin).equalsIgnoreCase(vin))
+                    RecorderCloud.headers(s, params, vin, t03 ? "T03" : type, true), null));
+            if (!data.optString("vin", vin).trim().equalsIgnoreCase(vin))
                 throw e;
-            URI uri = new URI(data.getString("appRegion"));
+            URI uri = new URI(data.optString("appRegion", ""));
             if (!"https".equals(uri.getScheme()) || uri.getHost() == null || uri.getRawUserInfo() != null
-                || uri.getPort() != -1 || uri.getQuery() != null || uri.getFragment() != null
+                || !uri.getHost().matches("(?i).+\\.leapmotor\\.(cn|com)")
+                || (uri.getPort() != -1 && uri.getPort() != 443) || uri.getQuery() != null || uri.getFragment() != null
                 || !Arrays.asList("", "/").contains(uri.getPath()))
                 throw e;
             String base = "https://" + uri.getHost();
             for (boolean form : new boolean[] {false, true}) {
-                if (form && base.equals(RecorderCloud.CAR))
+                if (form && (!t03 || base.equals(RecorderCloud.CAR)))
                     break;
-                JSONObject next = read(s, base, form);
                 try {
-                    RecordingSample result = parse(next);
+                    RecordingSample result = parse(read(s, base, form));
                     route = base;
                     routeForm = form;
                     routeUntil = now + 3_600_000;
                     return result;
                 } catch (RecorderCloud.Failure failure) {
-                    if (!(failure.kind.equals("empty") || failure.kind.equals("service"))
-                        || !Arrays.asList(0, 100).contains(RecorderCloud.code(next)))
+                    if (!canTryRoute(failure))
                         throw failure;
                 }
             }
@@ -180,12 +186,17 @@ final class VehicleRecorderClient {
     RecordingSample poll() throws Exception {
         JSONObject s = RecorderCloud.session(context, account, device, "", false, "");
         try {
-            return read(s);
+            return read(s, false);
         } catch (RecorderCloud.Failure e) {
-            if (!e.kind.equals("auth"))
+            if (!e.kind.equals("auth") && !e.kind.equals("signature"))
                 throw e;
-            return read(RecorderCloud.session(
-                context, account, device, s.getJSONObject("car").getString("accessToken"), false, ""));
+            JSONObject renewed = RecorderCloud.session(
+                context, account, device, s.getJSONObject("car").getString("accessToken"), false, "");
+            try { return read(renewed, true); }
+            catch (RecorderCloud.Failure second) {
+                if (!second.kind.equals("auth")) throw second;
+                throw new RecorderCloud.Failure("vehicleAuth", second.httpStatus, second.businessCode);
+            }
         }
     }
     int delay(RecordingSample sample, long now) {

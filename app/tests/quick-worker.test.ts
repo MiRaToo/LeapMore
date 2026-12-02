@@ -8,14 +8,19 @@ import { buildQuickWorker } from '../scripts/quick-worker.mjs';
 let js = '';
 before(async () => { js = (await buildQuickWorker(false))[0].output[0].code; });
 
-async function press(action: string, options: {mode?:string; confirm?:boolean; saved?:boolean; entered?:string; gear?:number; abilities?:string; carType?:string; denied?:boolean; rebind?:boolean; vinChanged?:boolean; uncertain?:boolean; loggedOut?:boolean; expired?:boolean; on?:boolean} = {}) {
+async function press(action: string, options: {mode?:string; confirm?:boolean; saved?:boolean; entered?:string; gear?:number; abilities?:string; carType?:string; denied?:boolean; rebind?:boolean; vinChanged?:boolean; uncertain?:boolean; loggedOut?:boolean; expired?:boolean; on?:boolean;
+  widgetPin?: boolean; wrongWidgetAction?: boolean; revokeWidgetPin?: boolean; rejectedWidgetPin?: boolean; pending?: boolean; harmony?: boolean} = {}) {
   const vin = 'FIXTURE00012345678';
   const first = action === 'prepare';
   const id = JSON.stringify(['cloud:test', 'car-a', vin, ...(first ? ['winter'] : [])]);
-  const target = { id, preset: first, ...(first && {definition:{ id:'winter', name:'冬日温暖', temperature:26, fan:3,
+  const target = { id, preset: first, ...(action.startsWith('widget-') && { widgetAction: options.wrongWidgetAction ? 'widget-find' : action }),
+    ...(first && {definition:{ id:'winter', name:'冬日温暖', temperature:26, fan:3,
     climate:true, climatePreset:'warm', seat:'none', steering:false, mirrors:false, destination:null }}) };
   const writes: URLSearchParams[] = [];
+  const keyReads: string[] = [];
   let listReads = 0, verified = false;
+  let effect = '';
+  const lock = ['lock-only', 'widget-lock', 'widget-unlock'].includes(action);
   const token = 'fixture-token'.repeat(8);
   let session = { account:{userId:'test',token:'fixture',accountNumber:'12345',refreshToken:'sample-refresh',expiresAt:Date.now()+(options.expired ? -1000 : 600_000)}, car:{accessToken:token,hkdfKeyHex:'ab'.repeat(16),expiresAt:Date.now()+(options.expired ? -1000 : 600_000)}, deviceId:'device', vehicles:[] };
   let finish!: (message:string)=>void;
@@ -24,7 +29,11 @@ async function press(action: string, options: {mode?:string; confirm?:boolean; s
     enteredPin: () => options.entered ?? '',
     input: () => options.rebind && verified ? '' : JSON.stringify(target),
     vault: (key:string) => {
+      keyReads.push(key);
       if (key === 'leapmotor-session') return options.loggedOut && verified ? '' : JSON.stringify(session);
+      if (key.startsWith('widget-control:pin:')) {
+        return options.widgetPin && !(options.revokeWidgetPin && verified) ? JSON.stringify('543210') : '';
+      }
       if (key.includes(':mode:')) return JSON.stringify({ mode:options.mode ?? 'instant', saved:options.saved ?? true });
       if (key.includes(':pin:')) return JSON.stringify('654321');
       return '';
@@ -46,36 +55,109 @@ async function press(action: string, options: {mode?:string; confirm?:boolean; s
           ...(options.denied && {rightList:'130'})}]};
       } else if (path.endsWith('/signal/info/query')) data={vin,signalMap:{sts:Date.now(),1010: options.gear ?? 0,1938:options.on == null ? undefined : +options.on}};
       else if (path.endsWith('/getCarRoute')) data={vin,appCenter:'https://appgateway.leapmotor.com',appRegion:'https://appgateway.leapmotor.com'};
-      else if (path.endsWith('/verifyoperatepwdnew')) { verified=true; data=true; }
+      else if (path.endsWith('/verifyoperatepwdnew')) {
+        verified=true;
+        if (options.rejectedWidgetPin) return JSON.stringify({status:200,body:JSON.stringify({code:4})});
+        data=true;
+      }
       else if (path.endsWith('/appremotectl')) {
         writes.push(new URLSearchParams(req.body));
         if (options.uncertain) throw new Error('timeout');
-        data=action === 'lock-only' ? {eventId:'ack'} : 'ack';
+        data=lock ? {eventId:'ack'} : 'ack';
       } else if (path.endsWith('/appremotectl/query')) {
-        if (action === 'lock-only') {
+        if (lock) {
           assert.equal(path, '/app/app-control-service/v3/api/appremotectl/query');
           assert.equal(url.searchParams.get('msgID'), 'ack');
           data={state:1};
-        } else data={status:'success'};
+        } else data={status: options.pending ? 'pending' : 'success'};
       }
       else throw new Error('unexpected endpoint');
       return JSON.stringify({status:200,body:JSON.stringify({code:0,data})});
     },
-    finish: (message: string) => finish(message),
+    finish: (message: string, raw: string) => { effect = raw; finish(message); },
   };
-  const context=vm.createContext({QuickHost:host, crypto, Uint8Array, Uint32Array, TextEncoder, URL, URLSearchParams, btoa, atob});
-  vm.runInContext(js,context);
-  context.LeapDirect.run(action,id);
+  let start: (approval?: string) => void;
+  if (options.harmony) {
+    const harmony = (await buildQuickWorker(false, 'harmony'))[0].output[0].code;
+    const worker = await import('data:text/javascript;base64,' + Buffer.from(harmony).toString('base64'));
+    start = () => { void worker.runWidget(action, id, { ...host,
+      http: async (raw: string) => host.http(raw),
+      session: async (previous: string, next: string) => host.session(previous, next),
+      encode: (value: string) => new TextEncoder().encode(value),
+      digest: async (data: Uint8Array) => new Uint8Array(await crypto.subtle.digest('SHA-256', data)),
+      sign: async (key: Uint8Array, data: Uint8Array) => new Uint8Array(await crypto.subtle.sign('HMAC',
+        await crypto.subtle.importKey('raw', key, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']), data)),
+      encrypt: async (key: Uint8Array, iv: Uint8Array, data: Uint8Array) => new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-CBC', iv },
+        await crypto.subtle.importKey('raw', key, 'AES-CBC', false, ['encrypt']), data)),
+      random: (size: number) => crypto.getRandomValues(new Uint8Array(size)),
+      toBase64: (data: Uint8Array) => Buffer.from(data).toString('base64'),
+      fromBase64: (value: string) => Uint8Array.from(Buffer.from(value, 'base64')),
+    }); };
+  } else {
+    const context=vm.createContext({QuickHost:host, crypto, Uint8Array, Uint32Array, TextEncoder, URL, URLSearchParams, btoa, atob});
+    vm.runInContext(js,context);
+    start = approval => context.LeapDirect.run(action,id,approval);
+  }
+  start();
   let message=await result;
   if (options.confirm && /^(pin|confirm):[a-f0-9]{64}$/.test(message)) {
     assert.equal(writes.length, 0);
     assert.equal(listReads, 0);
     result = new Promise(resolve => { finish = resolve; });
-    context.LeapDirect.run(action, id, message);
+    start(message);
     message = await result;
   }
-  return {message,writes};
+  return {message,writes,effect,keyReads};
 }
+
+test('widget commands use a separate PIN and update controls only after a vehicle receipt', async () => {
+  for (const [action, cmd, next] of [
+    ['widget-lock', '110', 'widget-unlock'], ['widget-unlock', '110', 'widget-lock'],
+    ['widget-climate-on', '170', 'widget-climate-off'], ['widget-climate-off', '170', 'widget-climate-on'],
+    ['widget-trunk-open', '130', 'widget-trunk-close'], ['widget-trunk-close', '130', 'widget-trunk-open'],
+    ['widget-find', '120', ''],
+  ]) {
+    const result = await press(action, { widgetPin: true, mode: 'verify' });
+    assert.equal(result.message, '车辆已确认', action);
+    assert.equal(result.writes.length, 1);
+    assert.equal(result.writes[0].get('cmdid'), cmd);
+    assert.ok(result.keyReads.some(key => /^widget-control:pin:[a-f0-9]{64}$/.test(key)));
+    assert.ok(result.keyReads.every(key => !key.startsWith('remote-control:')));
+    assert.equal(result.effect ? JSON.parse(result.effect).next : '', next);
+  }
+  for (const options of [{ widgetPin: false }, { revokeWidgetPin: true }, { rebind: true },
+    { rejectedWidgetPin: true }, { gear: 3 }, { denied: true }, { loggedOut: true }]) {
+    const result = await press('widget-find', { widgetPin: true, ...options });
+    assert.equal(result.writes.length, 0, JSON.stringify(options));
+    assert.equal(result.effect, '');
+  }
+  assert.equal((await press('widget-climate-on', { widgetPin: true, wrongWidgetAction: true })).writes.length, 0);
+  assert.equal((await press('widget-climate-on', { widgetPin: true, pending: true })).effect, '');
+  const quick = await press('find', { widgetPin: true, mode: 'verify' });
+  assert.match(quick.message, /^pin:/);
+  assert.ok(quick.keyReads.every(key => !key.startsWith('widget-control:')));
+});
+
+test('the Harmony widget uses the asynchronous native transport and credential update', async () => {
+  const result = await press('widget-find', { harmony: true, widgetPin: true, expired: true });
+  assert.equal(result.message, '车辆已确认');
+  assert.equal(result.writes.length, 1);
+});
+
+test('direct door lock and unlock can send in gear while other controls still require parking', async () => {
+  for (const [action, value, gear] of [['widget-lock', 'lock', 1], ['widget-unlock', 'unlock', 3], ['lock-only', 'lock', 1]] as const) {
+    const { message, writes } = await press(action, { widgetPin: true, gear, harmony: gear === 3 });
+    assert.equal(message, '车辆已确认', action);
+    assert.deepEqual(writes.map(write => [write.get('cmdid'), JSON.parse(write.get('state')!).value]), [['110', value]]);
+  }
+  for (const action of ['widget-climate-on', 'widget-trunk-open', 'window-close']) {
+    const { message, writes } = await press(action, { widgetPin: true, gear: 1 });
+    assert.match(message, /未确认车辆已驻车/);
+    assert.equal(writes.length, 0);
+  }
+  assert.equal((await press('widget-unlock', { gear: 1, widgetPin: true, denied: true })).writes.length, 0);
+  assert.equal((await press('widget-unlock', { gear: 1, widgetPin: false })).writes.length, 0);
+});
 
 test('system buttons send the bound command and wait for the vehicle receipt',async () => {
   for(const [action,id] of [['lock-only','110'],['climate-on','170'],['climate-off','170'],['find','120'],['prepare','360'],['climate-heat','170'],['climate-cool','170'],['climate-vent','170'],['climate-def','170'],['window-close','230'],['window-vent','230']]) {
@@ -181,4 +263,67 @@ test('iOS sampler verifies the bound vehicle, rejects stale reports and enforces
   assert.match(reply.interrupt ?? '',/授权/);
   assert.ok(calls.every(path => path.endsWith('/vehicle/list') || path.endsWith('/signal/info/query')));
   assert.equal(vm.runInNewContext(js+'; typeof LeapDirect.tripSampler', {URL, URLSearchParams}), 'undefined');
+});
+
+test('iOS recording recovers credentials, retries T03 on its region and survives state-only 401s', async () => {
+  const ios = (await buildQuickWorker(false, 'ios'))[0].output[0].code;
+  const vin = 'TEST-T03', deviceId = 'test-device';
+  const session = {
+    account: {userId: 'login-id', token: 'account', expiresAt: 0, refreshToken: 'refresh', accountNumber: 'encrypted'},
+    car: {accessToken: 'old', hkdfKeyHex: '01'.repeat(16), expiresAt: Date.now() + 600000}, deviceId,
+  };
+  let vault = JSON.stringify(session), locked = true, rejectState = false;
+  let exchanges = 0, refreshes = 0, routes = 0, regionReads = 0;
+  let result: {report?: CarState; interrupt?: string; delay?: number} = {};
+  const host = {
+    finish(_: string, value: string) { result = JSON.parse(value); },
+    tripSession(previous: string, next: string) {
+      if (locked) return '';
+      if (vault === previous) vault = next;
+      return vault;
+    },
+    http(raw: string) {
+      const {url, headers} = JSON.parse(raw), {hostname, pathname} = new URL(url);
+      let status = 200, code = 0, data: object = {};
+      if (pathname.endsWith('/getnewtoken')) { refreshes++; code = 45; }
+      else if (pathname.endsWith('/account/v1/login')) {
+        exchanges++;
+        data = {accountId:'vehicle-id', accessToken:'a.' + exchanges + '.AQID', signParam:{r2:'AQID', r3:'AQID'}};
+      } else if (pathname.endsWith('/vehicle/list')) {
+        assert.equal(headers.userId, 'login-id');
+        data = {bindcars:[{vin, carId:'car', carType:'T03'}]};
+      } else if (pathname.endsWith('/getCarRoute')) {
+        routes++;
+        assert.equal(headers.userId, 'login-id');
+        data = {vin, appRegion:'https://region-test.leapmotor.cn'};
+      } else if (pathname.endsWith('/signal/info/query')) {
+        if (rejectState) status = 401;
+        else if (hostname === 'region-test.leapmotor.cn') {
+          regionReads++;
+          assert.equal(headers.userId, 'vehicle-id');
+          assert.equal(headers['Content-Type'], 'application/json');
+          data = {vin, collectTime: Date.now(), signalMap:{1204:62}};
+        } else code = 302010205;
+      } else assert.fail('Unexpected sampler request ' + pathname);
+      return JSON.stringify({status, body:JSON.stringify({code,data})});
+    },
+  };
+  const ctx = vm.createContext({QuickHost:host, crypto, Uint8Array, Uint32Array, TextEncoder, URL, URLSearchParams, btoa, atob});
+  vm.runInContext(ios, ctx);
+  const sample = ctx.LeapDirect.tripSampler(vault, 'login-id', 'car', vin);
+  await sample(false);
+  assert.equal(result.report?.soc, 62);
+  assert.deepEqual([refreshes, exchanges, routes, regionReads], [1, 1, 1, 1]);
+  locked = false;
+  await sample(false);
+  assert.equal(JSON.parse(vault).car.userId, 'vehicle-id');
+  assert.equal(regionReads, 2);
+  rejectState = true;
+  await sample(false);
+  assert.equal(result.interrupt, undefined);
+  assert.equal(result.report, undefined);
+  assert.equal(exchanges, 2);
+  rejectState = false;
+  await sample(false);
+  assert.equal(result.report?.soc, 62);
 });
