@@ -1,10 +1,11 @@
-import { useId, useLayoutEffect, useRef } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef } from 'react';
 import type { ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import dialogPolyfill from 'dialog-polyfill';
 import { App as NativeApp } from '@capacitor/app';
 import { Capacitor, type PluginListenerHandle } from '@capacitor/core';
 import { Link } from 'react-router-dom';
+import { nativeSettings } from '../platform/settings';
 import { Icon } from './Icon';
 import type { IconName } from './Icon';
 
@@ -16,8 +17,49 @@ export const clock = (time: number | undefined | null) =>
 export const stamp = (time: number | undefined | null) =>
   time ? new Intl.DateTimeFormat('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false }).format(time) : '—';
 
+export function BackLink({ to, className = 'iconbtn', size = 18 }: { to: string; className?: string; size?: number }) {
+  return <Link className={className} to={to} aria-label="返回" data-page-back><Icon name="back" size={size} /></Link>;
+}
+
+export function useIosEdgeBack() {
+  useEffect(() => {
+    if (Capacitor.getPlatform() !== 'ios') return;
+    const backLink = () => {
+      if (document.hidden || document.querySelector('dialog[open]')) return;
+      const links = Array.from(document.querySelectorAll<HTMLAnchorElement>('a[data-page-back]')).filter(link =>
+        !link.closest('[hidden], [inert], [aria-hidden="true"]') && link.getClientRects().length > 0
+        && getComputedStyle(link).visibility === 'visible');
+      return links.length === 1 ? links[0] : undefined;
+    };
+    let enabled: boolean | undefined;
+    const sync = () => {
+      const next = !!backLink();
+      if (enabled === next) return;
+      enabled = next;
+      void nativeSettings.setEdgeBackEnabled({ enabled: next }).catch(() => {});
+    };
+    const back = () => backLink()?.click();
+    const observer = new MutationObserver(sync);
+    observer.observe(document.body, {
+      subtree: true, childList: true, attributes: true,
+      attributeFilter: ['open', 'hidden', 'inert', 'aria-hidden', 'data-page-back'],
+    });
+    document.addEventListener('visibilitychange', sync);
+    window.addEventListener('resize', sync);
+    window.addEventListener('leapmore:edgeback', back);
+    sync();
+    return () => {
+      observer.disconnect();
+      document.removeEventListener('visibilitychange', sync);
+      window.removeEventListener('resize', sync);
+      window.removeEventListener('leapmore:edgeback', back);
+      if (enabled) void nativeSettings.setEdgeBackEnabled({ enabled: false }).catch(() => {});
+    };
+  }, []);
+}
+
 export function AppBar({ title, back, leading, sub, action, className = '' }: { title: ReactNode; back?: string; leading?: ReactNode; sub?: ReactNode; action?: ReactNode; className?: string }) {
-  const backButton = back && <Link className="iconbtn" to={back} aria-label="返回"><Icon name="back" size={18} /></Link>;
+  const backButton = back && <BackLink to={back} />;
   return <header className={'appbar ' + className}>
     {leading ? <div className="appbar-leading">{backButton}{leading}</div> : backButton}
     <div className="grow"><div className="title">{title}</div>{sub && <div className="sub">{sub}</div>}</div>{action}

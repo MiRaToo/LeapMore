@@ -2,13 +2,12 @@ import { useQuery } from '@tanstack/react-query';
 import { marketFamily, modelYear } from '../../data/vehiclePicture';
 import { useEffect, useState } from 'react';
 import type { Dispatch, RefObject, SetStateAction } from 'react';
-import { Link } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import { useModelContext } from '../context';
 import { MarketPicker } from './MarketPicker';
 import { WrapEditor } from './WrapEditor';
 import type { Face, ModelStatus, useVehicleVisual } from './VehicleModel';
-import { Seg } from '../../ui/components';
+import { BackLink, Seg } from '../../ui/components';
 import { Icon } from '../../ui/Icon';
 
 const paints = [
@@ -65,7 +64,7 @@ export function AppearancePage({ active, show, setShow, visual, setPaused, model
   }[modelStatus];
   return <div className="stage3d appearance-layout" data-settings-open={!!show} data-wrap-editor={show === 'wrap' || undefined}>
     <div className="appearance-preview" ref={modelSlot} data-scene={mode === '3d' ? visual.scene : undefined}>
-    <div className="hud"><Link className="iconbtn glass" to="/home" aria-label="返回"><Icon name="back" size={21} /></Link><div className="appearance-tools">
+    <div className="hud"><BackLink className="iconbtn glass" to="/home" size={21} /><div className="appearance-tools">
       <button className="iconbtn glass" onClick={() => { setPaused(false); setMode(mode === '3d' ? '2d' : '3d'); if (show === 'wrap') setShow('settings'); }} aria-label="切换静态图"><Icon name="file" size={18} /></button>
       <button className="iconbtn glass" onClick={() => setShow(active => active === 'settings' ? null : 'settings')} aria-label="3D 设置"
         aria-expanded={!!show} aria-controls={show ? 'appearance-settings' : undefined}><Icon name="gear" size={18} /></button></div></div>
