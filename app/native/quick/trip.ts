@@ -1,4 +1,4 @@
-import { CloudSessionExpired, LiveVehicleClient, renewVehicleCredentials, vehicleCredentialsRejected } from '../../src/data/cloud/LiveClient';
+import { CloudSessionExpired, LiveVehicleClient, renewVehicleCredentials, vehicleCredentialsRejected, vehicleRenewalDue } from '../../src/data/cloud/LiveClient';
 import type { LiveVehicles } from '../../src/data/cloud/LiveClient';
 import { CloudRateLimited, VehiclePolling } from '../../src/data/cloud/polling';
 import { cloudFrame, RepeatedReportParking } from '../../src/data/cloud/records';
@@ -26,7 +26,7 @@ export function tripSampler(credentials: string, account: string, id: string, vi
     return session === next;
   }
   async function renew() {
-    const car = await renewVehicleCredentials(session.account, device, async next => save({ account: next }));
+    const car = await renewVehicleCredentials(session, async next => save({ account: next }));
     if (car) save({ car });
   }
   async function read(afterCredentialRenewal = false) {
@@ -46,7 +46,7 @@ export function tripSampler(credentials: string, account: string, id: string, vi
     try {
       if (account !== session.account.userId || !vin || !id) throw new CloudSessionExpired();
       if (pendingSave) save({});
-      if (session.car.expiresAt <= Date.now() + 30_000) await renew();
+      if (vehicleRenewalDue(session.car, 30_000)) await renew();
       const state = await read().catch(async error => {
         if (!vehicleCredentialsRejected(error)) throw error;
         await renew();

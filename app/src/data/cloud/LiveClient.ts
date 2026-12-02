@@ -17,7 +17,7 @@ import type { Charge } from '../ha/measurements';
 import { readDataset, updateDataset } from '../localDatabase';
 import { cloudDay, dayStart, energyParts, officialCharge, vehicleTimestamp } from './records';
 import { CloudRateLimited, vehicleRateLimited } from './polling';
-import { ACCOUNT_BASE, APP_SUBVERSION, APP_VERSION, GLOBAL_HOST, GLOBAL_BASE, CAR_BASE, deriveHkdfKeyHex, hmacSha256Hex, randomDeviceId, rsaEncryptPhone, sha256Hex, sortAndConcat } from './liveCrypto';
+import { ACCOUNT_BASE, APP_SUBVERSION, APP_VERSION, GLOBAL_HOST, GLOBAL_BASE, CAR_BASE, b64urlToBytes, deriveHkdfKeyHex, hmacSha256Hex, randomDeviceId, rsaEncryptPhone, sha256Hex, sortAndConcat } from './liveCrypto';
 import { requestBinary, requestJson, vehicleServiceOrigin } from './liveHttp';
 import { chargePlanState, chargeRepeatDays, encodeRemote, encryptOperationPin, needsParkingSentry, OperationPinRejected, RemoteCommandError } from './remote';
 import type { ChargePlanPatch, RemoteCommand } from './remote';
@@ -48,7 +48,31 @@ export interface CarLogin {
   userId?: string;
   refreshToken?: string;
   hkdfKeyHex: string;
-  expiresAt: number;
+  expiresAt: number; // Epoch milliseconds, or zero when the service provided no expiry.
+}
+
+function expiryTimestamp(seconds: unknown, baseMs = 0) {
+  if (typeof seconds !== 'number' && typeof seconds !== 'string') return 0;
+  const ms = Math.floor(Number(seconds) * 1000);
+  const timestamp = baseMs + ms;
+  return ms > 0 && Number.isSafeInteger(timestamp) ? timestamp : 0;
+}
+
+function vehicleJwtExpiry(token: string) {
+  const parts = token.split('.');
+  if (parts.length !== 3 || !parts[1]) return 0;
+  try {
+    const payload = JSON.parse(String.fromCharCode(...b64urlToBytes(parts[1])));
+    return expiryTimestamp(payload?.exp);
+  } catch {
+    return 0;
+  }
+}
+
+export function vehicleRenewalDue(car: Pick<CarLogin, 'accessToken' | 'expiresAt'>, windowMs: number) {
+  // Older versions could store an expiry derived from a zero or missing TTL even when the JWT has its own expiry.
+  const expiresAt = vehicleJwtExpiry(car.accessToken) || car.expiresAt;
+  return expiresAt > 0 && expiresAt <= Date.now() + windowMs;
 }
 
 const cloudAuthErrors = new Set([401, 302002004, 302010202, 302010219]);
@@ -213,7 +237,7 @@ export async function refreshAccountToken(account: AccountLogin, deviceId: strin
   return { ...account, token, refreshToken: data.refreshToken ? String(data.refreshToken) : account.refreshToken, expiresAt: Date.now() + (Number.isFinite(ttl) && ttl > 0 ? ttl : 21600) * 1000 };
 }
 
-export async function exchangeCarToken(account: AccountLogin, deviceId: string): Promise<CarLogin> {
+export async function exchangeCarToken(account: AccountLogin, deviceId: string, previousServiceUserId?: string): Promise<CarLogin> {
   if (!account.userId) throw new Error('账号登录响应缺少 accountId');
   const timestamp = String(Date.now());
   const core: Record<string, string> = {
@@ -254,13 +278,19 @@ export async function exchangeCarToken(account: AccountLogin, deviceId: string):
       const signParam = (data.signParam && typeof data.signParam === 'object' ? data.signParam : {}) as { r2?: string; r3?: string };
       const hkdfKeyHex = deriveHkdfKeyHex(accessToken, signParam);
       if (!hkdfKeyHex) throw new ServiceFailure('response', Number(res._status));
-      const ttl = Number(data.tokenExpireTime);
+      const reportedUserId = String(data.accountId ?? '').trim();
+      const userId = reportedUserId || previousServiceUserId?.trim() || undefined;
+      observeRead(account.userId, undefined, () => ({ operation: 'vehicle-identity',
+        source: reportedUserId ? 'response' : userId ? 'retained' : 'login-default',
+        matchesLogin: (userId || account.userId) === account.userId,
+        ...(previousServiceUserId !== undefined && { changed: (userId || account.userId) !== (previousServiceUserId || account.userId) }),
+      }));
       return {
         accessToken,
-        userId: data.accountId == null ? undefined : String(data.accountId),
+        userId,
         refreshToken: data.refreshToken ? String(data.refreshToken) : undefined,
         hkdfKeyHex,
-        expiresAt: Date.now() + (Number.isFinite(ttl) && ttl > 0 ? ttl : 7200) * 1000,
+        expiresAt: vehicleJwtExpiry(accessToken) || expiryTimestamp(data.tokenExpireTime, Date.now()),
       };
     }
     throw new ServiceFailure('response', Number(res._status));
@@ -270,8 +300,10 @@ export async function exchangeCarToken(account: AccountLogin, deviceId: string):
 }
 
 // Preserve a renewed account immediately, even if the subsequent vehicle exchange fails.
-export async function renewVehicleCredentials(account: AccountLogin, deviceId: string,
+export async function renewVehicleCredentials(session: Pick<LiveVehicles, 'account' | 'car' | 'deviceId'>,
   saveAccount: (next: AccountLogin) => Promise<boolean>, forceAccount = false) {
+  let { account } = session;
+  const { deviceId, car } = session;
   const atStage = async <T>(stage: RenewalStage, request: Promise<T>) => {
     try {
       const value = await request;
@@ -279,14 +311,17 @@ export async function renewVehicleCredentials(account: AccountLogin, deviceId: s
       return value;
     }
     catch (error) {
-      const failure = error instanceof ServiceFailure ? error : new ServiceFailure(failureFacts(error).kind);
+      let failure = error instanceof ServiceFailure ? error : new ServiceFailure(failureFacts(error).kind);
+      if (stage === 'exchange' && error instanceof CloudSessionExpired) {
+        failure = new CloudVehicleAuthRejected(error.httpStatus, error.businessCode);
+      }
       failure.renewalStage = stage;
       observeRead(account.userId, undefined, () => ({ operation: 'credential-renewal', source: 'web', ...failureFacts(failure) }));
       throw failure;
     }
   };
   const refresh = () => atStage('account', refreshAccountToken(account, deviceId));
-  const exchange = () => atStage('exchange', exchangeCarToken(account, deviceId));
+  const exchange = () => atStage('exchange', exchangeCarToken(account, deviceId, car.userId));
   const refreshDue = forceAccount || account.expiresAt <= Date.now() + 60_000;
   let refreshError: unknown;
   if (refreshDue) {
@@ -303,7 +338,7 @@ export async function renewVehicleCredentials(account: AccountLogin, deviceId: s
   }
   try { return await exchange(); }
   catch (error) {
-    if (!(error instanceof CloudSessionExpired)) throw error;
+    if (!(error instanceof CloudVehicleAuthRejected)) throw error;
     if (refreshDue) throw refreshError ?? error;
     account = await refresh();
     if (!await saveAccount(account)) return null;
@@ -503,6 +538,7 @@ export class LiveVehicleClient implements VehicleClient {
   }
 
   private get vehicleUserId() { return this.car.userId || this.account.userId; }
+  get vehicleIdentityMatchesLogin() { return this.vehicleUserId === this.account.userId; }
 
   async getVehicles(): Promise<Vehicle[]> {
     const headers = await signedHeaders(this.car, this.account.userId, this.deviceId, {});
@@ -561,7 +597,8 @@ export class LiveVehicleClient implements VehicleClient {
     const read = async (base: string, form: boolean, path: 'default' | 'cached' | 'assigned') => {
       const headers = await signedHeaders(this.car, this.vehicleUserId, this.deviceId, payload, vin, t03 ? 'T03' : carType);
       const request = { path, gateway: base === CAR_BASE ? 'default' : 'regional',
-        encoding: form ? 'form' : 'json', headerModel: modelField(headers.cartype), afterCredentialRenewal };
+        encoding: form ? 'form' : 'json', headerModel: modelField(headers.cartype),
+        identityMatchesLogin: this.vehicleIdentityMatchesLogin, afterCredentialRenewal };
       const started = Date.now();
       try {
         const reply = await requestJson('POST', base + '/app/app-signal-service/signal/info/query', {
@@ -1155,7 +1192,7 @@ export async function connectLive(phone: string, code: string, deviceId = random
   catch (error) {
     if (!vehicleCredentialsRejected(error)) throw error;
     onStage?.('vehicle-auth');
-    car = await exchangeCarToken(account, deviceId);
+    car = await exchangeCarToken(account, deviceId, car.userId);
     onStage?.('vehicle-list');
     vehicles = await getVehicles();
   }

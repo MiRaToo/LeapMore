@@ -1,6 +1,6 @@
 import 'core-js/web/url';
 import 'core-js/web/url-search-params';
-import { CloudSessionExpired, renewVehicleCredentials, LiveVehicleClient, RemoteDeliveryUnknown } from '../../src/data/cloud/LiveClient';
+import { CloudSessionExpired, renewVehicleCredentials, LiveVehicleClient, RemoteDeliveryUnknown, vehicleRenewalDue } from '../../src/data/cloud/LiveClient';
 import type { LiveVehicles } from '../../src/data/cloud/LiveClient';
 import { matchesReportedCommand, requiresSeatReadback, seatCommandFeedback, OperationPinRejected, RemoteCommandError } from '../../src/data/cloud/remote';
 import type { RemoteCommand } from '../../src/data/cloud/remote';
@@ -106,8 +106,8 @@ async function execute(action: string, target: string, approval: string) {
     const raw = QuickHost.credentials(accountId, deviceId);
     if (raw === 'auth' || raw === 'binding') throw new CloudSessionExpired();
     session = JSON.parse(raw) as LiveVehicles;
-  } else if (session.car.expiresAt <= Date.now() + 30_000) {
-    const car = await renewVehicleCredentials(session.account, deviceId, async account => {
+  } else if (vehicleRenewalDue(session.car, 30_000)) {
+    const car = await renewVehicleCredentials(session, async account => {
       const next = { ...session!, account };
       session = await save(next);
       return session === next;

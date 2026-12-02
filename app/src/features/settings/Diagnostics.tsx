@@ -100,6 +100,7 @@ export function Diagnostics() {
           stateReadTrace: JSON.stringify(networkReport.trace ?? null),
           ...Object.fromEntries(Object.entries(networkReport.checks).map(([key, value]) => ['check.' + key, JSON.stringify(value)])) } : {}),
         ...(m.mode === 'cloud' ? { vehicleSelected: String(!!m.vehicle), selectedRole: m.vehicle ? m.vehicle.shared ? 'shared' : 'owner' : 'none',
+          vehicleIdentityMatchesLogin: m.client ? String(m.client.vehicleIdentityMatchesLogin) : 'unknown',
           vehicleCount: String(m.vehicles.length), vehicleListQuery: m.cloudDiagnostics.listStatus,
           vehicleListLastSuccess: iso(m.cloudDiagnostics.listLastSuccess), vehicleStateQuery: m.cloudDiagnostics.stateStatus,
           vehicleStateLastSuccess: iso(m.cloudDiagnostics.stateLastSuccess), vehicleReportedAt: iso(m.current.reportedAt),

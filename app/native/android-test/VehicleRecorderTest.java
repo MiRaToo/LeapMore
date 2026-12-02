@@ -38,6 +38,11 @@ public class VehicleRecorderTest {
     private static boolean rejectStateSignature;
     private static boolean rejectAllSignatures, primarySignature, refuseRenewal, state401;
     private static boolean rejectExchange;
+    private static boolean rejectExchange401;
+    private static Object exchangeUserId = "vehicle-user";
+    private static Object exchangeTtl;
+    private static String exchangeToken = "a.b.AQID";
+    private static boolean checkTimeouts;
     private static boolean mileage = true;
     private static String carType = "T03";
     private static volatile long reported;
@@ -52,6 +57,16 @@ public class VehicleRecorderTest {
                 return new HttpsURLConnection(url) {
                     @Override
                     public int getResponseCode() {
+                        if (checkTimeouts) {
+                            String path = url.getPath();
+                            int expected = path.endsWith("/getnewtoken") || path.endsWith("/login") ? 20_000 : 6_000;
+                            assertEquals(expected, getConnectTimeout());
+                            assertEquals(expected, getReadTimeout());
+                        }
+                        if (rejectExchange401 && url.getPath().endsWith("/login")) {
+                            exchanges.incrementAndGet();
+                            return 401;
+                        }
                         return state401 && url.getPath().endsWith("/query") ? 401 : 200;
                     }
                     @Override
@@ -103,7 +118,7 @@ public class VehicleRecorderTest {
             exchanges.incrementAndGet();
             return rejectExchange ? RecorderCloud.json("code", 500)
                                   : RecorderCloud.json("code", 0, "data",
-                                      RecorderCloud.json("accessToken", "a.b.AQID", "accountId", "vehicle-user", "signParam",
+                                      RecorderCloud.json("accessToken", exchangeToken, "tokenExpireTime", exchangeTtl, "accountId", exchangeUserId, "signParam",
                                           RecorderCloud.json("r2", "AQID", "r3", "AQID")));
         }
         if (path.endsWith("/list")) {
@@ -135,12 +150,131 @@ public class VehicleRecorderTest {
         throw new AssertionError("unexpected fixture route");
     }
     private static JSONObject session(boolean expire) throws Exception {
-        long expiry = expire ? 0 : System.currentTimeMillis() + 3_600_000;
+        long expiry = System.currentTimeMillis() + (expire ? -120_000 : 3_600_000);
         return RecorderCloud.json("deviceId", "device", "account",
             RecorderCloud.json("userId", "account", "expiresAt", expiry, "accountNumber", "fixture", "token",
                 "old", "refreshToken", "initial"),
             "car", RecorderCloud.json("accessToken", "old", "expiresAt", expiry, "hkdfKeyHex", "010203"));
     }
+    @Test
+    public void renewalKeepsOnlyTheBoundSessionsLastVehicleUserId() throws Exception {
+        Context c = testContext();
+        try {
+            for (Object missing : new Object[] {null, JSONObject.NULL, "", "  "}) {
+                exchangeUserId = missing;
+                JSONObject saved = session(false);
+                saved.getJSONObject("car").put("userId", "previous-user").put("expiresAt", 1);
+                seed(c, saved);
+                JSONObject renewed = RecorderCloud.session(c, "account", "device", "", false, "");
+                assertEquals("previous-user", renewed.getJSONObject("car").getString("userId"));
+                assertEquals("a.b.AQID", renewed.getJSONObject("car").getString("accessToken"));
+                assertEquals("previous-user", new JSONObject(LeapVaultPlugin.stored(c, "leapmotor-session"))
+                    .getJSONObject("car").getString("userId"));
+            }
+
+            exchangeUserId = "new-user";
+            JSONObject updated = RecorderCloud.session(c, "account", "device", "a.b.AQID", false, "");
+            assertEquals("new-user", updated.getJSONObject("car").getString("userId"));
+
+            exchangeUserId = null;
+            JSONObject other = session(false);
+            other.getJSONObject("account").put("userId", "other-account");
+            other.getJSONObject("car").put("expiresAt", 1);
+            seed(c, other);
+            try {
+                RecorderCloud.session(c, "account", "device", "", false, "");
+                fail("expected stale binding to be rejected");
+            } catch (RecorderCloud.Failure expected) {
+                assertEquals("binding", expected.kind);
+            }
+            JSONObject firstRenewal = RecorderCloud.session(c, "other-account", "device", "", false, "");
+            assertFalse(firstRenewal.getJSONObject("car").has("userId"));
+        } finally {
+            exchangeUserId = "vehicle-user";
+        }
+    }
+
+    @Test
+    public void onlyRenewalRequestsUseTheLongerTimeout() throws Exception {
+        Context c = testContext();
+        seed(c, session(true));
+        exchanges.set(0);
+        renewals.set(0);
+        checkTimeouts = true;
+        try {
+            reported = System.currentTimeMillis();
+            assertEquals(reported, new VehicleRecorderClient(c, binding()).poll().at);
+            assertEquals(1, renewals.get());
+            assertEquals(1, exchanges.get());
+        } finally {
+            checkTimeouts = false;
+        }
+    }
+
+    @Test
+    public void vehicleTtlFallsBackToUnknownAndRemainsUsable() throws Exception {
+        Context c = testContext();
+        try {
+            Object[][] cases = {
+                {null, 0}, {JSONObject.NULL, 0}, {0, 0}, {-1, 0}, {"unknown", 0}, {true, 0},
+                {"1e300", 0}, {0.0001, 0}, {3, 3000}, {0.5, 500}, {"120", 120_000}
+            };
+            for (Object[] entry : cases) {
+                exchangeTtl = entry[0];
+                seed(c, session(false));
+                exchanges.set(0);
+                long before = System.currentTimeMillis();
+                JSONObject actual = RecorderCloud.session(c, "account", "device", "old", false, "");
+                long after = System.currentTimeMillis();
+                long expiry = actual.getJSONObject("car").getLong("expiresAt");
+                long duration = (Integer)entry[1];
+                if (duration > 0) {
+                    assertTrue(expiry >= before + duration && expiry <= after + duration);
+                } else {
+                    assertEquals(0, expiry);
+                    RecorderCloud.session(c, "account", "device", "", false, "");
+                    assertEquals(1, exchanges.get());
+                }
+            }
+        } finally {
+            exchangeTtl = null;
+        }
+    }
+
+    private static String fixtureToken(long exp) throws Exception {
+        byte[] payload = RecorderCloud.bytes(RecorderCloud.json("exp", exp).toString());
+        return "e30." + android.util.Base64.encodeToString(payload,
+            android.util.Base64.URL_SAFE | android.util.Base64.NO_WRAP | android.util.Base64.NO_PADDING) + ".AQID";
+    }
+
+    @Test
+    public void jwtExpiryOverridesExchangedTtlAndOldCachedDeadlines() throws Exception {
+        Context c = testContext();
+        long nowSeconds = System.currentTimeMillis() / 1000;
+        try {
+            exchangeToken = fixtureToken(nowSeconds + 3600);
+            exchangeTtl = 3;
+            seed(c, session(false));
+            JSONObject renewed = RecorderCloud.session(c, "account", "device", "old", false, "");
+            assertEquals((nowSeconds + 3600) * 1000, renewed.getJSONObject("car").getLong("expiresAt"));
+
+            renewed.getJSONObject("car").put("expiresAt", 1);
+            seed(c, renewed);
+            exchanges.set(0);
+            RecorderCloud.session(c, "account", "device", "", false, "");
+            assertEquals(0, exchanges.get());
+
+            renewed.getJSONObject("car").put("accessToken", fixtureToken(nowSeconds - 60))
+                .put("expiresAt", (nowSeconds + 7200) * 1000);
+            seed(c, renewed);
+            RecorderCloud.session(c, "account", "device", "", false, "");
+            assertEquals(1, exchanges.get());
+        } finally {
+            exchangeToken = "a.b.AQID";
+            exchangeTtl = null;
+        }
+    }
+
     private static JSONObject binding() throws Exception {
         return RecorderCloud.json("scope", scope, "queue", scope, "device", "device", "account", "account",
             "vehicle", "car", "vin", vin, "location", true);
@@ -183,6 +317,44 @@ public class VehicleRecorderTest {
                 .getJSONObject("car")
                 .getString("accessToken"));
         assertEquals(1, renewals.get());
+    }
+
+    @Test
+    public void exchange401AfterAccountRenewalPreservesAccountAndReportsVehicleFailure() throws Exception {
+        Context c = testContext();
+        rejectExchange401 = true;
+        try {
+            for (boolean refreshDue : new boolean[] {false, true}) {
+                seed(c, session(refreshDue));
+                renewals.set(0);
+                exchanges.set(0);
+                try {
+                    RecorderCloud.session(c, "account", "device", "old", false, "");
+                    fail("expected the vehicle exchange rejection");
+                } catch (RecorderCloud.Failure expected) {
+                    assertEquals("vehicleAuth", expected.kind);
+                    assertEquals("exchange", expected.renewalStage);
+                    assertEquals(401, expected.httpStatus);
+                }
+                assertEquals(1, renewals.get());
+                assertEquals(refreshDue ? 1 : 2, exchanges.get());
+                JSONObject saved = new JSONObject(LeapVaultPlugin.stored(c, "leapmotor-session"));
+                assertEquals("renewed", saved.getJSONObject("account").getString("token"));
+            }
+            seed(c, session(true));
+            refuseRenewal = true;
+            try {
+                RecorderCloud.session(c, "account", "device", "old", false, "");
+                fail("expected the account renewal rejection");
+            } catch (RecorderCloud.Failure expected) {
+                assertEquals("auth", expected.kind);
+                assertEquals("account", expected.renewalStage);
+                assertEquals(Integer.valueOf(45), expected.businessCode);
+            }
+        } finally {
+            rejectExchange401 = false;
+            refuseRenewal = false;
+        }
     }
 
     @Test

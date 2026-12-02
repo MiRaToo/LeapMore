@@ -1,7 +1,7 @@
 import { observeRead } from '../../data/cloud/stateReadTrace';
 import { failureFacts } from '../../data/serviceFailure';
 import type { LoginStage } from '../../data/serviceFailure';
-import { CloudSessionExpired, connectLive, LiveVehicleClient, nativeVehicleFailure, renewVehicleCredentials } from '../../data/cloud/LiveClient';
+import { CloudSessionExpired, connectLive, LiveVehicleClient, nativeVehicleFailure, renewVehicleCredentials, vehicleRenewalDue } from '../../data/cloud/LiveClient';
 import type { LiveVehicles } from '../../data/cloud/LiveClient';
 import type { Vehicle } from '../../data/types';
 import { androidSessionVault, secureGet, secureRemove, secureSet } from '../../platform/secure';
@@ -30,7 +30,7 @@ export async function loadCloudSession(force = false, checkIn?: { rejectedToken?
   const rejected = force ? rejectedCar ?? stored.car.accessToken : undefined;
   const refreshAccount = (session: LiveVehicles) => session.account.token === checkIn?.rejectedToken;
   const needsRenewal = (session: LiveVehicles) => session.car.accessToken === rejected ||
-    session.car.expiresAt <= Date.now() + 60_000 || refreshAccount(session) ||
+    vehicleRenewalDue(session.car, 60_000) || refreshAccount(session) ||
     !!checkIn && session.account.expiresAt <= Date.now() + 60_000;
   if (!needsRenewal(stored)) return stored;
   const vault = androidSessionVault();
@@ -39,7 +39,10 @@ export async function loadCloudSession(force = false, checkIn?: { rejectedToken?
       const result = await vault.credentials({ account: stored.account.userId, device: stored.deviceId,
         checkAccount: !!checkIn, rejectedAccount: checkIn?.rejectedToken,
         rejectedCar: rejected });
-      observeRead(stored.account.userId, undefined, () => ({ operation: 'credential-renewal', source: 'android-vault', result: 'ok' }));
+      observeRead(stored.account.userId, undefined, () => ({ operation: 'credential-renewal', source: 'android-vault', result: 'ok',
+        identityMatchesLogin: (result.car.userId || result.account.userId) === result.account.userId,
+        identityChanged: (stored.car.userId || stored.account.userId) !== (result.car.userId || result.account.userId),
+      }));
       return generation === expected ? result : null;
     } catch (error) {
       observeRead(stored.account.userId, undefined, () => ({ operation: 'credential-renewal', source: 'android-vault',
@@ -82,7 +85,7 @@ async function renew(stored: LiveVehicles, expected: number, refreshAccount: boo
     });
     return session as LiveVehicles | null;
   }
-  const car = await renewVehicleCredentials(stored.account, stored.deviceId, async account => !!await save({ account }), refreshAccount);
+  const car = await renewVehicleCredentials(stored, async account => !!await save({ account }), refreshAccount);
   return car ? save({ car }) : null;
 }
 

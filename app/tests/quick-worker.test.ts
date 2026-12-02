@@ -317,6 +317,8 @@ test('iOS recording recovers credentials, retries T03 on its region and survives
   locked = false;
   await sample(false);
   assert.equal(JSON.parse(vault).car.userId, 'vehicle-id');
+  assert.equal(JSON.parse(vault).car.expiresAt, 0);
+  assert.equal(exchanges, 1, 'a usable session with unknown expiry is not renewed again');
   assert.equal(regionReads, 2);
   rejectState = true;
   await sample(false);

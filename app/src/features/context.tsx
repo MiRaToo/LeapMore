@@ -15,7 +15,7 @@ import { useChargeFees } from './records/useChargeFees';
 import { allGrants, defaultRecordSource, defaultTariff, sourceUsesHA, sourceUsesPhone, themeAccents, themeModes, useSetting } from '../data/preferences';
 import type { Favorite, Grant, Source, ThemeAccent, ThemeMode } from '../data/preferences';
 import { observeRead, responseShape } from '../data/cloud/stateReadTrace';
-import { CloudSessionExpired, mapState, nativeVehicleFailure, vehicleCredentialsRejected } from '../data/cloud/LiveClient';
+import { CloudSessionExpired, mapState, nativeVehicleFailure, vehicleCredentialsRejected, vehicleRenewalDue } from '../data/cloud/LiveClient';
 import type { LiveVehicleClient, LiveVehicles } from '../data/cloud/LiveClient';
 import { applyConfirmedControls, awaitingControlEcho, confirmedStatePatch, controlEchoWindow } from '../data/cloud/remote';
 import type { ConfirmedControl, RemoteCommand } from '../data/cloud/remote';
@@ -225,7 +225,7 @@ function useModel(widgetControl: boolean) {
       }
     };
     signal.throwIfAborted();
-    if (session.car.expiresAt <= Date.now() + 60_000) await renew(false);
+    if (vehicleRenewalDue(session.car, 60_000)) await renew(false);
     try { return await read(vehicleClient, false); }
     catch (error) {
       signal.throwIfAborted();

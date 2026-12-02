@@ -27,6 +27,7 @@ final class RecorderCloud {
     static final String CAR = "https://appgateway.leapmotor.com";
     static final String ACCOUNT = "https://appuser.leapmotor.cn/app-user";
     static final String VERSION = "1.22.98";
+    private static final int RENEWAL_TIMEOUT_MS = 20_000;
     private static final SecureRandom RANDOM = new SecureRandom();
 
     static class Failure extends IOException {
@@ -75,6 +76,10 @@ final class RecorderCloud {
     }
 
     static JSONObject http(String method, String address, JSONObject headers, String body) throws Exception {
+        return http(method, address, headers, body, 6_000);
+    }
+
+    private static JSONObject http(String method, String address, JSONObject headers, String body, int timeoutMs) throws Exception {
         URL url = new URL(address);
         String host = url.getHost().toLowerCase(Locale.ROOT);
         if (!"https".equals(url.getProtocol()) || url.getUserInfo() != null || url.getPort() != -1
@@ -86,8 +91,8 @@ final class RecorderCloud {
         try {
             conn.setUseCaches(false);
             conn.setInstanceFollowRedirects(false);
-            conn.setConnectTimeout(6000);
-            conn.setReadTimeout(6000);
+            conn.setConnectTimeout(timeoutMs);
+            conn.setReadTimeout(timeoutMs);
             conn.setRequestMethod(method);
             for (java.util.Iterator<String> it = headers.keys(); it.hasNext();) {
                 String k = it.next();
@@ -221,7 +226,7 @@ final class RecorderCloud {
             ACCOUNT + "/appuseroperate/getnewtoken?timespan=" + time + "&nonce=" + nonce
                 + "&deviceID=" + enc(device) + "&accountId=" + enc(id) + "&accountNumber=" + enc(number)
                 + "&signStr=" + sign,
-            h, null);
+            h, null, RENEWAL_TIMEOUT_MS);
         if (code(reply) == 45) throw new Failure("auth", 200, 45);
         JSONObject data = checked(reply);
         String token = data.getString("token");
@@ -233,7 +238,24 @@ final class RecorderCloud {
         long ttl = data.optLong("tokenExpired", 21600);
         return next.put("expiresAt", System.currentTimeMillis() + 1000L * (ttl > 0 ? ttl : 21600));
     }
-    private static JSONObject exchange(JSONObject account) throws Exception {
+    private static long validTimestamp(double millis) {
+        return millis > 0 && millis <= 9_007_199_254_740_991L ? (long)millis : 0;
+    }
+
+    // Used only to schedule renewal. The vehicle service decides whether the token is valid.
+    private static long jwtExpiryMillis(String token) {
+        String[] parts = token.split("\\.", -1);
+        if (parts.length != 3) return 0;
+        try {
+            byte[] payload = Base64.decode(parts[1], Base64.URL_SAFE);
+            JSONObject claims = new JSONObject(new String(payload, StandardCharsets.UTF_8));
+            return validTimestamp(claims.optDouble("exp") * 1000);
+        } catch (IllegalArgumentException | org.json.JSONException ignored) {
+            return 0;
+        }
+    }
+
+    private static JSONObject exchange(JSONObject account, JSONObject previousCar) throws Exception {
         JSONObject h = core().put("nonce", nonce());
         JSONObject body = json("identifier", account.getString("userId"), "security",
             account.getString("token"), "identifierType", "1");
@@ -243,7 +265,7 @@ final class RecorderCloud {
         JSONObject reply = null;
         for (String variant : Arrays.asList(sig.toUpperCase(Locale.ROOT), sig, null)) {
             h.put("sign", variant).put("digest", variant);
-            reply = http("POST", GLOBAL + "/base/base-user/account/v1/login", h, body.toString());
+            reply = http("POST", GLOBAL + "/base/base-user/account/v1/login", h, body.toString(), RENEWAL_TIMEOUT_MS);
             JSONObject data;
             try { data = checked(reply); }
             catch (Failure error) {
@@ -262,9 +284,16 @@ final class RecorderCloud {
                     throw new IOException();
                 for (int i = 0; i < key.length; i++)
                     key[i] = (byte) (b[i] ^ r2[i] ^ r3[i]);
-                return json("accessToken", token, "userId", data.isNull("accountId") ? null : data.getString("accountId"), "hkdfKeyHex", hex(key), "refreshToken",
-                    data.opt("refreshToken"), "expiresAt",
-                    System.currentTimeMillis() + data.optLong("tokenExpireTime", 7200) * 1000L);
+                String userId = data.isNull("accountId") ? "" : data.getString("accountId").trim();
+                if (userId.isEmpty() && !previousCar.isNull("userId"))
+                    userId = previousCar.getString("userId").trim();
+                long expiresAt = jwtExpiryMillis(token);
+                if (expiresAt == 0) {
+                    long ttlMillis = validTimestamp(data.optDouble("tokenExpireTime") * 1000);
+                    if (ttlMillis > 0) expiresAt = validTimestamp(System.currentTimeMillis() + ttlMillis);
+                }
+                return json("accessToken", token, "userId", userId.isEmpty() ? null : userId, "hkdfKeyHex", hex(key), "refreshToken",
+                    data.opt("refreshToken"), "expiresAt", expiresAt);
             } catch (Exception error) {
                 error.addSuppressed(new HttpObservation("decode-credential", 0));
                 throw error;
@@ -285,8 +314,12 @@ final class RecorderCloud {
             throw new Failure("binding");
         long soon = System.currentTimeMillis() + 60_000;
         boolean forcedAccount = a.getString("token").equals(rejectedAccount);
+        String carToken = car.getString("accessToken");
+        // Older releases cached a TTL-derived deadline even when the token carried its own exp.
+        long expiresAt = jwtExpiryMillis(carToken);
+        if (expiresAt == 0) expiresAt = validTimestamp(car.optDouble("expiresAt"));
         if (!forcedAccount && !(checkAccount && a.optLong("expiresAt") <= soon)
-            && car.optLong("expiresAt") > soon && !car.getString("accessToken").equals(rejectedCar))
+            && (expiresAt <= 0 || expiresAt > soon) && !carToken.equals(rejectedCar))
             return s;
         boolean refreshDue = forcedAccount || a.optLong("expiresAt") <= soon;
         Failure refreshError = null;
@@ -302,15 +335,15 @@ final class RecorderCloud {
                 original = savePart(ctx, original, "account", a);
             }
         }
-        try { car = exchange(a); }
+        try { car = exchange(a, car); }
         catch (Exception e) {
             Failure failure = atStage(e, "exchange");
-            if (!"auth".equals(failure.kind)) throw failure;
+            if (!"vehicleAuth".equals(failure.kind)) throw failure;
             if (refreshDue) throw refreshError == null ? failure : refreshError;
             try { a = refresh(a, device); }
             catch (Exception refreshFailure) { throw atStage(refreshFailure, "account"); }
             original = savePart(ctx, original, "account", a);
-            try { car = exchange(a); }
+            try { car = exchange(a, car); }
             catch (Exception exchangeFailure) { throw atStage(exchangeFailure, "exchange"); }
         }
         return new JSONObject(savePart(ctx, original, "car", car));
@@ -322,6 +355,8 @@ final class RecorderCloud {
         }
         Failure failure = e instanceof Failure ? (Failure)e
             : new Failure("transport", observation == null ? 0 : observation.status, null);
+        if ("exchange".equals(stage) && "auth".equals(failure.kind))
+            failure = new Failure("vehicleAuth", failure.httpStatus, failure.businessCode);
         failure.nativeStep = observation != null ? observation.step
             : e instanceof Failure && failure.httpStatus != 0 ? "service-response" : "local-processing";
         failure.nativeReason = e instanceof Failure ? "service-result"

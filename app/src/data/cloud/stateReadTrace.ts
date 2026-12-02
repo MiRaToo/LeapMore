@@ -1,7 +1,7 @@
 import { failureFacts } from '../serviceFailure.ts';
 
 type Summary = Record<string, string | boolean | number | undefined>;
-type Event = Summary & { operation: 'vehicle-list-row' | 'vehicle-state' | 'region-discovery' | 'credential-renewal' | 'native-recorder' };
+type Event = Summary & { operation: 'vehicle-list-row' | 'vehicle-state' | 'region-discovery' | 'credential-renewal' | 'vehicle-identity' | 'native-recorder' };
 type Listener = { account: string; vin: string; events: Event[]; omitted: number };
 const listeners = new Set<Listener>();
 
