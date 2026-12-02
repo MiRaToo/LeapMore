@@ -274,6 +274,10 @@ try{
  await b.run("[...document.querySelectorAll('button.row')].find(e=>e.innerText.startsWith('电价设置')).click()");
  for (let i=0; i<30 && !await b.run("!!document.querySelector('dialog[open] .tariff-sheet')"); i++) await wait(80);
  assert.match(await b.run('document.querySelector(".tariff-sheet").innerText'),/直流快充/);
+ const tariffInputFontSizes = await b.run(`Array.from(document.querySelectorAll('.tariff-sheet input[type=number]'),
+   input => parseFloat(getComputedStyle(input).fontSize))`);
+ assert.ok(tariffInputFontSizes.length > 0 && tariffInputFontSizes.every(size => size >= 16),
+   'Tariff number inputs meet the iOS focus zoom threshold: ' + tariffInputFontSizes.join(', '));
  assert.ok(await b.run(`(() => {
    const sheet = document.querySelector('.tariff-sheet'), edge = sheet.getBoundingClientRect().right;
    return Array.from(sheet.querySelectorAll('input')).every(input => input.getBoundingClientRect().right <= edge - 10);

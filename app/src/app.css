@@ -442,6 +442,7 @@ html[data-theme=dark] .sample-card { --sample-temp: #f4ae7b; }
 .app-icon-options + p { margin: 8px 0 0; }
 .tariff-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .tariff-grid label, .tariff-grid input { min-width: 0; width: 100%; }
+.tariff-sheet input[type=number] { font-size: 16px; }
 .vehicle-energy-sheet .tariff-grid { margin-block: 12px; }
 .vehicle-energy-sheet .tariff-grid input {
   min-width: 0; height: 40px; padding: 0 9px; border: 1px solid var(--line); border-radius: 9px;
