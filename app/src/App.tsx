@@ -22,7 +22,7 @@ import { useModelContext } from './features/context';
 import { SlidingSelector } from './ui/SlidingSelector';
 import { usePageScroll } from './ui/usePageScroll';
 import { Icon } from './ui/Icon';
-import { Sheet, SheetButtons } from './ui/components';
+import { Sheet, SheetButtons, useIosEdgeBack } from './ui/components';
 import { widgetBridge } from './platform/widgets';
 import type { WidgetControlRequest } from './platform/widgets';
 
@@ -114,6 +114,7 @@ function SessionExpiredPrompt({ account }: { account: 'cloud' | 'ha' }) {
 }
 
 function Screen() {
+  useIosEdgeBack();
   const m = useModelContext();
   const { lockPending } = useCommands();
   const toast = m.toast || (lockPending ? '车门指令已发送，车辆待确认' : '');

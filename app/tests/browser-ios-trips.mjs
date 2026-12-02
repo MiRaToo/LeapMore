@@ -41,7 +41,7 @@ function installFixture() {
   }
   const methods = { LeapTrip: ['configure','reading','state','start','stop','batch','ack','clear','pendingShortcut','applyShortcut','addListener','removeListener'], LeapVault: ['get','set','remove'],
     CapacitorHttp: ['request'], LeapWidget: ['configure','update','consumeDemo'], App: ['addListener','removeListener','getLaunchUrl','getInfo'],
-    Browser: ['addListener','removeListener','close'] };
+    Browser: ['addListener','removeListener','close'], LeapSettings: ['setEdgeBackEnabled'] };
   window.webkit = { messageHandlers: { bridge: {} } };
   if (sessionStorage.getItem('older-ios')) delete methods.LeapTrip;
   const listeners = new Map();
@@ -88,6 +88,10 @@ function installFixture() {
       if (['LeapRecorder','LeapTrip','App'].includes(plugin)) listeners.set(id, { event: opts.eventName, cb });
       return id;
     }, nativePromise: async (plugin, method, opts) => {
+      if (plugin === 'LeapSettings' && method === 'setEdgeBackEnabled') {
+        window.edgeBackEnabled = opts.enabled;
+        return {};
+      }
       if (plugin === 'LeapSettings' && method === 'checkBackground') return {
         sdk:35, brand:'Android', release:'15', notifications:true, timeoutNotifications:false,
         recording:!!sessionStorage.getItem('android-running'),
@@ -221,6 +225,33 @@ try {
   assert.ok(await b.run('document.querySelector(".manual-trip button").getBoundingClientRect().height >= 44'), '缩小记录卡后仍应保留按钮的触控区域');
   await capture('trip-idle');
   const route = async path => { await b.run('location.hash=' + JSON.stringify(path)); };
+  await route('/home'); await until(`!!document.querySelector('.hero-tools button[aria-label="刷新"]:not(:disabled)')`);
+  const edgeBack = () => b.run(`window.dispatchEvent(new Event('leapmore:edgeback'))`);
+  await until('window.edgeBackEnabled === false');
+  await edgeBack();
+  assert.equal(await b.run('location.hash'), '#/home', 'Edge back ignores hidden return links');
+  const detailRoute = '/charges/edge-back-fixture';
+  const chargeBack = '.appbar a[aria-label="返回"][href="#/records?tab=charges"]';
+  await route(detailRoute); await until(`!!document.querySelector('${chargeBack}')`);
+  await b.click(chargeBack);
+  await until('location.hash === "#/records?tab=charges"');
+  const buttonDestination = await b.run('location.hash');
+  await route('/home');
+  await route(detailRoute); await until(`!!document.querySelector('${chargeBack}')`);
+  await until('window.edgeBackEnabled === true');
+  await b.run('const edgeBackDialog = document.body.appendChild(document.createElement("dialog")); edgeBackDialog.showModal()');
+  await until('window.edgeBackEnabled === false');
+  await edgeBack();
+  assert.equal(await b.run('location.hash'), '#' + detailRoute, 'Edge back leaves an open modal in place');
+  assert.equal(await b.run('edgeBackDialog.open'), true);
+  await b.run('edgeBackDialog.close()');
+  await until('window.edgeBackEnabled === true');
+  await b.run('edgeBackDialog.showModal()');
+  await until('window.edgeBackEnabled === false');
+  await b.run('edgeBackDialog.remove()');
+  await until('window.edgeBackEnabled === true');
+  await edgeBack();
+  await until('location.hash === ' + JSON.stringify(buttonDestination));
   await route('/home'); await until(`!!document.querySelector('.hero-tools button[aria-label="刷新"]:not(:disabled)')`);
   await b.run('window.holdTripQuery = true'); await b.click('.hero-tools [aria-label="刷新"]');
   await until('typeof window.releaseTripQuery === "function"');

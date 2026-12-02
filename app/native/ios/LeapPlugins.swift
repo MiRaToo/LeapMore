@@ -7,11 +7,22 @@ import Security
 import UIKit
 import WidgetKit
 
-final class LeapBridgeViewController: CAPBridgeViewController {
+final class LeapBridgeViewController: CAPBridgeViewController, UIGestureRecognizerDelegate {
     override var supportedInterfaceOrientations: UIInterfaceOrientationMask { .portrait }
     override var preferredInterfaceOrientationForPresentation: UIInterfaceOrientation { .portrait }
     @available(iOS 26.0, *)
     override var prefersInterfaceOrientationLocked: Bool { true }
+
+    private lazy var edgeBack: UIScreenEdgePanGestureRecognizer = {
+        let recognizer = UIScreenEdgePanGestureRecognizer(target: self, action: #selector(handleEdgeBack(_:)))
+        recognizer.edges = .left
+        recognizer.maximumNumberOfTouches = 1
+        recognizer.delegate = self
+        recognizer.isEnabled = false
+        // A dialog can open while the WebView change is being sent across the bridge.
+        recognizer.cancelsTouchesInView = false
+        return recognizer
+    }()
 
     override func capacitorDidLoad() {
         bridge?.registerPluginInstance(LeapVaultPlugin())
@@ -21,6 +32,25 @@ final class LeapBridgeViewController: CAPBridgeViewController {
         bridge?.registerPluginInstance(LeapCheckInPlugin())
         bridge?.registerPluginInstance(LeapRecorderPlugin())
         if #available(iOS 26.0, *) { bridge?.registerPluginInstance(LeapTripPlugin()) }
+
+        webView?.addGestureRecognizer(edgeBack)
+    }
+
+    fileprivate func setEdgeBackEnabled(_ enabled: Bool) {
+        edgeBack.isEnabled = enabled
+    }
+
+    func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        guard gestureRecognizer === edgeBack, edgeBack.isEnabled, presentedViewController == nil else { return false }
+        let velocity = edgeBack.velocity(in: edgeBack.view)
+        return velocity.x > abs(velocity.y)
+    }
+
+    @objc private func handleEdgeBack(_ gesture: UIScreenEdgePanGestureRecognizer) {
+        guard gesture.state == .ended, presentedViewController == nil else { return }
+        let translation = gesture.translation(in: gesture.view)
+        guard translation.x >= 72, translation.x > abs(translation.y) else { return }
+        bridge?.triggerWindowJSEvent(eventName: "leapmore:edgeback")
     }
 }
 
@@ -290,10 +320,22 @@ final class LeapWidgetPlugin: CAPPlugin, CAPBridgedPlugin {
 final class LeapSettingsPlugin: CAPPlugin, CAPBridgedPlugin, UIDocumentPickerDelegate {
     let identifier = "LeapSettingsPlugin"
     let jsName = "LeapSettings"
-    let pluginMethods: [CAPPluginMethod] = ["open", "openAmap", "saveCsv", "saveText", "saveRewardImage", "getAppIcon", "setAppIcon"].map {
+    let pluginMethods: [CAPPluginMethod] = ["open", "openAmap", "saveCsv", "saveText", "saveRewardImage", "getAppIcon", "setAppIcon", "setEdgeBackEnabled"].map {
         CAPPluginMethod(name: $0, returnType: CAPPluginReturnPromise)
     }
     private var pendingExport: (call: CAPPluginCall, folder: URL)?
+
+    @objc func setEdgeBackEnabled(_ call: CAPPluginCall) {
+        let enabled = call.getBool("enabled", false)
+        DispatchQueue.main.async { [weak self] in
+            guard let controller = self?.bridge?.viewController as? LeapBridgeViewController else {
+                call.reject("侧滑返回不可用")
+                return
+            }
+            controller.setEdgeBackEnabled(enabled)
+            call.resolve()
+        }
+    }
 
     @objc func getAppIcon(_ call: CAPPluginCall) {
         DispatchQueue.main.async {
