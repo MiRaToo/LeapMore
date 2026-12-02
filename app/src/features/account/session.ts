@@ -1,3 +1,5 @@
+import { observeRead } from '../../data/cloud/stateReadTrace';
+import { failureFacts } from '../../data/serviceFailure';
 import type { LoginStage } from '../../data/serviceFailure';
 import { CloudSessionExpired, connectLive, LiveVehicleClient, nativeVehicleFailure, renewVehicleCredentials } from '../../data/cloud/LiveClient';
 import type { LiveVehicles } from '../../data/cloud/LiveClient';
@@ -37,8 +39,11 @@ export async function loadCloudSession(force = false, checkIn?: { rejectedToken?
       const result = await vault.credentials({ account: stored.account.userId, device: stored.deviceId,
         checkAccount: !!checkIn, rejectedAccount: checkIn?.rejectedToken,
         rejectedCar: rejected });
+      observeRead(stored.account.userId, undefined, () => ({ operation: 'credential-renewal', source: 'android-vault', result: 'ok' }));
       return generation === expected ? result : null;
     } catch (error) {
+      observeRead(stored.account.userId, undefined, () => ({ operation: 'credential-renewal', source: 'android-vault',
+        ...failureFacts(nativeVehicleFailure(error)) }));
       const code = (error as { code?: string })?.code;
       if (generation !== expected || code === 'binding') return null;
       if (code === 'auth' || force || checkIn) throw nativeVehicleFailure(error);

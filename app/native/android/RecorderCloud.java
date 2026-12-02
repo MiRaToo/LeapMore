@@ -34,11 +34,15 @@ final class RecorderCloud {
         final int httpStatus;
         final Integer businessCode;
         String renewalStage;
+        String nativeStep;
+        String nativeReason;
         JSObject details() {
             JSObject data = new JSObject();
             if (httpStatus != 0) data.put("httpStatus", httpStatus);
             if (businessCode != null) data.put("businessCode", businessCode);
             if (renewalStage != null) data.put("renewalStage", renewalStage);
+            if (nativeStep != null) data.put("nativeStep", nativeStep);
+            if (nativeReason != null) data.put("nativeReason", nativeReason);
             return data;
         }
         Failure(String kind) {
@@ -59,6 +63,17 @@ final class RecorderCloud {
         return obj;
     }
 
+    // Add phase information without changing the exception handled by existing callers.
+    private static final class HttpObservation extends Exception {
+        final String step;
+        final int status;
+        HttpObservation(String step, int status) {
+            super(null, null, false, false);
+            this.step = step;
+            this.status = status;
+        }
+    }
+
     static JSONObject http(String method, String address, JSONObject headers, String body) throws Exception {
         URL url = new URL(address);
         String host = url.getHost().toLowerCase(Locale.ROOT);
@@ -66,6 +81,8 @@ final class RecorderCloud {
             || !(host.endsWith(".leapmotor.com") || host.endsWith(".leapmotor.cn")))
             throw new IOException();
         HttpsURLConnection conn = (HttpsURLConnection) url.openConnection();
+        String step = "prepare";
+        int status = 0;
         try {
             conn.setUseCaches(false);
             conn.setInstanceFollowRedirects(false);
@@ -77,16 +94,19 @@ final class RecorderCloud {
                 conn.setRequestProperty(k, headers.getString(k));
             }
             if (body != null) {
+                step = "send";
                 conn.setDoOutput(true);
                 try (java.io.OutputStream out = conn.getOutputStream()) {
                     out.write(bytes(body));
                 }
             }
-            int status = conn.getResponseCode();
+            step = "wait-headers";
+            status = conn.getResponseCode();
             if (status == 401 || status == 403 || status == 429)
                 throw new Failure(status == 401 ? "auth" : status == 403 ? "forbidden" : "rate", status, null);
             if (status < 200 || status >= 300)
                 throw new Failure("service", status, null);
+            step = "read-body";
             try (InputStream in = conn.getInputStream();
                  ByteArrayOutputStream out = new ByteArrayOutputStream()) {
                 byte[] chunk = new byte[8192];
@@ -96,8 +116,12 @@ final class RecorderCloud {
                         throw new IOException();
                     out.write(chunk, 0, n);
                 }
+                step = "decode-json";
                 return new JSONObject(out.toString("UTF-8"));
             }
+        } catch (Exception error) {
+            error.addSuppressed(new HttpObservation(step, status));
+            throw error;
         } finally {
             conn.disconnect();
         }
@@ -227,19 +251,24 @@ final class RecorderCloud {
                 throw error;
             }
             if (data.optString("accessToken").isEmpty()) throw new Failure("response", 200, code(reply));
-            String token = data.getString("accessToken");
-            JSONObject sp = data.getJSONObject("signParam");
-            byte[] b = Base64.decode(token.split("\\.")[2], Base64.URL_SAFE);
-            byte[] r2 = Base64.decode(sp.getString("r2"), Base64.URL_SAFE),
-                   r3 = Base64.decode(sp.getString("r3"), Base64.URL_SAFE);
-            byte[] key = new byte[Math.min(b.length, Math.min(r2.length, r3.length))];
-            if (key.length == 0)
-                throw new IOException();
-            for (int i = 0; i < key.length; i++)
-                key[i] = (byte) (b[i] ^ r2[i] ^ r3[i]);
-            return json("accessToken", token, "userId", data.isNull("accountId") ? null : data.getString("accountId"), "hkdfKeyHex", hex(key), "refreshToken",
-                data.opt("refreshToken"), "expiresAt",
-                System.currentTimeMillis() + data.optLong("tokenExpireTime", 7200) * 1000L);
+            try {
+                String token = data.getString("accessToken");
+                JSONObject sp = data.getJSONObject("signParam");
+                byte[] b = Base64.decode(token.split("\\.")[2], Base64.URL_SAFE);
+                byte[] r2 = Base64.decode(sp.getString("r2"), Base64.URL_SAFE),
+                       r3 = Base64.decode(sp.getString("r3"), Base64.URL_SAFE);
+                byte[] key = new byte[Math.min(b.length, Math.min(r2.length, r3.length))];
+                if (key.length == 0)
+                    throw new IOException();
+                for (int i = 0; i < key.length; i++)
+                    key[i] = (byte) (b[i] ^ r2[i] ^ r3[i]);
+                return json("accessToken", token, "userId", data.isNull("accountId") ? null : data.getString("accountId"), "hkdfKeyHex", hex(key), "refreshToken",
+                    data.opt("refreshToken"), "expiresAt",
+                    System.currentTimeMillis() + data.optLong("tokenExpireTime", 7200) * 1000L);
+            } catch (Exception error) {
+                error.addSuppressed(new HttpObservation("decode-credential", 0));
+                throw error;
+            }
         }
         checked(reply);
         throw new IOException();
@@ -287,7 +316,22 @@ final class RecorderCloud {
         return new JSONObject(savePart(ctx, original, "car", car));
     }
     private static Failure atStage(Exception e, String stage) {
-        Failure failure = e instanceof Failure ? (Failure)e : new Failure("transport");
+        HttpObservation observation = null;
+        for (Throwable context : e.getSuppressed()) {
+            if (context instanceof HttpObservation) observation = (HttpObservation)context;
+        }
+        Failure failure = e instanceof Failure ? (Failure)e
+            : new Failure("transport", observation == null ? 0 : observation.status, null);
+        failure.nativeStep = observation != null ? observation.step
+            : e instanceof Failure && failure.httpStatus != 0 ? "service-response" : "local-processing";
+        failure.nativeReason = e instanceof Failure ? "service-result"
+            : e instanceof java.net.UnknownHostException ? "dns"
+            : e instanceof javax.net.ssl.SSLException ? "tls"
+            : e instanceof java.net.SocketTimeoutException ? "timeout"
+            : e instanceof java.net.ConnectException || e instanceof java.net.NoRouteToHostException ? "connection"
+            : e instanceof org.json.JSONException ? "json"
+            : e instanceof IllegalArgumentException || e instanceof IndexOutOfBoundsException ? "invalid-format"
+            : e instanceof IOException ? "io" : "other";
         failure.renewalStage = stage;
         return failure;
     }

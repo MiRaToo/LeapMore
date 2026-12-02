@@ -14,6 +14,7 @@ import { combineCharges, combineTrips } from '../data/combinedRecords';
 import { useChargeFees } from './records/useChargeFees';
 import { allGrants, defaultRecordSource, defaultTariff, sourceUsesHA, sourceUsesPhone, themeAccents, themeModes, useSetting } from '../data/preferences';
 import type { Favorite, Grant, Source, ThemeAccent, ThemeMode } from '../data/preferences';
+import { observeRead, responseShape } from '../data/cloud/stateReadTrace';
 import { CloudSessionExpired, mapState, nativeVehicleFailure, vehicleCredentialsRejected } from '../data/cloud/LiveClient';
 import type { LiveVehicleClient, LiveVehicles } from '../data/cloud/LiveClient';
 import { applyConfirmedControls, awaitingControlEcho, confirmedStatePatch, controlEchoWindow } from '../data/cloud/remote';
@@ -270,7 +271,11 @@ function useModel(widgetControl: boolean) {
         signal.throwIfAborted();
         if (result.owned) {
           if (!result.report) throw new Error('等待原生服务首次车况上报');
-          return mapState(currentId, vehicle.vin, result.report.payload, result.report.t03);
+          const nativeReport = result.report;
+          if (cloud) observeRead(cloud.account.userId, vehicle.vin, () => ({
+            operation: 'native-recorder', ...responseShape(nativeReport.payload, vehicle.vin),
+          }));
+          return mapState(currentId, vehicle.vin, nativeReport.payload, nativeReport.t03);
         }
       }
       const cached = () => qc.getQueryData<CarState>(['cloud', 'state', cloudKey]);
@@ -595,9 +600,13 @@ function useModel(widgetControl: boolean) {
     cloudDiagnostics: {
       listStatus: cloudVehicles.status, listLastSuccess: cloudVehicles.dataUpdatedAt, listFailure: () => readFailure(profileScope, 'list'),
       stateStatus: cloudState.status, stateLastSuccess: cloudState.dataUpdatedAt, stateFailure: () => readFailure(cloudKey, 'state'),
+      readRegion: async () => {
+        if (!vehicle) throw new Error('未选择车辆');
+        return (await controlClient()).diagnosticRegion(vehicle.vin, vehicle.carType);
+      },
       readList: async () => {
         const result = await cloudVehicles.refetch({ cancelRefetch: false, throwOnError: true });
-        return { result: '成功 · ' + (result.data?.length ?? 0) + ' 辆授权车辆' };
+        return { result: '成功 · ' + (result.data?.length ?? 0) + ' 辆授权车辆', selectedAuthorized: !!vehicle && !!result.data?.some(item => item.vin === vehicle.vin) };
       },
       readState: async () => {
         await cloudState.refetch({ cancelRefetch: false, throwOnError: true });

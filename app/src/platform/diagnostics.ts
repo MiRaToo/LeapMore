@@ -3,7 +3,7 @@ import { Capacitor } from '@capacitor/core';
 import { ACCOUNT_BASE, CAR_BASE, GLOBAL_HOST } from '../data/cloud/liveCrypto';
 import { requestJson } from '../data/cloud/liveHttp';
 import { attachLoginNetwork, rememberFailure } from '../data/readDiagnostics';
-import { failureFacts, failureLabels, renewalStages, type LoginStage } from '../data/serviceFailure';
+import { failureFacts, failureLabels, renewalStages, type nativeSteps, type nativeReasons, type LoginStage } from '../data/serviceFailure';
 import { abortCompatibility } from './abortCompatibility';
 import { nativeSettings } from './settings';
 
@@ -55,9 +55,9 @@ export async function runtimeFacts(): Promise<Record<string, string>> {
   return facts;
 }
 
-export const checkNames = { account: '账号服务连接', listHost: '车辆列表服务连接', carHost: '车况与素材服务连接', list: '读取授权车辆列表', state: '读取所选车辆车况' } as const;
+export const checkNames = { account: '账号服务连接', listHost: '车辆列表服务连接', carHost: '车况与素材服务连接', list: '读取授权车辆列表', state: '读取所选车辆车况', region: '核对车辆分配区域' } as const;
 export type CheckName = keyof typeof checkNames;
-export type CheckResult = { result: string; at: string; durationMs: number; httpStatus?: number; businessCode?: number; nativeCode?: number };
+export type CheckResult = { selectedAuthorized?: boolean; renewalStage?: string; nativeStep?: keyof typeof nativeSteps; nativeReason?: keyof typeof nativeReasons; result: string; at: string; durationMs: number; httpStatus?: number; businessCode?: number; nativeCode?: number };
 export async function timedCheck(action: () => Promise<{ result: string; httpStatus?: number }>): Promise<CheckResult> {
   const started = Date.now();
   let result;

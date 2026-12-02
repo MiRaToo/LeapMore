@@ -10,8 +10,14 @@ export const failureLabels = {
 export type FailureKind = keyof typeof failureLabels;
 export const renewalStages = { account: '账号续期', exchange: '获取车端凭据' } as const;
 export type RenewalStage = keyof typeof renewalStages;
+export const nativeSteps = { prepare: '准备请求', send: '发送请求', 'wait-headers': '等待响应头', 'read-body': '读取响应内容',
+  'decode-json': '解析 JSON', 'decode-credential': '解析凭据', 'service-response': '处理服务响应', 'local-processing': '本机处理' } as const;
+export const nativeReasons = { 'service-result': '服务处理结果', dns: '域名解析失败', tls: '安全连接失败', timeout: '超时',
+  connection: '连接失败', json: 'JSON 格式异常', 'invalid-format': '数据格式异常', io: '读写异常', other: '原因待确认' } as const;
 export class ServiceFailure extends Error {
   renewalStage?: RenewalStage;
+  nativeStep?: keyof typeof nativeSteps;
+  nativeReason?: keyof typeof nativeReasons;
   readonly kind: FailureKind;
   readonly httpStatus?: number;
   readonly businessCode?: number;
@@ -28,8 +34,9 @@ const harmonyKinds: Record<number, FailureKind> = {
   2300005: 'dns', 2300006: 'dns', 2300007: 'connection', 2300028: 'timeout',
   2300035: 'tls', 2300058: 'tls', 2300059: 'tls', 2300060: 'tls', 2300077: 'tls',
 };
-export function failureFacts(error: unknown): { kind: FailureKind; httpStatus?: number; businessCode?: number; nativeCode?: number; renewalStage?: RenewalStage } {
+export function failureFacts(error: unknown): { kind: FailureKind; httpStatus?: number; businessCode?: number; nativeCode?: number; renewalStage?: RenewalStage; nativeStep?: keyof typeof nativeSteps; nativeReason?: keyof typeof nativeReasons } {
   if (error instanceof ServiceFailure) return { kind: error.kind, httpStatus: error.httpStatus, businessCode: error.businessCode,
+    ...(error.nativeStep && { nativeStep: error.nativeStep }), ...(error.nativeReason && { nativeReason: error.nativeReason }),
     ...(error.renewalStage && { renewalStage: error.renewalStage }) };
   const value = error && typeof error === 'object' ? error as { name?: unknown; message?: unknown; code?: unknown } : {};
   const native = [value.code, value.message, error].find(v => typeof v === 'string' && /^HARMONY_HTTP_\d{1,9}$/.test(v));

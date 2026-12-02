@@ -1,7 +1,8 @@
 import { cabinMemoryKey, rememberedCabin } from '../cabinMemory';
 import { cabinCapabilities, cabinLimits, readCabin, seats, seatFolded, seatReading, shortcutRight, validClimate } from '../cabin.ts';
+import { modelField, observeRead, responseShape, startReadTrace, transportFacts } from './stateReadTrace';
 import type { LoginStage } from '../serviceFailure';
-import { failureFacts, failureLabels, ServiceFailure, type FailureKind, type RenewalStage } from '../serviceFailure';
+import { failureFacts, failureLabels, nativeSteps, nativeReasons, ServiceFailure, type FailureKind, type RenewalStage } from '../serviceFailure';
 import md5 from 'blueimp-md5';
 import { diagnosticFamily, diagnosticYear } from '../modelDiagnostics';
 import { modelYear, pictureUrls } from '../vehiclePicture';
@@ -65,14 +66,16 @@ export function vehicleCredentialsRejected(error: unknown) {
   return error instanceof CloudVehicleAuthRejected || error instanceof CloudSignatureRejected;
 }
 export function nativeVehicleFailure(error: unknown) {
-  const native = error as { code?: FailureKind; data?: { httpStatus?: number; businessCode?: number; renewalStage?: RenewalStage } } | null;
+  const native = error as { code?: FailureKind; data?: { httpStatus?: number; businessCode?: number; renewalStage?: RenewalStage; nativeStep?: keyof typeof nativeSteps; nativeReason?: keyof typeof nativeReasons } } | null;
   const kind = native?.code;
   if (!kind || !Object.hasOwn(failureLabels, kind)) return error;
-  const { httpStatus, businessCode, renewalStage } = native.data ?? {};
+  const { httpStatus, businessCode, renewalStage, nativeStep, nativeReason } = native.data ?? {};
   const failure = kind === 'auth' ? new CloudSessionExpired(httpStatus, businessCode)
     : kind === 'vehicleAuth' ? new CloudVehicleAuthRejected(httpStatus, businessCode)
     : kind === 'signature' ? new CloudSignatureRejected(httpStatus, businessCode)
     : kind === 'rate' ? new CloudRateLimited(httpStatus, businessCode) : new ServiceFailure(kind, httpStatus, businessCode);
+  if (nativeStep && Object.hasOwn(nativeSteps, nativeStep)) failure.nativeStep = nativeStep;
+  if (nativeReason && Object.hasOwn(nativeReasons, nativeReason)) failure.nativeReason = nativeReason;
   if (renewalStage === 'account' || renewalStage === 'exchange') failure.renewalStage = renewalStage;
   return failure;
 }
@@ -270,10 +273,15 @@ export async function exchangeCarToken(account: AccountLogin, deviceId: string):
 export async function renewVehicleCredentials(account: AccountLogin, deviceId: string,
   saveAccount: (next: AccountLogin) => Promise<boolean>, forceAccount = false) {
   const atStage = async <T>(stage: RenewalStage, request: Promise<T>) => {
-    try { return await request; }
+    try {
+      const value = await request;
+      observeRead(account.userId, undefined, () => ({ operation: 'credential-renewal', source: 'web', stage, result: 'ok' }));
+      return value;
+    }
     catch (error) {
       const failure = error instanceof ServiceFailure ? error : new ServiceFailure(failureFacts(error).kind);
       failure.renewalStage = stage;
+      observeRead(account.userId, undefined, () => ({ operation: 'credential-renewal', source: 'web', ...failureFacts(failure) }));
       throw failure;
     }
   };
@@ -485,6 +493,15 @@ export class LiveVehicleClient implements VehicleClient {
     for (const vehicle of vehicles) this.vehiclesById.set(vehicle.id, vehicle);
   }
 
+  beginReadDiagnostics(vin: string) {
+    return startReadTrace(this.account.userId, vin);
+  }
+
+  async diagnosticRegion(vin: string, carType?: string) {
+    const origin = await this.assignedVehicleOrigin(vin, carType, 8000);
+    return { result: origin === CAR_BASE ? '分配到默认车况服务' : '分配到其他车况服务' };
+  }
+
   private get vehicleUserId() { return this.car.userId || this.account.userId; }
 
   async getVehicles(): Promise<Vehicle[]> {
@@ -499,6 +516,10 @@ export class LiveVehicleClient implements VehicleClient {
         if (!raw || typeof raw !== 'object') continue;
         const vehicle = mapVehicle(raw);
         if (!vehicle.id || !vehicle.vin) continue;
+        observeRead(this.account.userId, vehicle.vin, () => ({
+          operation: 'vehicle-list-row', group: key, carType: modelField(raw.carType),
+          carTypeCode: modelField(raw.carTypeCode), series: modelField(raw.series), seriesName: modelField(raw.seriesName),
+        }));
         const existing = items.findIndex(item => item.id === vehicle.id || item.vin.toUpperCase() === vehicle.vin.toUpperCase());
         if (existing !== -1) {
           if (key === 'bindcars' && items[existing].shared) items[existing] = { ...vehicle, id: items[existing].id, shared: false, boundOwner: true };
@@ -537,12 +558,24 @@ export class LiveVehicleClient implements VehicleClient {
     const carType = vehicle?.carType;
     const t03 = (carType || vehicle?.model?.trim().toUpperCase()) === 'T03';
     const payload = { vin };
-    const read = async (base: string, form: boolean) => {
+    const read = async (base: string, form: boolean, path: 'default' | 'cached' | 'assigned') => {
       const headers = await signedHeaders(this.car, this.vehicleUserId, this.deviceId, payload, vin, t03 ? 'T03' : carType);
-      return requestJson('POST', base + '/app/app-signal-service/signal/info/query', {
-        headers: { ...headers, 'Content-Type': form ? 'application/x-www-form-urlencoded' : 'application/json' },
-        body: form ? new URLSearchParams(payload).toString() : JSON.stringify(payload), timeoutMs,
-      });
+      const request = { path, gateway: base === CAR_BASE ? 'default' : 'regional',
+        encoding: form ? 'form' : 'json', headerModel: modelField(headers.cartype), afterCredentialRenewal };
+      const started = Date.now();
+      try {
+        const reply = await requestJson('POST', base + '/app/app-signal-service/signal/info/query', {
+          headers: { ...headers, 'Content-Type': form ? 'application/x-www-form-urlencoded' : 'application/json' },
+          body: form ? new URLSearchParams(payload).toString() : JSON.stringify(payload), timeoutMs,
+        });
+        observeRead(this.account.userId, vin, () => ({ operation: 'vehicle-state', ...request,
+          durationMs: Date.now() - started, ...responseShape(reply, vin) }));
+        return reply;
+      } catch (error) {
+        observeRead(this.account.userId, vin, () => ({ operation: 'vehicle-state', ...request,
+          durationMs: Date.now() - started, ...transportFacts(error) }));
+        throw error;
+      }
     };
     const parse = (response: Record<string, unknown>) => {
       requireCloudResponse(response, true);
@@ -552,7 +585,7 @@ export class LiveVehicleClient implements VehicleClient {
       (error.kind === 'empty' || error.kind === 'service' && (error.businessCode === 100 || error.httpStatus === 404));
     const cached = this.stateRoutes.get(vin);
     if (cached && cached.expires > Date.now()) {
-      try { return parse(await read(cached.base, cached.form)); }
+      try { return parse(await read(cached.base, cached.form, 'cached')); }
       catch (error) {
         if (!canTryRoute(error) && !(t03 && afterCredentialRenewal && error instanceof CloudSignatureRejected)) throw error;
         this.stateRoutes.delete(vin);
@@ -560,7 +593,7 @@ export class LiveVehicleClient implements VehicleClient {
       }
     }
     try {
-      const state = parse(await read(CAR_BASE, true));
+      const state = parse(await read(CAR_BASE, true, 'default'));
       if (t03) this.standardT03.add(vin);
       return state;
     } catch (error) {
@@ -570,12 +603,13 @@ export class LiveVehicleClient implements VehicleClient {
       const expires = Date.now() + 3_600_000;
       const headers = await signedHeaders(this.car, this.account.userId, this.deviceId, payload, vin, t03 ? 'T03' : carType);
       const route = await requestJson('GET', GLOBAL_BASE + 'v1/vehicle/getCarRoute?' + new URLSearchParams(payload), { headers, timeoutMs });
+      observeRead(this.account.userId, vin, () => ({ operation: 'region-discovery', ...responseShape(route, vin) }));
       requireCloudResponse(route, true);
       const data = record(route.data);
       const base = vehicleServiceOrigin(data.appRegion);
       if (!base || (data.vin && String(data.vin).trim().toUpperCase() !== vin.toUpperCase())) throw error;
       for (const form of t03 && base !== CAR_BASE ? [false, true] : [false]) {
-        const reply = await read(base, form);
+        const reply = await read(base, form, 'assigned');
         try {
           const state = parse(reply);
           this.stateRoutes.set(vin, { base, form, expires });
@@ -910,7 +944,7 @@ export class LiveVehicleClient implements VehicleClient {
         let origin = base;
         let response: Record<string, unknown>;
         if (kind === 'regional') {
-          origin = cached?.kind === 'regional' ? cached.base : await this.lockResultOrigin(vin, carType, timeoutMs);
+          origin = cached?.kind === 'regional' ? cached.base : await this.assignedVehicleOrigin(vin, carType, timeoutMs);
           signal?.throwIfAborted();
           const params = { msgID, timespan: String(Date.now()),
             nonce: String(1_000_000 + crypto.getRandomValues(new Uint32Array(1))[0]! % 9_000_000), deviceID: this.deviceId };
@@ -937,7 +971,7 @@ export class LiveVehicleClient implements VehicleClient {
     return 'pending';
   }
 
-  private async lockResultOrigin(vin: string, carType: string | undefined, timeoutMs: number) {
+  private async assignedVehicleOrigin(vin: string, carType: string | undefined, timeoutMs: number) {
     const params = { vin };
     const headers = await signedHeaders(this.car, this.account.userId, this.deviceId, params, vin, carType);
     const response = await requestJson('GET', GLOBAL_BASE + 'v1/vehicle/getCarRoute?' + new URLSearchParams(params), { headers, timeoutMs });

@@ -3,7 +3,8 @@ import md5 from 'blueimp-md5';
 import { readSetting, saveSetting } from '../../data/localDatabase';
 import { RecordingDiagnostics, readRecordingReport, recordingReportFields } from './RecordingDiagnostics';
 import { hasBackgroundRecorder } from '../../platform/recorder';
-import { failureLabels, loginStages } from '../../data/serviceFailure';
+import { failureLabels, loginStages, nativeSteps, nativeReasons } from '../../data/serviceFailure';
+import type { startReadTrace } from '../../data/cloud/stateReadTrace';
 import { readFailure } from '../../data/readDiagnostics';
 import { checkNames, probeHost, runtimeFacts, timedCheck, type CheckName, type CheckResult } from '../../platform/diagnostics';
 import { useQueryClient } from '@tanstack/react-query';
@@ -31,7 +32,7 @@ function DiagnosticHeading({ icon, title }: { icon: IconName; title: string }) {
   return <h2 className="diagnostic-heading"><span><Icon name={icon} size={19} /></span>{title}</h2>;
 }
 
-type NetworkReport = { at: string; environment: Record<string, string>; checks: Record<CheckName, CheckResult> };
+type NetworkReport = { trace?: ReturnType<ReturnType<typeof startReadTrace>>; at: string; environment: Record<string, string>; checks: Record<Exclude<CheckName, 'region'>, CheckResult> & { region?: CheckResult } };
 const iso = (at: number | undefined) => at ? new Date(at).toISOString() : 'unknown';
 
 export function Diagnostics() {
@@ -45,8 +46,11 @@ export function Diagnostics() {
   const runs = useSyncExternalStore(subscribeDiagnostics, () => diagnosticRuns(m.cloudKey));
   const [saving, setSaving] = useState<'csv' | 'txt'>();
   const [notice, setNotice] = useState('');
-  const storageKey = 'networkDiagnostic.' + md5(JSON.stringify([m.profileScope, m.cloudKey]));
-  const [networkReport, setNetworkReport] = useState(() => readSetting<NetworkReport | null>(storageKey, null));
+  const scope = md5(JSON.stringify([m.profileScope, m.cloudKey]));
+  const storageKey = 'networkDiagnostic.v4.' + scope;
+  const [networkReport, setNetworkReport] = useState(() => readSetting<NetworkReport | null>(storageKey, null)
+    ?? readSetting<NetworkReport | null>('networkDiagnostic.017-test12.' + scope, null)
+    ?? readSetting<NetworkReport | null>('networkDiagnostic.' + scope, null));
   const [testing, setTesting] = useState(false);
   const [networkError, setNetworkError] = useState('');
   const [showResults, setShowResults] = useState(false);
@@ -59,18 +63,22 @@ export function Diagnostics() {
     const at = new Date().toISOString();
     const skip = (result: string): CheckResult => ({ result, at, durationMs: 0 });
     const reason = m.mode !== 'cloud' ? '跳过 · 未使用零跑账号登录' : m.expired ? '跳过 · 会话失效' : !m.client ? '跳过 · 账号未就绪' : '';
+    const finishTrace = !reason ? m.client?.beginReadDiagnostics(m.vehicle?.vin ?? '') : undefined;
     try {
       const [environment, account, listHost, carHost, list, state] = await Promise.all([
         runtimeFacts(), probeHost('account'), probeHost('listHost'), probeHost('carHost'),
         reason ? skip(reason) : timedCheck(m.cloudDiagnostics.readList),
         reason || !m.vehicle ? skip(reason || '跳过 · 未选择车辆') : timedCheck(m.cloudDiagnostics.readState),
       ]);
-      const report = { at, environment, checks: { account, listHost, carHost, list, state } };
+      const region = !list.selectedAuthorized ? skip('跳过 · 本次列表未确认所选车辆')
+        : state.businessCode === 302010205 || state.result === '成功' ? await timedCheck(m.cloudDiagnostics.readRegion)
+        : skip('跳过 · 本次车况结果无需核对区域');
+      const report = { at, environment, trace: finishTrace?.(), checks: { account, listHost, carHost, list, state, region } };
       setNetworkReport(report);
       setShowResults(true);
       try { saveSetting(storageKey, report); } catch { /* Keep the report exportable in memory. */ }
     } catch { setNetworkError('检测中断，可重试或导出已有记录。'); }
-    finally { setTesting(false); }
+    finally { finishTrace?.(); setTesting(false); }
   }
   async function start() {
     setNotice('');
@@ -85,10 +93,11 @@ export function Diagnostics() {
       const captured = new Date();
       const serialize = format === 'txt' ? diagnosticText : diagnosticCsv;
       const report = serialize({
-        schema: '3', exportedAt: captured.toISOString(), ...await runtimeFacts(),
+        schema: '4', exportedAt: captured.toISOString(), ...await runtimeFacts(),
         mode: m.mode ?? 'signed-out', session: m.mode !== 'cloud' ? 'not-applicable' : m.expired ? 'expired' : m.client ? 'active' : 'unavailable',
         networkCheckAt: networkReport?.at ?? 'not-run',
         ...(networkReport ? { checkedEnvironment: JSON.stringify(networkReport.environment),
+          stateReadTrace: JSON.stringify(networkReport.trace ?? null),
           ...Object.fromEntries(Object.entries(networkReport.checks).map(([key, value]) => ['check.' + key, JSON.stringify(value)])) } : {}),
         ...(m.mode === 'cloud' ? { vehicleSelected: String(!!m.vehicle), selectedRole: m.vehicle ? m.vehicle.shared ? 'shared' : 'owner' : 'none',
           vehicleCount: String(m.vehicles.length), vehicleListQuery: m.cloudDiagnostics.listStatus,
@@ -119,19 +128,23 @@ export function Diagnostics() {
   return <>
     <Section className="diagnostic-card">
       <DiagnosticHeading icon="wifi" title="网络与车辆诊断" />
-      <p>检查零跑服务连接。登录后可同时检测车辆授权和车况读取。</p>
+      <p>检查零跑服务连接和车况读取。遇到故障时，可在重新登录前检测并导出报告。</p>
       <button className="btn accent sm" disabled={testing} onClick={() => void checkNetwork()}>{testing ? '正在检测网络与车辆…' : '检测网络与车辆'}</button>
       {loginFailure && <p>最近失败 · {stamp(Date.parse(loginFailure.at))} · {loginFailure.stage ? loginStages[loginFailure.stage] : '账号请求'}
         {' · ' + failureLabels[loginFailure.kind]}{loginFailure.nativeCode ? '（鸿蒙 ' + loginFailure.nativeCode + '）' : ''}</p>}
       {networkError && <p role="status">{networkError}</p>}
       {networkReport && <details className="diagnostic-results" open={showResults} onToggle={e => setShowResults(e.currentTarget.open)}>
         <summary>检测结果<time dateTime={networkReport.at}>{stamp(Date.parse(networkReport.at))}</time><Icon name="chevrond" size={15} /></summary>
-        <dl>{(Object.keys(checkNames) as CheckName[]).map(key => <div key={key}>
-          <dt>{checkNames[key]}</dt><dd>{networkReport.checks[key].result}
-            {networkReport.checks[key].nativeCode ? '（鸿蒙 ' + networkReport.checks[key].nativeCode + '）' : ''}
-            {networkReport.checks[key].httpStatus && '（HTTP ' + networkReport.checks[key].httpStatus + '）'}
-            {networkReport.checks[key].businessCode !== undefined && '（业务码 ' + networkReport.checks[key].businessCode + '）'}</dd>
-        </div>)}</dl>
+        <dl>{(Object.keys(checkNames) as CheckName[]).map(key => {
+          const check = networkReport.checks[key];
+          if (!check) return null;
+          return <div key={key}><dt>{checkNames[key]}</dt><dd>{check.result}
+            {check.nativeCode ? '（鸿蒙 ' + check.nativeCode + '）' : ''}
+            {check.httpStatus !== undefined && '（HTTP ' + check.httpStatus + '）'}
+            {check.businessCode !== undefined && '（业务码 ' + check.businessCode + '）'}
+            {check.nativeStep && nativeSteps[check.nativeStep] && ' · ' + nativeSteps[check.nativeStep]}
+            {check.nativeReason && nativeReasons[check.nativeReason] && ' · ' + nativeReasons[check.nativeReason]}</dd></div>;
+        })}</dl>
         <p className="tiny muted">{networkReport.environment.os} · LeapMore {networkReport.environment.version}
           {networkReport.environment.webViewVersion && ' · WebView ' + networkReport.environment.webViewVersion}</p>
       </details>}
