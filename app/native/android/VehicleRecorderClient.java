@@ -9,6 +9,8 @@ import org.json.JSONObject;
 final class VehicleRecorderClient {
     final String account, device, id, vin, queue;
     private final Context context;
+    private final String identityKey;
+    private boolean useLoginIdentity = true;
     private final boolean allowLocation;
     private long checkedAt, probeAfter, routeUntil, reportAt, launchUntil, shortStopUntil;
     private boolean mayLocate, t03, standardRoute, routeForm, driving, launchHint, charging;
@@ -22,6 +24,7 @@ final class VehicleRecorderClient {
         id = binding.getString("vehicle");
         vin = binding.getString("vin");
         allowLocation = binding.getBoolean("location");
+        identityKey = "state-identity:" + RecorderCloud.digest("SHA-256", account + "\n" + vin.trim().toUpperCase(java.util.Locale.ROOT));
     }
     private static boolean allows(JSONObject v, String key, String code) {
         Object raw = v.opt(key);
@@ -117,7 +120,7 @@ final class VehicleRecorderClient {
     }
     private JSONObject read(JSONObject s, String base, boolean form) throws Exception {
         JSONObject p = RecorderCloud.json("vin", vin),
-                   h = RecorderCloud.headers(s, p, vin, t03 ? "T03" : type, false);
+                   h = RecorderCloud.headers(s, p, vin, t03 ? "T03" : type, useLoginIdentity);
         if (!form)
             h.put("Content-Type", "application/json");
         return RecorderCloud.http("POST", base + "/app/app-signal-service/signal/info/query", h,
@@ -184,6 +187,12 @@ final class VehicleRecorderClient {
         }
     }
     RecordingSample poll() throws Exception {
+        boolean selected = !"false".equals(LeapVaultPlugin.stored(context, identityKey));
+        if (useLoginIdentity != selected) {
+            useLoginIdentity = selected;
+            routeUntil = probeAfter = 0;
+            standardRoute = false;
+        }
         JSONObject s = RecorderCloud.session(context, account, device, "", false, "");
         try {
             return read(s, false);

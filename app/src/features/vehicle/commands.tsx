@@ -11,7 +11,7 @@ import { CloudSessionExpired, CloudVehicleAuthRejected } from '../../data/cloud/
 import { requiresSeatReadback, matchesReportedCommand, seatCommandFeedback, OperationPinRejected, RemoteCommandError } from '../../data/cloud/remote';
 import { chargeControlReady, permitsChargeControl } from '../../data/cloud/chargeControl';
 import { sentryAccessIssue } from '../../data/cloud/sentryControl';
-import { doorLockPanelWaitMs, waitForDoorLock } from '../../data/cloud/doorLockFeedback';
+import { doorLockPanelWaitMs, doorLockSendWaitMs, waitForDoorLock } from '../../data/cloud/doorLockFeedback';
 import type { RemoteCommand } from '../../data/cloud/remote';
 import { confirmsPreparation, permitsCommand, preparationKey } from '../../data/cloud/preparation';
 import { allowsPreheat, preheatSchedulesKey, samePreheatPlan } from '../../data/cloud/preheat';
@@ -32,6 +32,7 @@ const status = {
 } as const;
 type Step = keyof typeof status;
 type AuthMethod = 'password' | 'saved' | 'biometrics';
+type SendProgress = 'submitted' | 'accepted';
 
 function vehicleFeedback(ack: Promise<'confirmed' | 'failed' | 'pending'>, observed: Promise<boolean>) {
   return new Promise<'confirmed' | 'failed' | 'pending' | 'observed'>(resolve => {
@@ -157,17 +158,20 @@ function useCommandModel(onClose?: () => void) {
     setStep(step);
     after(880, close);
   }
-  async function sendLive(next: Command, password: string, saved: boolean, authMode: OperationMode, signal: AbortSignal): Promise<Success | undefined> {
+  async function sendLive(next: Command, password: string, saved: boolean, authMode: OperationMode, signal: AbortSignal,
+    onProgress?: (progress: SendProgress) => void): Promise<Success | undefined> {
     const m = latest.current;
     const remote = next.remote!;
     let submitted = false;
     let accepted = false;
     const submit = async (force: boolean) => {
+      signal.throwIfAborted();
       const client = await m.controlClient(force);
       signal.throwIfAborted();
       const receipt = await client.sendCommand(m.vehicleId, remote, password, signal, () => {
         if (next.stillRequested && !next.stillRequested()) throw new RemoteCommandError('本次哨兵检查已结束。');
         submitted = true;
+        onProgress?.('submitted');
       },
         !saved ? async () => {
           try {
@@ -184,6 +188,7 @@ function useCommandModel(onClose?: () => void) {
       });
       signal.throwIfAborted();
       accepted = true;
+      onProgress?.('accepted');
       setStep('accepted');
       after(650, () => setStep(current => current === 'accepted' ? 'waiting' : current));
       if (remote.kind === 'lock') {
@@ -343,37 +348,61 @@ function useCommandModel(onClose?: () => void) {
     const { signal } = controller;
     setAuthNote('');
     setVerifying(method !== 'password');
-    let password: string | null = pin;
-    try {
-      if (method !== 'password') password = await readOperationPin(scope, method);
-    } catch {
-      if (!signal.aborted && method !== 'biometrics') setAuthNote('无法读取本机密码，请重新输入。');
-      password = null;
-    }
-    if (signal.aborted || !sameVehicle()) return;
-    setVerifying(false);
-    if (!password || !validOperationPin(password)) {
-      if (method === 'biometrics') setAuthNote('生物识别未通过，可使用操作密码。');
-      else setManual(true);
-      setStep(null);
+    const door = next.remote?.kind === 'lock' ? next.remote : undefined;
+    let submitted = false;
+    const startDeadline = () => door && setTimeout(() => {
+      if (signal.aborted || operation.current !== controller || !sameVehicle()) return;
+      controller.abort();
       operation.current = null;
-      return;
-    }
-    const blocked = reason(next.kind);
-    if (blocked) { setMessage(blocked[0]); setStep('failed'); return; }
-    setStep('sending');
-    setPin('');
-    const parts = next.settings ?? [next];
-    for (const [index, part] of parts.entries()) {
+      setVerifying(false);
+      const action = door.locked ? '上锁' : '解锁';
+      setMessage(submitted ? '等待云端响应超时，无法确认零跑是否收到' + action + '指令。请先查询车况。'
+        : '准备控车超时，' + action + '指令未发送。');
+      setStep(submitted ? 'unconfirmed' : 'failed');
+    }, doorLockSendWaitMs);
+    let deadline = method === 'biometrics' ? undefined : startDeadline();
+    const stopDeadline = () => clearTimeout(deadline);
+    if (door) signal.addEventListener('abort', stopDeadline, { once: true });
+    try {
+      let password: string | null = pin;
+      try {
+        if (method !== 'password') password = await readOperationPin(scope, method);
+      } catch {
+        if (!signal.aborted && method !== 'biometrics') setAuthNote('无法读取本机密码，请重新输入。');
+        password = null;
+      }
       if (signal.aborted || !sameVehicle()) return;
-      setPartIndex(index);
-      const denied = reason(part.kind);
-      if (denied) { setMessage(denied[0]); setStep('failed'); return; }
+      setVerifying(false);
+      if (!password || !validOperationPin(password)) {
+        if (method === 'biometrics') setAuthNote('生物识别未通过，可使用操作密码。');
+        else setManual(true);
+        setStep(null);
+        operation.current = null;
+        return;
+      }
+      const blocked = reason(next.kind);
+      if (blocked) { setMessage(blocked[0]); setStep('failed'); return; }
+      if (method === 'biometrics') deadline = startDeadline();
       setStep('sending');
-      const result = await sendLive(part, password, method !== 'password', authMode, signal);
-      if (!result || signal.aborted || !sameVehicle()) return;
-      if (next.settings) part.onComplete?.();
-      if (index === parts.length - 1) complete(next, result);
+      setPin('');
+      const parts = next.settings ?? [next];
+      for (const [index, part] of parts.entries()) {
+        if (signal.aborted || !sameVehicle()) return;
+        setPartIndex(index);
+        const denied = reason(part.kind);
+        if (denied) { setMessage(denied[0]); setStep('failed'); return; }
+        setStep('sending');
+        const result = await sendLive(part, password, method !== 'password', authMode, signal, door ? progress => {
+          if (progress === 'submitted') submitted = true;
+          else stopDeadline();
+        } : undefined);
+        if (!result || signal.aborted || !sameVehicle()) return;
+        if (next.settings) part.onComplete?.();
+        if (index === parts.length - 1) complete(next, result);
+      }
+    } finally {
+      stopDeadline();
+      if (door) signal.removeEventListener('abort', stopDeadline);
     }
   }
   function send(method: AuthMethod = useSaved ? 'saved' : 'password') {
@@ -409,13 +438,13 @@ function useCommandModel(onClose?: () => void) {
   async function check() {
     setChecking(true);
     const m = latest.current;
-    const signal = operation.current?.signal;
+    const { signal } = operation.current ??= new AbortController();
     try {
       if (m.client && !m.simulated) {
         const client = await m.controlClient();
         if (command?.kind === 'prepareSchedule') {
           const plans = await client.getPreparationSchedules(m.vehicleId);
-          if (signal?.aborted) return;
+          if (signal.aborted) return;
           qc.setQueryData(preparationKey(m.cloudKey), plans);
           m.setToast('已重新读取预约备车');
           close();
@@ -423,26 +452,26 @@ function useCommandModel(onClose?: () => void) {
         }
         if (command?.kind === 'preheat') {
           const plans = await client.getPreheatSchedules(m.vehicleId);
-          if (signal?.aborted) return;
+          if (signal.aborted) return;
           qc.setQueryData(preheatSchedulesKey(m.cloudKey), plans);
           m.setToast('已重新读取预热预约');
           close();
           return;
         }
         const state = await client.getState(m.vehicleId);
-        if (signal?.aborted) return;
+        if (signal.aborted) return;
         m.showControlState(state);
         m.refreshChargePlan();
       } else {
         await m.refresh();
-        if (signal?.aborted || m.scenario === 'pending' || m.scenario === 'offline') return;
+        if (signal.aborted || m.scenario === 'pending' || m.scenario === 'offline') return;
       }
       m.setToast('已刷新车况，请核对车辆状态');
       close();
     } catch {
-      if (!signal?.aborted) setMessage(command?.kind === 'preheat' ? '暂时无法读取电池预热预约，请稍后再查。' : '暂时无法读取车辆状态，请稍后再查。');
+      if (!signal.aborted) setMessage(command?.kind === 'preheat' ? '暂时无法读取电池预热预约，请稍后再查。' : '暂时无法读取车辆状态，请稍后再查。');
     } finally {
-      if (!signal?.aborted) setChecking(false);
+      if (!signal.aborted) setChecking(false);
     }
   }
 

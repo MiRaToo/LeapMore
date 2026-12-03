@@ -211,16 +211,19 @@ test('iOS sampler verifies the bound vehicle, rejects stale reports and enforces
   const ios = (await buildQuickWorker(false, 'ios'))[0].output[0].code;
   const vin = 'FIXTUREVIN000001', vehicle = { carId: 'A', vin, seriesName: 'C10' };
   const creds = JSON.stringify({account:{userId:'owner',token:'sample',expiresAt:Date.now()+600000},
-    car:{accessToken:'fixture'.repeat(12),hkdfKeyHex:'ab'.repeat(16),expiresAt:Date.now()+600000},deviceId:'fixture'});
+    car:{userId:'fixture-service',accessToken:'fixture'.repeat(12),hkdfKeyHex:'ab'.repeat(16),expiresAt:Date.now()+600000},deviceId:'fixture'});
   let stale = false, reply: { frame?: Frame | null; report?: CarState; interrupt?: string; delay?: number } = {};
   let reportTime = Date.now();
   let signals = { 1010:3, 1319:42, 1149:0 };
   let listed = vehicle;
   let collectionTimeOnly = false;
   const calls: string[] = [];
-  const host = { finish: (_: string, raw: string) => { reply = JSON.parse(raw); }, http: (raw: string) => {
+  let preference: string | null = null;
+  const identities: string[] = [];
+  const host = { vault: (key: string) => { assert.match(key,/^state-identity:[a-f0-9]{64}$/); return preference; }, finish: (_: string, raw: string) => { reply = JSON.parse(raw); }, http: (raw: string) => {
     const path = new URL(JSON.parse(raw).url).pathname;
     calls.push(path);
+    if (path.endsWith('/signal/info/query')) identities.push(JSON.parse(raw).headers.userId);
     const data = path.endsWith('/vehicle/list') ? { bindcars: [listed] } : { vin, collectTimeMs: Date.now(), signalMap: {
       sts: collectionTimeOnly ? undefined : reportTime - (stale ? 180000 : 0), ...signals, 3:31, 2:121,
     } };
@@ -233,7 +236,10 @@ test('iOS sampler verifies the bound vehicle, rejects stale reports and enforces
   assert.equal(reply.report?.latitude,null);
   assert.equal(reply.report?.speedKmh,reply.frame?.data.speed);
   assert.equal(calls.filter(path=>path.endsWith('/signal/info/query')).length,1);
+  assert.equal(identities.at(-1),'owner');
+  preference = 'false';
   await sampler(true); assert.equal(reply.frame?.data.position?.lat,31);
+  assert.equal(identities.at(-1),'fixture-service');
   assert.equal(reply.report?.latitude,31);
   // The same recording session spans parking, charging, unplugging and the next drive.
   for (const [gear, speed, connection, motion, charge] of [
@@ -300,7 +306,7 @@ test('iOS recording recovers credentials, retries T03 on its region and survives
         if (rejectState) status = 401;
         else if (hostname === 'region-test.leapmotor.cn') {
           regionReads++;
-          assert.equal(headers.userId, 'vehicle-id');
+          assert.equal(headers.userId, 'login-id');
           assert.equal(headers['Content-Type'], 'application/json');
           data = {vin, collectTime: Date.now(), signalMap:{1204:62}};
         } else code = 302010205;

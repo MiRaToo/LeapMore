@@ -4,6 +4,7 @@ const receiptTimes = [500, 1_500, 3_000, 5_000, 8_000, 12_000, 17_000, 22_000];
 const stateTimes = [1_200, 4_000, 8_000, 15_000, 21_000];
 export const doorLockPanelWaitMs = 6_000;
 export const doorLockWaitMs = 25_000;
+export const doorLockSendWaitMs = 30_000;
 
 type Result = ControlResult | 'observed' | 'cancelled';
 type Read = (signal: AbortSignal) => Promise<Exclude<Result, 'cancelled'>>;

@@ -160,7 +160,7 @@ final class RecorderCloud {
             s.append(Character.forDigit(v >> 4 & 15, 16)).append(Character.forDigit(v & 15, 16));
         return s.toString();
     }
-    private static String digest(String alg, String s) throws Exception {
+    static String digest(String alg, String s) throws Exception {
         return hex(MessageDigest.getInstance(alg).digest(bytes(s)));
     }
     private static String concat(JSONObject... objects) throws Exception {

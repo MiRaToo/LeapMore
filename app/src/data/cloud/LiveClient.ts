@@ -1,5 +1,6 @@
 import { cabinMemoryKey, rememberedCabin } from '../cabinMemory';
 import { cabinCapabilities, cabinLimits, readCabin, seats, seatFolded, seatReading, shortcutRight, validClimate } from '../cabin.ts';
+import { defaultStateIdentity, type StateIdentity } from './stateIdentity';
 import { modelField, observeRead, responseShape, startReadTrace, transportFacts } from './stateReadTrace';
 import type { LoginStage } from '../serviceFailure';
 import { failureFacts, failureLabels, nativeSteps, nativeReasons, ServiceFailure, type FailureKind, type RenewalStage } from '../serviceFailure';
@@ -524,7 +525,8 @@ export class LiveVehicleClient implements VehicleClient {
   private readonly stateProbeAfter = new Map<string, number>();
   private readonly appointmentRoutes = new Map<string, { base: string; expires: number }>();
   private readonly lockResultRoutes = new Map<string, { kind: 'owner' | 'regional'; base: string; expires: number }>();
-  constructor(private readonly car: CarLogin, private readonly account: AccountLogin, private readonly deviceId: string, vehicles: Vehicle[] = []) {
+  constructor(private readonly car: CarLogin, private readonly account: AccountLogin, private readonly deviceId: string, vehicles: Vehicle[] = [],
+    private readonly readIdentity?: (vin: string) => Promise<StateIdentity>) {
     for (const vehicle of vehicles) this.vehiclesById.set(vehicle.id, vehicle);
   }
 
@@ -594,11 +596,14 @@ export class LiveVehicleClient implements VehicleClient {
     const carType = vehicle?.carType;
     const t03 = (carType || vehicle?.model?.trim().toUpperCase()) === 'T03';
     const payload = { vin };
+    const identity = this.readIdentity ? await this.readIdentity(vin) : defaultStateIdentity;
+    const userId = identity === 'vehicle' ? this.vehicleUserId : this.account.userId;
+    const routeKey = JSON.stringify([vin, identity]);
     const read = async (base: string, form: boolean, path: 'default' | 'cached' | 'assigned') => {
-      const headers = await signedHeaders(this.car, this.vehicleUserId, this.deviceId, payload, vin, t03 ? 'T03' : carType);
+      const headers = await signedHeaders(this.car, userId, this.deviceId, payload, vin, t03 ? 'T03' : carType);
       const request = { path, gateway: base === CAR_BASE ? 'default' : 'regional',
         encoding: form ? 'form' : 'json', headerModel: modelField(headers.cartype),
-        identityMatchesLogin: this.vehicleIdentityMatchesLogin, afterCredentialRenewal };
+        identity, identityMatchesLogin: userId === this.account.userId, afterCredentialRenewal };
       const started = Date.now();
       try {
         const reply = await requestJson('POST', base + '/app/app-signal-service/signal/info/query', {
@@ -620,23 +625,23 @@ export class LiveVehicleClient implements VehicleClient {
     };
     const canTryRoute = (error: unknown): error is ServiceFailure => error instanceof ServiceFailure &&
       (error.kind === 'empty' || error.kind === 'service' && (error.businessCode === 100 || error.httpStatus === 404));
-    const cached = this.stateRoutes.get(vin);
+    const cached = this.stateRoutes.get(routeKey);
     if (cached && cached.expires > Date.now()) {
       try { return parse(await read(cached.base, cached.form, 'cached')); }
       catch (error) {
         if (!canTryRoute(error) && !(t03 && afterCredentialRenewal && error instanceof CloudSignatureRejected)) throw error;
-        this.stateRoutes.delete(vin);
-        this.stateProbeAfter.delete(vin);
+        this.stateRoutes.delete(routeKey);
+        this.stateProbeAfter.delete(routeKey);
       }
     }
     try {
       const state = parse(await read(CAR_BASE, true, 'default'));
-      if (t03) this.standardT03.add(vin);
+      if (t03) this.standardT03.add(routeKey);
       return state;
     } catch (error) {
       const retrySignature = t03 && afterCredentialRenewal && error instanceof CloudSignatureRejected;
-      if (!retrySignature && (!canTryRoute(error) || this.standardT03.has(vin) && error.httpStatus !== 404)) throw error;
-      if (Date.now() < (this.stateProbeAfter.get(vin) ?? 0)) throw error;
+      if (!retrySignature && (!canTryRoute(error) || this.standardT03.has(routeKey) && error.httpStatus !== 404)) throw error;
+      if (Date.now() < (this.stateProbeAfter.get(routeKey) ?? 0)) throw error;
       const expires = Date.now() + 3_600_000;
       const headers = await signedHeaders(this.car, this.account.userId, this.deviceId, payload, vin, t03 ? 'T03' : carType);
       const route = await requestJson('GET', GLOBAL_BASE + 'v1/vehicle/getCarRoute?' + new URLSearchParams(payload), { headers, timeoutMs });
@@ -649,13 +654,13 @@ export class LiveVehicleClient implements VehicleClient {
         const reply = await read(base, form, 'assigned');
         try {
           const state = parse(reply);
-          this.stateRoutes.set(vin, { base, form, expires });
+          this.stateRoutes.set(routeKey, { base, form, expires });
           return state;
         } catch (probeError) {
           if (!canTryRoute(probeError)) throw probeError;
         }
       }
-      this.stateProbeAfter.set(vin, expires);
+      this.stateProbeAfter.set(routeKey, expires);
       throw error;
     }
   }

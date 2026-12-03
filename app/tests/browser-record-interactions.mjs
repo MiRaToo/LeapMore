@@ -21,6 +21,10 @@ try {
   for (let i = 0; i < 50 && !await b.run('!!document.querySelector(".app-view")'); i++) await wait(100);
   await b.run(`localStorage.setItem('leapmore.mode', '"demo"'); localStorage.setItem('leapmore.activeVehicle', '"demo-c10"');`);
   await b.reload();
+  await route('/home');
+  await b.run(`document.querySelector('.hero-title .name-btn').dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))`);
+  assert.equal(await b.run(`getComputedStyle(document.querySelector('input[aria-label="车辆昵称"]')).userSelect`), 'text');
+  await b.run('document.activeElement.blur()');
   await route('/records-source');
   assert.equal(await b.run("document.querySelector('.source-opt.on b')?.textContent"), '关闭记录');
   await b.click('.source-opt:first-of-type');
@@ -29,6 +33,15 @@ try {
   assert.deepEqual(await b.run('[...document.querySelectorAll("[data-energy-card]")].map(card => card.dataset.energyCard)'),
     ['monthKm','weekKm','efficiency','rank','trend','totalDays','totalKm','totalKwh','breakdown','cost']);
   assert.equal(await b.run('document.querySelectorAll(".compact-metric .metric-label > svg").length'), 6);
+  assert.equal(await b.run('getComputedStyle(document.body).userSelect'), 'none');
+  const metricPoint = await b.run(`(() => {
+    const r = document.querySelector('[data-energy-card=weekKm] .metric-label').getBoundingClientRect();
+    return { x: r.left + 30, y: r.top + r.height / 2 };
+  })()`);
+  await touch('touchStart', metricPoint);
+  await wait(650);
+  assert.equal(await b.run('getSelection().toString()'), '');
+  await touch('touchEnd');
   await b.run(`localStorage.setItem('leapmore.energyCards', JSON.stringify({'demo-c10':['stats','rank','trend','breakdown']}))`);
   await b.reload();
   await route('/energy');
@@ -124,7 +137,8 @@ try {
       && document.querySelector('[data-energy-card="${key}"] .energy-unit').textContent.includes('${unit}')`));
     assert.ok(await b.run(`(() => {
       const card = document.querySelector('[data-energy-card="${key}"]');
-      return card.querySelector('strong').textContent !== '—' || !card.querySelector('.energy-unit span');
+      return card.querySelector('strong').textContent !== '—' ||
+        /暂无已完成充电|缺少里程数据|缺少能耗数据/.test(card.querySelector('.energy-unit span')?.textContent ?? '');
     })()`));
   }
   assert.ok(await b.run(`(() => {

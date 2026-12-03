@@ -130,3 +130,37 @@ test('vehicle credential exchange rejection preserves a successfully refreshed a
     { kind: 'auth', businessCode: 45, renewalStage: 'account' });
   assert.equal(saved, 2);
 });
+
+test('shared B10 uses the login identity by default and can override each vehicle separately', async t => {
+  const account = { userId: 'login', token: 'account-token', expiresAt: 0 };
+  const car = { userId: 'service', accessToken: 'vehicle-token', hkdfKeyHex: '11'.repeat(32), expiresAt: 0 };
+  const vins = ['TESTVIN0000000001', 'TESTVIN0000000002'];
+  const saved = new Map<string, 'login' | 'vehicle'>();
+  const paths: { identity: string | null; contentType: string | null }[] = [];
+  t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
+    const headers = new Headers(init.headers);
+    if (url.endsWith('/vehicle/list')) {
+      assert.equal(headers.get('userId'), 'login');
+      return Response.json({code:0,data:{sharedcars:vins.map(vin=>({carId:vin,vin,carType:'B10'}))}});
+    }
+    assert.ok(url.endsWith('/signal/info/query'));
+    assert.equal(headers.get('token'), car.accessToken);
+    paths.push({identity:headers.get('userId'),contentType:headers.get('Content-Type')});
+    const vin = new URLSearchParams(String(init.body)).get('vin');
+    assert.ok(vin && vins.includes(vin));
+    if (vin === vins[0] && headers.get('userId') === car.userId) return Response.json({ code: 302010205 });
+    return Response.json({code:0,data:{vin,signalMap:{1204:61}}});
+  });
+  const regular = new client.LiveVehicleClient(car,account,'device');
+  await regular.getVehicles();
+  assert.equal((await regular.getState(vins[0])).soc,61);
+  const configured = new client.LiveVehicleClient(car,account,'device',[],async vin=>saved.get(vin) ?? 'login');
+  await configured.getVehicles();
+  saved.set(vins[0],'vehicle');
+  await assert.rejects(configured.getState(vins[0]), { businessCode: 302010205 });
+  assert.equal((await configured.getState(vins[1])).soc,61);
+  saved.set(vins[0],'login');
+  assert.equal((await configured.getState(vins[0],6000,true)).soc,61);
+  assert.deepEqual(paths.map(x=>x.identity),['login','service','login','login']);
+  assert.ok(paths.every(x=>x.contentType==='application/x-www-form-urlencoded'));
+});

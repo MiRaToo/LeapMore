@@ -1,3 +1,4 @@
+import { quickStateIdentity } from './worker';
 import { CloudSessionExpired, LiveVehicleClient, renewVehicleCredentials, vehicleCredentialsRejected, vehicleRenewalDue } from '../../src/data/cloud/LiveClient';
 import type { LiveVehicles } from '../../src/data/cloud/LiveClient';
 import { CloudRateLimited, VehiclePolling } from '../../src/data/cloud/polling';
@@ -9,7 +10,8 @@ export function tripSampler(credentials: string, account: string, id: string, vi
   let session = JSON.parse(credentials) as LiveVehicles;
   const device = session.deviceId;
   let pendingSave = false;
-  let client = new LiveVehicleClient(session.car, session.account, device);
+  const readIdentity = quickStateIdentity(account);
+  let client = new LiveVehicleClient(session.car, session.account, device, [], readIdentity);
   let checkedAt = 0, mayLocate = false;
   function save(part: Partial<LiveVehicles>) {
     const next = { ...session, ...part };
@@ -20,7 +22,7 @@ export function tripSampler(credentials: string, account: string, id: string, vi
     session = stored && stored !== encoded ? JSON.parse(stored) as LiveVehicles : next;
     if (session.account.userId !== account || session.deviceId !== device) throw new CloudSessionExpired();
     if (session !== next || part.car) {
-      client = new LiveVehicleClient(session.car, session.account, device);
+      client = new LiveVehicleClient(session.car, session.account, device, [], readIdentity);
       checkedAt = 0;
     }
     return session === next;

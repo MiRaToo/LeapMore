@@ -4,6 +4,7 @@ import type { LoginStage } from '../../data/serviceFailure';
 import { CloudSessionExpired, connectLive, LiveVehicleClient, nativeVehicleFailure, renewVehicleCredentials, vehicleRenewalDue } from '../../data/cloud/LiveClient';
 import type { LiveVehicles } from '../../data/cloud/LiveClient';
 import type { Vehicle } from '../../data/types';
+import { loadStateIdentity } from '../../platform/stateIdentity';
 import { androidSessionVault, secureGet, secureRemove, secureSet } from '../../platform/secure';
 
 const key = 'leapmotor-session';
@@ -93,7 +94,8 @@ const clients = new WeakMap<LiveVehicles, LiveVehicleClient>();
 export function cloudClient(session: LiveVehicles) {
   let client = clients.get(session);
   if (!client) {
-    client = new LiveVehicleClient(session.car, session.account, session.deviceId, session.vehicles);
+    client = new LiveVehicleClient(session.car, session.account, session.deviceId, session.vehicles,
+      vin => loadStateIdentity(session.account.userId, vin));
     clients.set(session, client);
   }
   return client;

@@ -7,7 +7,7 @@ import CommonCrypto
 enum DirectQuickVault {
     static func supported(_ key: String) -> Bool {
         key == "leapmotor-session" ||
-        key.range(of: "^(remote-control:(mode|pin)|widget-control:pin):[0-9a-f]{64}$", options: .regularExpression) != nil
+        key.range(of: "^(remote-control:(mode|pin)|widget-control:pin|state-identity):[0-9a-f]{64}$", options: .regularExpression) != nil
     }
     static func query(_ key: String) -> [String: Any] {
         var q: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
@@ -188,7 +188,7 @@ enum DirectQuickRuntime {
             result = message
         }
         let vault: @convention(block) (String) -> String? = { key in
-            guard input() != "null", key == "leapmotor-session" ||
+            guard input() != "null", key == "leapmotor-session" || key.hasPrefix("state-identity:") ||
                     key.hasPrefix(widgetSlot == nil ? "remote-control:" : "widget-control:pin:") else { return nil }
             return DirectQuickVault.read(key)
         }

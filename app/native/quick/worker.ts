@@ -8,9 +8,15 @@ import { preparationContent, permitsCommand } from '../../src/data/cloud/prepara
 import { cabinCapabilities, climateFanControl, climateFanLevel } from '../../src/data/cabin';
 import { windowCommandId } from '../../src/data/cloud/windowControl';
 import type { PreparationPreset } from '../../src/data/cloud/preparation';
+import { defaultStateIdentity, stateIdentityKey, type StateIdentity } from '../../src/data/cloud/stateIdentity';
 import { sha256Hex } from '../../src/data/cloud/liveCrypto';
 
 import { quickClimatePreset } from '../../src/data/cloud/climatePresets';
+
+export function quickStateIdentity(account: string) {
+  return async (vin: string): Promise<StateIdentity> =>
+    QuickHost.vault?.(await stateIdentityKey(account, vin)) === 'false' ? 'vehicle' : defaultStateIdentity;
+}
 
 export interface QuickHost {
   input(): string;
@@ -115,7 +121,7 @@ async function execute(action: string, target: string, approval: string) {
     if (car) session = await save({ ...session, car });
   }
   const active = session;
-  const client = new LiveVehicleClient(active.car, active.account, active.deviceId, active.vehicles);
+  const client = new LiveVehicleClient(active.car, active.account, active.deviceId, active.vehicles, quickStateIdentity(active.account.userId));
   const checkSession = () => {
     const latest = read<LiveVehicles>('leapmotor-session');
     if (latest?.account.userId !== active.account.userId || latest.deviceId !== active.deviceId ||

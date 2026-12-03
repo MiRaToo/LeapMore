@@ -228,6 +228,10 @@ export function EnergyPage({ active }: { active: boolean }) {
   const weeklyRange = useMemo(() => showWeeklyRange ? weeklyRangeAchievement(m.records.trips, today, timeZone) : null,
     [showWeeklyRange, m.records.trips, today, timeZone]);
   const showCycle = active && mileage && (cards.includes('sinceChargeKm') || cards.includes('sinceChargeKwh'));
+  const { loadCharges } = m.cloudRecords;
+  useEffect(() => {
+    if (showCycle && m.mode === 'cloud') void loadCharges().catch(() => {});
+  }, [showCycle, m.mode, loadCharges]);
   const liveTrip = (m.usesPhone && m.cloudRecords.activeTrip) || (m.usesHA && m.ha.activeTrip) || undefined;
   const cycle = useMemo(() => showCycle ? chargeCycleMetrics(m.records.charges, m.records.trips,
     liveTrip ? { ...liveTrip.record, distanceKm: liveTrip.distanceKm } : undefined, [
@@ -279,8 +283,12 @@ export function EnergyPage({ active }: { active: boolean }) {
       note={weeklyRange?.count ? weeklyRange.count + ' 段行程' : m.tripsLoading ? '正在读取行程' : '暂无可比行程'} />;
     if (key === 'sinceChargeKm' || key === 'sinceChargeKwh') {
       const km = key === 'sinceChargeKm', reading = km ? cycle?.km : cycle?.kwh;
-      return <MetricCard icon={info.icon} label={info.label} reading={value(reading?.value, 1)} unit={km ? 'km' : 'kWh'}
-        note={reading?.value != null ? reading.note : undefined} />;
+      let note = reading?.note;
+      if (reading && reading.value == null) {
+        if (m.chargesLoading || m.tripsLoading) note = '正在读取记录';
+        else if (cycle?.chargeEndedAt == null && (m.cloudRecords.error || m.usesHA && m.ha.chargeUnavailable)) note = '充电记录读取失败';
+      }
+      return <MetricCard icon={info.icon} label={info.label} reading={value(reading?.value, 1)} unit={km ? 'km' : 'kWh'} note={note} />;
     }
     if (key === 'efficiency') return <MetricCard icon={fuel ? 'fuel' : 'bolt'} label={labelFor(key)} reading={value(fuel ? m.simulated ? 6.8 : facts.data?.fuel : eff, 1)} unit={fuel ? 'L/100km' : 'kWh/100km'} />;
     if (key === 'rank') return <MetricCard icon="trophy" label="近 6 周排名" reading={percentile ? '超过 ' + percentile : '—'}

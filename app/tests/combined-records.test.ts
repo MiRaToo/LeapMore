@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { combineCharges, combineTrips } from '../src/data/combinedRecords.ts';
 import { haTripRange } from '../src/data/ha/measurements.ts';
-import type { Charge, Trip } from '../src/data/ha/measurements.ts';
+import type { Charge, Frame, Trip } from '../src/data/ha/measurements.ts';
 import { tripSampleMetrics, weeklyRangeAchievement } from '../src/data/tripSampleMetrics.ts';
 import { chargeCycleMetrics } from '../src/data/chargeCycleMetrics.ts';
 
@@ -29,7 +29,9 @@ test('charge cycle uses the latest completed charge and counts a live drive only
   assert.deepEqual(metrics.kwh, { value: 2, note: '部分行程小计' });
   assert.equal(chargeCycleMetrics(charges, [after], { ...after, id: 'other-source', endedAt: null }, []).km.value, 4);
   assert.equal(chargeCycleMetrics([], [after], live, []).km.value, null);
+  assert.equal(chargeCycleMetrics([], [after], live, []).km.note, '暂无已完成充电');
   assert.equal(chargeCycleMetrics(charges, [], undefined, []).kwh.value, null);
+  assert.equal(chargeCycleMetrics(charges, [], undefined, []).km.note, '缺少里程数据');
 });
 
 test('charge cycle prefers observed meter differences and handles a missing or reset counter independently', () => {
@@ -41,10 +43,23 @@ test('charge cycle prefers observed meter differences and handles a missing or r
   function compute(...frames: ReturnType<typeof frame>[]) {
     return chargeCycleMetrics(charges, trips, undefined, [{ history: [during], current: frames }]);
   }
-  assert.deepEqual(compute(frame(46, 115, 43)), { km: { value: 15, note: '里程表差值' }, kwh: { value: 3, note: '累计耗电差值' } });
+  assert.deepEqual(compute(frame(46, 115, 43)), { chargeEndedAt: charges[0].endedAt,
+    km: { value: 15, note: '里程表差值' }, kwh: { value: 3, note: '累计耗电差值' } });
   assert.equal(compute(frame(46, 115, 2)).kwh.value, 1);
   assert.equal(compute(frame(25, 100, 40)).km.value, 4);
   assert.equal(chargeCycleMetrics(charges, [], undefined, [{ history: [during, frame(25, 100, 40)] }]).km.value, 0);
+});
+
+test('HA charging snapshots can anchor an unchanged odometer for the charge cycle', () => {
+  const last = charge('last', 'ha', 10, 20, 'ac');
+  const current: Frame[] = [{ at: base + 30 * minute, changed: ['odometer'], data: { odometer: 115 } }];
+  const parked: Frame = { at: base + 9 * minute, changed: ['odometer'], data: { odometer: 100 } };
+  const charging: Frame = { at: base + 12 * minute, changed: ['charge'], data: { charge: 'charging', odometer: 100 } };
+  const metrics = chargeCycleMetrics([last], [], undefined, [{ history: [parked, charging], current }]);
+  assert.deepEqual(metrics.km, { value: 15, note: '里程表差值' });
+  assert.deepEqual(chargeCycleMetrics([last], [], undefined, [{ history: [parked], current }]).km,
+    { value: null, note: '缺少里程数据' });
+  assert.equal(metrics.kwh.value, null);
 });
 
 test('weekly range achievement weights comparable ended trips by range consumed in the reporting time zone', () => {

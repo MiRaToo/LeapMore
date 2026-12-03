@@ -8,10 +8,15 @@
 html[data-theme="dark"] { --icon-outline: #8bc9ec; }
 html, body, #root { height: 100%; overflow: hidden; }
 html { overscroll-behavior: none; -webkit-text-size-adjust: 100%; }
-body { background: var(--bg); }
+body { background: var(--bg); -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+input, textarea, [contenteditable]:not([contenteditable="false" i]) {
+  -webkit-touch-callout: default;
+  -webkit-user-select: text;
+  user-select: text;
+}
 #root { display: flex; justify-content: center; }
 a { text-decoration: none; color: inherit; }
-button, a, [role="button"] { touch-action: manipulation; -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+button, a, [role="button"] { touch-action: manipulation; }
 button, select, input { font-family: inherit; }
 button:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 button:disabled { cursor: default; }

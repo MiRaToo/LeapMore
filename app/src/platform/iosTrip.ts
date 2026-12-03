@@ -2,6 +2,7 @@ import { Capacitor, registerPlugin, type PluginListenerHandle } from '@capacitor
 import { useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
 import type { Frame } from '../data/ha/measurements';
+import { newestState } from '../data/cloud/polling';
 import type { CarState, Vehicle } from '../data/types';
 import { loadCloudSession } from '../features/account/session';
 
@@ -139,7 +140,7 @@ export function useIOSTripRecording(ready: boolean, enabled: boolean, account: s
         if (state.ownsSampling && state.report?.vehicleId === car.id && state.reportVersion !== version) {
           const report = state.report;
           qc.setQueryData<CarState>(['cloud', 'state', car.account + ':' + car.id], old =>
-            (old?.reportedAt ?? old?.updatedAt ?? 0) > (report.reportedAt ?? report.updatedAt) ? old : report);
+            newestState(old, report));
         }
         version = state.reportVersion;
         setView(prior => prior?.key === key && prior.state.scope === state.scope && prior.state.ownsSampling === state.ownsSampling &&

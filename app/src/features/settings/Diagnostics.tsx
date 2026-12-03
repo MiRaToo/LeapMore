@@ -11,7 +11,8 @@ import { useQueryClient } from '@tanstack/react-query';
 import { Link, useSearchParams } from 'react-router-dom';
 import { diagnosticCsv, diagnosticText, diagnosticFamily, diagnosticRuns, diagnosticSteps, diagnosticYear, modelFinding, subscribeDiagnostics } from '../../data/modelDiagnostics';
 import { saveTextFile } from '../../platform/settings';
-import { Section, stamp } from '../../ui/components';
+import { stateIdentityLabels } from '../../data/cloud/stateIdentity';
+import { Row, Section, stamp } from '../../ui/components';
 import { Icon, type IconName } from '../../ui/Icon';
 import { useVehicleVisual, VehicleModel } from '../appearance/VehicleModel';
 import { useModelContext } from '../context';
@@ -100,6 +101,7 @@ export function Diagnostics() {
           stateReadTrace: JSON.stringify(networkReport.trace ?? null),
           ...Object.fromEntries(Object.entries(networkReport.checks).map(([key, value]) => ['check.' + key, JSON.stringify(value)])) } : {}),
         ...(m.mode === 'cloud' ? { vehicleSelected: String(!!m.vehicle), selectedRole: m.vehicle ? m.vehicle.shared ? 'shared' : 'owner' : 'none',
+          stateReadIdentity: m.cloudDiagnostics.identity ?? 'unknown',
           vehicleIdentityMatchesLogin: m.client ? String(m.client.vehicleIdentityMatchesLogin) : 'unknown',
           vehicleCount: String(m.vehicles.length), vehicleListQuery: m.cloudDiagnostics.listStatus,
           vehicleListLastSuccess: iso(m.cloudDiagnostics.listLastSuccess), vehicleStateQuery: m.cloudDiagnostics.stateStatus,
@@ -150,6 +152,8 @@ export function Diagnostics() {
           {networkReport.environment.webViewVersion && ' · WebView ' + networkReport.environment.webViewVersion}</p>
       </details>}
     </Section>
+    {canCheck && <div className="list-card"><Row list icon="key" title="车况读取身份" to="/states/identity"
+      right={m.cloudDiagnostics.identity ? stateIdentityLabels[m.cloudDiagnostics.identity] : undefined} /></div>}
     {recording && <RecordingDiagnostics scope={m.cloudKey} eligible={eligible} />}
     <Section className="diagnostic-card">
       <DiagnosticHeading icon="car" title="3D 车模诊断" />

@@ -21,6 +21,7 @@ import { themeAccents, themeModes, useSetting } from '../../data/preferences';
 import type { ThemeAccent, ThemeMode } from '../../data/preferences';
 import { AppBar, Hint, Row, Section, Seg, Sheet, SheetButtons, Switch, asset, stamp } from '../../ui/components';
 import { Icon } from '../../ui/Icon';
+import { defaultStateIdentity, stateIdentityLabels, type StateIdentity } from '../../data/cloud/stateIdentity';
 import { Diagnostics } from './Diagnostics';
 import { AccountProfile } from './AccountProfile';
 
@@ -348,6 +349,37 @@ function DemoSettings({ close }: { close: () => void }) {
         </label>)}</fieldset>
     <button type="button" className="btn secondary" onClick={close}>完成</button>
   </Sheet>;
+}
+
+export function StateIdentitySettings() {
+  const m = useModelContext();
+  return <><AppBar title="车况读取身份" back="/states" /><div className="page no-nav settings-page">
+    {m.mode === 'cloud' && m.vehicle && !m.expired
+      ? <StateIdentityChoice key={m.operationScope} />
+      : <Hint>登录零跑账号并选择车辆后可设置读取身份。</Hint>}
+  </div></>;
+}
+
+function StateIdentityChoice() {
+  const { cloudDiagnostics, vehicle } = useModelContext();
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState('');
+  const choose = async (next: StateIdentity) => {
+    if (busy || next === cloudDiagnostics.identity) return;
+    setBusy(true);
+    setNotice('');
+    try { setNotice(await cloudDiagnostics.changeStateIdentity(next)); }
+    catch { setNotice('未能完成设置，请重试。'); }
+    finally { setBusy(false); }
+  };
+  return <Section title={vehicle?.nickname || '当前车辆'}>
+    <p>默认使用登录账号身份。如果车辆已授权但读取车况失败，可切换到车辆服务身份。切换后会立即刷新这辆车的车况。</p>
+    <Seg label="车况读取身份" current={cloudDiagnostics.identity ?? defaultStateIdentity}
+      options={Object.entries(stateIdentityLabels) as [StateIdentity, string][]} choose={choose}
+      disabled={busy || (!cloudDiagnostics.identity && !cloudDiagnostics.identityLoadFailed)} />
+    <p className="tiny muted" role="status">{busy ? '正在保存并读取车况…' : notice ||
+      (cloudDiagnostics.identityLoadFailed ? '读取本机设置失败，可重新选择。' : '')}</p>
+  </Section>;
 }
 
 export function States() {

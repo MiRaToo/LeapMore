@@ -107,6 +107,9 @@ export async function handleWidgetTap(context: common.FormExtensionContext, form
     if (await screenLock.isScreenLocked()) return;
     let session = (await vault.get(sessionKey)) ?? '';
     const pin = await vault.get(pinKey);
+    const identityHash = await digest(encoder.encodeInto(target[0].slice(6) + '\n' + target[2].trim().toUpperCase()));
+    const identityKey = 'state-identity:' + Array.from(identityHash, byte => byte.toString(16).padStart(2, '0')).join('');
+    const readIdentity = await vault.get(identityKey);
     const entry: WidgetEntry = { id: tap.target, preset: false, widgetAction: tap.command };
     const input = JSON.stringify(entry);
     let result = '桌面控车结束，请查看车况';
@@ -115,7 +118,7 @@ export async function handleWidgetTap(context: common.FormExtensionContext, form
       !await screenLock.isScreenLocked() && pin === await vault.get(pinKey) && session === (await vault.get(sessionKey) ?? '');
     const host: WidgetHost = {
       input: () => Date.now() < deadline ? input : '',
-      vault: (key) => key === sessionKey ? session : key === pinKey ? pin ?? null : null,
+      vault: (key) => key === sessionKey ? session : key === pinKey ? pin ?? null : key === identityKey ? readIdentity ?? null : null,
       session: async (previous, next) => {
         if (!await valid()) { session = ''; return false; }
         const changed = await vault.replaceSession(previous, next);

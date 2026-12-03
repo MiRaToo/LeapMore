@@ -88,6 +88,10 @@ export function Home({ active, modelSlot }: { active: boolean; modelSlot: RefObj
     active && model.canSee('location') && !model.simulated, amapVehicleScope(model.profileScope, model.vehicle));
   const mapTitle = locationAddress ? locationAddress.length > 8 ? '…' + locationAddress.slice(-8) : locationAddress : '车辆位置';
   const reev = v.powertrain === 'reev';
+  const showPreviousState = !model.simulated && (model.scenario === 'offline' || model.scenario === 'stale');
+  const updateTime = model.simulated ? (model.scenario === 'offline' ? '缓存' : '今天 20:35') : stamp(v.at);
+  const updateLabel = showPreviousState ? (v.at ? '上次车况 · ' + updateTime : '暂无车况') : '状态更新 · ' + updateTime;
+  const recoveryLabel = '正在重新读取车况' + (v.at ? ' · 上次更新 ' + updateTime : '');
   return <div className="home">
     <div className="hero">
       <header className="hero-top"><div className="hero-title"><div className="name">
@@ -95,7 +99,7 @@ export function Home({ active, modelSlot }: { active: boolean; modelSlot: RefObj
           onChange={e => setNickname(e.target.value)} onBlur={saveName} onKeyDown={e => { if (e.key === 'Enter') saveName(); if (e.key === 'Escape') setEdit(false); }} /> :
           <button className="name-btn" title="双击修改昵称" onDoubleClick={() => { setNickname(model.name); setEdit(true); }}>{model.name}</button>}
         <Link className="name-chev" to="/vehicles" aria-label="切换车辆"><Icon name="chevrond" size={17} /></Link></div>
-        <div className="sub">{!model.simulated && model.scenario === 'stale' ? '上次车况' : '状态更新'} · {model.scenario === 'offline' ? (v.at || model.simulated ? '缓存' : '暂无车况') : model.simulated ? '今天 20:35' : stamp(v.at)}</div></div>
+        <div className="sub" role="status">{model.stateRecovering ? recoveryLabel : updateLabel}</div></div>
         <div className="hero-tools">
           <div className="hero-status">
             <span className="hero-state" data-active={v.driving || undefined}><i aria-hidden="true" />{v.driving == null ? '状态未知' : v.driving ? '行驶中' : '已驻车'}</span>
@@ -131,7 +135,7 @@ export function Home({ active, modelSlot }: { active: boolean; modelSlot: RefObj
       </div>
     </div>
     <div className="home-cards">
-      <ControlNotice />
+      {!(model.stateRecovering && model.scenario === 'offline') && <ControlNotice />}
       {model.simulated && model.scenario === 'stale' && <Hint kind="warn" icon="clock">数据可能过期 · 38 分钟前</Hint>}
       <div className="grid2">
         <section className="card climate"><div className="ch-top"><Link to="/climate"><div className="temp-main num">{value(v.inside, 1)}<i>℃</i></div><div className="temp-label">车内温度</div></Link>

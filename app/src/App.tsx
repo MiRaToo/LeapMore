@@ -12,7 +12,7 @@ import { ChargeDetail, RecordsPage, RecordsSource, TripDetail } from './features
 import { EnergyPage } from './features/records/Energy';
 import { HAConnect } from './features/records/HA';
 import { AppUpdateProvider } from './features/settings/AppUpdates';
-import { AmapSettings, AppAppearance, BackgroundGuide, Experiments, Mine, OperationPin, States } from './features/settings/pages';
+import { AmapSettings, AppAppearance, BackgroundGuide, Experiments, Mine, OperationPin, StateIdentitySettings, States } from './features/settings/pages';
 import { PublishWidget, WidgetAction, WidgetControl, WidgetPreview } from './features/vehicle/Widgets';
 import { CommandProvider, useCommands } from './features/vehicle/commands';
 import { PublishQuickControls, QuickAction, QuickControlSettings } from './features/vehicle/QuickControls';
@@ -210,6 +210,7 @@ function Screen() {
         <Route path="/background-guide" element={<BackgroundGuide />} />
         <Route path="/amap" element={<AmapSettings />} />
         <Route path="/states" element={<States />} />
+        <Route path="/states/identity" element={<StateIdentitySettings />} />
         <Route path="/widgets" element={<WidgetPreview />} />
         <Route path="/quick-controls" element={<QuickControlSettings />} />
         <Route path="/quick-action" element={<QuickAction key={location.key} />} />

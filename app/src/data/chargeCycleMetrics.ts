@@ -11,7 +11,11 @@ function meterDelta(stream: Stream, field: Meter, start: number, end: number, th
   let baseline: number | null = null, latest: number | null = null, at = -Infinity;
   for (const frames of [stream.history, stream.current ?? []]) {
     for (const frame of frames) {
-      if (frame.at < start || frame.at < at || !frame.changed.includes(field)) continue;
+      if (frame.at < start || frame.at < at) continue;
+      // HA omits unchanged odometer fields from a charging event's change list.
+      const chargingSnapshot = field === 'odometer' && frame.at <= end &&
+        frame.changed.includes('charge') && frame.data.charge === 'charging';
+      if (!frame.changed.includes(field) && !chargingSnapshot) continue;
       const reading = numberOf(frame.data[field]);
       if (reading === null || reading < 0) continue;
       if (frame.at <= end) baseline = reading;
@@ -30,8 +34,8 @@ export function chargeCycleMetrics(charges: readonly Charge[], trips: readonly T
         charge.endedAt > (last?.endedAt ?? -Infinity)) last = charge;
   }
   if (!last || last.endedAt == null) {
-    const empty: Metric = { value: null };
-    return { km: empty, kwh: empty };
+    const empty: Metric = { value: null, note: '暂无已完成充电' };
+    return { chargeEndedAt: null, km: empty, kwh: empty };
   }
   const { startedAt: start, endedAt: end } = last;
   const after = trips.filter(trip => trip.startedAt >= end);
@@ -46,9 +50,9 @@ export function chargeCycleMetrics(charges: readonly Charge[], trips: readonly T
     const latest = meters.filter(m => m !== null).sort((a, b) => b.at - a.at)[0];
     if (latest) return { value: latest.value, note: field === 'odometer' ? '里程表差值' : '累计耗电差值' };
     const known = after.map(trip => trip[key]).filter((v): v is number => v !== null && Number.isFinite(v) && v >= 0);
-    if (!known.length) return { value: null };
+    if (!known.length) return { value: null, note: field === 'odometer' ? '缺少里程数据' : '缺少能耗数据' };
     return { value: known.reduce((sum, v) => sum + v, 0),
       note: crossesBoundary || known.length < after.length ? '部分行程小计' : '已记录行程' };
   }
-  return { km: metric('odometer', 'distanceKm'), kwh: metric('used', 'energyKwh') };
+  return { chargeEndedAt: end, km: metric('odometer', 'distanceKm'), kwh: metric('used', 'energyKwh') };
 }

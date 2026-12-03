@@ -1,7 +1,7 @@
 import { noteRecording, recordingScope, recordingJournalScope } from '../recordingDiagnostics';
 import { hasBackgroundRecorder, recorder } from '../../platform/recorder';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { queryOptions, useQuery, useQueryClient } from '@tanstack/react-query';
 import { deleteDataset, readDataset, updateDataset } from '../localDatabase';
 import type { CarState } from '../types';
 import type { Charge, Frame } from '../ha/measurements';
@@ -20,6 +20,7 @@ type ChargeCache = { at: number; rows: Charge[] };
 export function useCloudRecords(key: string, vehicle: string, client: LiveVehicleClient | null,
   recording: boolean, location: boolean, state: CarState | undefined, settings: VehicleEnergySettings, observedAt: number, manualTrips = false, nativeSampling = false, pollIntervalMs?: number, vin = '') {
   const readable = !!key;
+  const queries = useQueryClient();
   const frameKey = 'cloud-frames:' + key;
   const chargeKey = 'cloud-charges:' + key;
   const [saved, setSaved] = useState<{ key: string; frames: Frame[] }>();
@@ -134,7 +135,7 @@ export function useCloudRecords(key: string, vehicle: string, client: LiveVehicl
     if (queue.offer(frame)) flush.current?.();
   }, [recording, frameKey, location, state, vehicle, manualTrips, nativeSampling, pollIntervalMs, observedAt, parking, queue]);
 
-  const charges = useQuery({ queryKey: ['cloud', 'charges', key, location], enabled: recording, staleTime: chargeCacheTime, retry: false,
+  const chargeQuery = useMemo(() => queryOptions({ queryKey: ['cloud', 'charges', key, location], staleTime: chargeCacheTime, retry: false,
     queryFn: async ({ signal }) => {
       const at = Date.now(), from = dayStart(at) - 89 * 86_400_000;
       const rows = await client!.getCharges(vehicle, signal, location).catch(error => {
@@ -147,7 +148,11 @@ export function useCloudRecords(key: string, vehicle: string, client: LiveVehicl
         ...(prior?.rows ?? []).filter(row => row.startedAt < from), ...rows,
       ].map(row => [row.id, row])).values()] })).catch(() => ({ rows }));
       return result.rows;
-    }, refetchInterval: chargeCacheTime });
+    } }), [client, vehicle, key, location, chargeKey]);
+  const charges = useQuery({ ...chargeQuery, enabled: recording, refetchInterval: chargeCacheTime });
+  const loadCharges = useCallback(async () => {
+    if (readable && client) await queries.fetchQuery(chargeQuery);
+  }, [readable, client, chargeQuery, queries]);
   const cachedCharges = useQuery({ queryKey: ['cloud', 'cached-charges', key], enabled: readable, networkMode: 'always', staleTime: Infinity,
     queryFn: () => readDataset<ChargeCache>(chargeKey).then(value => value ?? null) });
   const frames = readable && saved?.key === frameKey ? saved.frames : empty;
@@ -200,7 +205,7 @@ export function useCloudRecords(key: string, vehicle: string, client: LiveVehicl
       if (scope.current === frameKey) setSaved({ key: frameKey, frames: empty });
     } finally { if (scope.current === frameKey) blocked.current = false; }
   }
-  return { trips: completedTrips, charges: rows, frames, activeTrip, activeCharge, loading: readable && (cachedCharges.isLoading || recording && charges.isFetching),
+  return { trips: completedTrips, charges: rows, frames, activeTrip, activeCharge, loading: readable && (cachedCharges.isLoading || charges.isFetching),
     restoringFrames: readable && saved?.key !== frameKey && !issue && !blocked.current,
-    error: charges.error, issue: writeIssue || issue, clear, importFrames, refreshCharges: refetch };
+    error: charges.error, issue: writeIssue || issue, clear, importFrames, loadCharges, refreshCharges: refetch };
 }

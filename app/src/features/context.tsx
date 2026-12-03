@@ -5,7 +5,7 @@ import { validFrameTime } from '../data/cloud/records';
 import { readRecordingOrCloud, supportsManualTrips, useDemoTripRecording, useIOSTripHistory, useIOSTripRecording } from '../platform/iosTrip';
 import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { ReactNode } from 'react';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { focusManager, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useLocation } from 'react-router-dom';
 import { demoCabin, demoEnergy, demoLocation, demoRecords, demoTires, demoVehicles, haVehicle } from '../data/demo';
 import { dailyEnergy, drivingOf, numberOf } from '../data/ha/measurements';
@@ -14,12 +14,15 @@ import { combineCharges, combineTrips } from '../data/combinedRecords';
 import { useChargeFees } from './records/useChargeFees';
 import { allGrants, defaultRecordSource, defaultTariff, sourceUsesHA, sourceUsesPhone, themeAccents, themeModes, useSetting } from '../data/preferences';
 import type { Favorite, Grant, Source, ThemeAccent, ThemeMode } from '../data/preferences';
+import { loadStateIdentity, saveStateIdentity } from '../platform/stateIdentity';
+import type { StateIdentity } from '../data/cloud/stateIdentity';
 import { observeRead, responseShape } from '../data/cloud/stateReadTrace';
 import { CloudSessionExpired, mapState, nativeVehicleFailure, vehicleCredentialsRejected, vehicleRenewalDue } from '../data/cloud/LiveClient';
 import type { LiveVehicleClient, LiveVehicles } from '../data/cloud/LiveClient';
 import { applyConfirmedControls, awaitingControlEcho, confirmedStatePatch, controlEchoWindow } from '../data/cloud/remote';
 import type { ConfirmedControl, RemoteCommand } from '../data/cloud/remote';
-import { CloudRateLimited, recordingTime, VehiclePolling } from '../data/cloud/polling';
+import { CloudRateLimited, newestState, readDuringVehicleStateRecovery, recordingTime, retryVehicleStateRead,
+  transientVehicleStateFailure, VehiclePolling, vehicleStateRecoveryMs, vehicleStateRetryDelay } from '../data/cloud/polling';
 import { useCloudRecords } from '../data/cloud/useRecords';
 import type { CarState, Powertrain, Vehicle } from '../data/types';
 import { useAutoCheckIn } from './settings/useAutoCheckIn';
@@ -171,6 +174,17 @@ function useModel(widgetControl: boolean) {
   const [controlFeedback, setControlFeedback] = useState<{ key: string; items: ConfirmedControl[] }>();
   const vinScope = (car: Vehicle | undefined) => cloud && car?.vin ? JSON.stringify([cloud.account.userId, car.vin.toUpperCase()]) : '';
   const operationScope = vinScope(vehicle);
+  const stateIdentityKey = ['cloud', 'state-identity', operationScope] as const;
+  const stateIdentity = useQuery({ queryKey: stateIdentityKey, enabled: mode === 'cloud' && !!operationScope && !expired,
+    queryFn: () => loadStateIdentity(cloud!.account.userId, vehicle!.vin), staleTime: Infinity });
+  const readScope = useMemo(() => ({ account: cloud?.account.userId, vin: vehicle?.vin }),
+    [cloud?.account.userId, cloud?.deviceId, vehicle?.vin, currentId, expired, mode]);
+  const activeRead = useRef<{ scope: typeof readScope; controller: AbortController } | null>(null);
+  useLayoutEffect(() => {
+    const read = { scope: readScope, controller: new AbortController() };
+    activeRead.current = read;
+    return () => { read.controller.abort(); activeRead.current = null; };
+  }, [readScope]);
   const controlFeedbackKey = mode === 'cloud' && !expired && operationScope ? JSON.stringify([cloudKey, operationScope]) : '';
   const usesPhone = sourceUsesPhone(source);
   const usesHA = sourceUsesHA(source);
@@ -245,7 +259,7 @@ function useModel(widgetControl: boolean) {
   function showControlState(state: CarState) {
     if (state.vehicleId !== currentId) return;
     qc.setQueryData<CarState>(['cloud', 'state', cloudKey], existing =>
-      (recordingTime(existing) ?? 0) > (recordingTime(state) ?? 0) ? existing : state);
+      newestState(existing, state));
   }
   function showConfirmedControl(command: RemoteCommand, before: CarState, sentAt: number) {
     const patch = confirmedStatePatch(command);
@@ -261,65 +275,107 @@ function useModel(widgetControl: boolean) {
   function refreshChargePlan() {
     void qc.invalidateQueries({ queryKey: ['cloud', 'charge-plan', cloudKey] });
   }
-  const cloudState = useQuery({
-    queryKey: ['cloud', 'state', cloudKey], enabled: !!currentId && mode === 'cloud' && !!client && !expired && !nativeSampling,
-    queryFn: async ({ signal }) => {
-      if (recordCloud && vehicle && hasBackgroundRecorder()) {
-        const result = await recorder.read({ scope: recordingScope(cloudKey), queue: recordingJournalScope(cloudKey, vehicle.vin), refresh: true }).catch(error => {
-          throw nativeVehicleFailure(error);
-        });
-        signal.throwIfAborted();
-        if (result.owned) {
-          if (!result.report) throw new Error('等待原生服务首次车况上报');
-          const nativeReport = result.report;
-          if (cloud) observeRead(cloud.account.userId, vehicle.vin, () => ({
-            operation: 'native-recorder', ...responseShape(nativeReport.payload, vehicle.vin),
-          }));
-          return mapState(currentId, vehicle.vin, nativeReport.payload, nativeReport.t03);
-        }
-      }
-      const cached = () => qc.getQueryData<CarState>(['cloud', 'state', cloudKey]);
-      const download = async () => {
-        const diagnose = recordCloud && hasBackgroundRecorder();
-        try { vehiclePolling.beforeRequest(); }
-        catch (error) {
-          if (diagnose) noteRecording(cloudKey, ['rateCooldown'], { error });
-          throw error;
-        }
-        if (diagnose) noteRecording(cloudKey, ['attempt']);
-        try {
-          const report = await readCloudVehicle(signal, (vehicleClient, afterCredentialRenewal) => vehicleClient.getState(currentId, undefined, afterCredentialRenewal), true);
-          if (diagnose && !signal.aborted) {
-            const events: RecordingEvent[] = ['reply'];
-            const at = recordingTime(report);
-            if (!validFrameTime(at)) events.push('invalidTime');
-            if (at && at <= (recordingTime(cached()) ?? 0)) events.push('repeat');
-            if (report.charging === 'charging') events.push('charging');
-            if (!report.charging || report.charging === 'unknown') events.push('unknownCharge');
-            noteRecording(cloudKey, events, { reportedAt: at });
-          }
-          return report;
-        }
-        catch (error) {
-          if (diagnose && !signal.aborted) noteRecording(cloudKey, ['readFailed'], { error });
-          if (!signal.aborted) rememberFailure(cloudKey, 'state', error);
-          if (error instanceof CloudRateLimited) vehiclePolling.rateLimit();
-          throw error;
-        }
-      };
-      const next = manualTrip.binding
-        ? await readRecordingOrCloud(manualTrip.binding, signal, cached, download) : await download();
+  const stateQueryKey = ['cloud', 'state', cloudKey] as const;
+  const stateEnabled = !!currentId && mode === 'cloud' && !!client && !expired && !nativeSampling;
+  const recovery = useMemo(() => ({ deadline: 0 }), [cloudKey]);
+  const homeRecovery = useRef(false);
+  useLayoutEffect(() => {
+    homeRecovery.current = route.pathname === '/home' && !widgetControl && !nativeSampling;
+  }, [route.pathname, widgetControl, nativeSampling]);
+  const canExtendRecovery = () => homeRecovery.current && focusManager.isFocused() && !document.hidden;
+
+  async function fetchVehicleState(signal: AbortSignal) {
+    if (recordCloud && vehicle && hasBackgroundRecorder()) {
+      const result = await recorder.read({ scope: recordingScope(cloudKey), queue: recordingJournalScope(cloudKey, vehicle.vin), refresh: true }).catch(error => {
+        throw nativeVehicleFailure(error);
+      });
       signal.throwIfAborted();
-      vehiclePolling.observe(next);
-      const previous = qc.getQueryData<CarState>(['cloud', 'state', cloudKey]);
-      return previous && (recordingTime(previous) ?? 0) > (recordingTime(next) ?? 0) ? previous : next;
-    }, refetchOnWindowFocus: 'always', networkMode: 'always', retry: false,
+      if (result.owned) {
+        if (!result.report) throw new Error('等待原生服务首次车况上报');
+        const nativeReport = result.report;
+        if (cloud) observeRead(cloud.account.userId, vehicle.vin, () => ({
+          operation: 'native-recorder', ...responseShape(nativeReport.payload, vehicle.vin),
+        }));
+        return newestState(qc.getQueryData<CarState>(['cloud', 'state', cloudKey]),
+          mapState(currentId, vehicle.vin, nativeReport.payload, nativeReport.t03));
+      }
+    }
+    const cached = () => qc.getQueryData<CarState>(['cloud', 'state', cloudKey]);
+    const download = async () => {
+      const diagnose = recordCloud && hasBackgroundRecorder();
+      try { vehiclePolling.beforeRequest(); }
+      catch (error) {
+        if (diagnose) noteRecording(cloudKey, ['rateCooldown'], { error });
+        throw error;
+      }
+      if (diagnose) noteRecording(cloudKey, ['attempt']);
+      try {
+        const report = await readCloudVehicle(signal, (vehicleClient, afterCredentialRenewal) => vehicleClient.getState(currentId, undefined, afterCredentialRenewal));
+        if (diagnose && !signal.aborted) {
+          const events: RecordingEvent[] = ['reply'];
+          const at = recordingTime(report);
+          if (!validFrameTime(at)) events.push('invalidTime');
+          if (at && at <= (recordingTime(cached()) ?? 0)) events.push('repeat');
+          if (report.charging === 'charging') events.push('charging');
+          if (!report.charging || report.charging === 'unknown') events.push('unknownCharge');
+          noteRecording(cloudKey, events, { reportedAt: at });
+        }
+        return report;
+      }
+      catch (error) {
+        if (diagnose && !signal.aborted) noteRecording(cloudKey, ['readFailed'], { error });
+        if (!signal.aborted) rememberFailure(cloudKey, 'state', error);
+        if (error instanceof CloudRateLimited) vehiclePolling.rateLimit();
+        throw error;
+      }
+    };
+    const next = manualTrip.binding
+      ? await readRecordingOrCloud(manualTrip.binding, signal, cached, download) : await download();
+    signal.throwIfAborted();
+    vehiclePolling.observe(next);
+    const previous = qc.getQueryData<CarState>(['cloud', 'state', cloudKey]);
+    return newestState(previous, next);
+  }
+  const cloudState = useQuery({
+    queryKey: stateQueryKey, enabled: stateEnabled,
+    queryFn: ({ signal }) => {
+      const state = qc.getQueryState(stateQueryKey);
+      if (!state?.fetchFailureCount) return fetchVehicleState(signal);
+      const remaining = recovery.deadline - Date.now();
+      if (!retryVehicleStateRead(state.fetchFailureCount - 1, state.fetchFailureReason, canExtendRecovery())) {
+        throw state.fetchFailureReason;
+      }
+      return readDuringVehicleStateRecovery(signal, remaining, state.fetchFailureReason, fetchVehicleState);
+    },
+    refetchOnWindowFocus: 'always', networkMode: 'always', retryDelay: vehicleStateRetryDelay,
+    retry: (failures, error) => {
+      const now = Date.now();
+      if (failures === 0) recovery.deadline = now + vehicleStateRecoveryMs;
+      return now + vehicleStateRetryDelay(failures) < recovery.deadline && retryVehicleStateRead(failures, error, canExtendRecovery());
+    },
     refetchInterval: query => {
       if (query.state.error instanceof CloudSessionExpired) return false;
       const liveMap = route.pathname === '/home' || route.pathname === '/location' || recordTab === 'trips';
       return recordCloud || vehiclePolling.limited() || liveMap && query.state.data?.isDriving ? vehiclePolling.delay() : 30_000;
     },
   });
+  useEffect(() => {
+    if (!stateEnabled) return;
+    const filter = { queryKey: ['cloud', 'state', cloudKey], exact: true };
+    let mounted = true;
+    const unsubscribe = focusManager.subscribe(focused => {
+      if (!focused || !homeRecovery.current || document.hidden || Date.now() < recovery.deadline) return;
+      const state = qc.getQueryState(filter.queryKey);
+      if (!state?.fetchFailureCount || state.fetchStatus === 'idle') return;
+      // An automatic focus refetch can otherwise join a retry paused before the app was backgrounded.
+      void qc.cancelQueries(filter).then(() => {
+        if (mounted) void qc.refetchQueries({ ...filter, type: 'active' }, { cancelRefetch: false });
+      });
+    });
+    return () => { mounted = false; unsubscribe(); };
+  }, [cloudKey, qc, recovery, stateEnabled]);
+  const stateRecovering = mode === 'cloud' && !expired && cloudState.isFetching &&
+    transientVehicleStateFailure(cloudState.failureReason ?? cloudState.error);
   const lastNativeScope = useRef('');
   useEffect(() => {
     const previous = lastNativeScope.current;
@@ -328,6 +384,45 @@ function useModel(widgetControl: boolean) {
       void qc.invalidateQueries({ queryKey: ['cloud', 'state', cloudKey], exact: true }, { cancelRefetch: false });
     }
   }, [nativeSampling, cloudKey, client, expired, qc]);
+  function selectedRead() {
+    if (!client || expired || !vehicle || activeRead.current?.scope !== readScope) throw new Error('请先选择已授权车辆');
+    return activeRead.current;
+  }
+  async function readStateForDiagnostics() {
+    const { signal } = selectedRead().controller;
+    vehiclePolling.beforeRequest();
+    try {
+      const state = await readCloudVehicle(signal, (live, renewed) => live.getState(currentId, undefined, renewed), true);
+      signal.throwIfAborted();
+      showControlState(state);
+      return { result: '成功' };
+    } catch (error) {
+      if (!signal.aborted) {
+        if (error instanceof CloudRateLimited) vehiclePolling.rateLimit();
+        rememberFailure(cloudKey, 'state', error);
+      }
+      throw error;
+    }
+  }
+  async function changeStateIdentity(identity: StateIdentity) {
+    const read = selectedRead();
+    await saveStateIdentity(cloud!.account.userId, vehicle!.vin, identity);
+    await qc.cancelQueries({ queryKey: stateIdentityKey, exact: true });
+    qc.setQueryData(stateIdentityKey, identity);
+    read.controller.signal.throwIfAborted();
+    read.controller.abort();
+    read.controller = new AbortController();
+    const { signal } = read.controller;
+    await qc.cancelQueries({ queryKey: ['cloud', 'state', cloudKey], exact: true }, { revert: false });
+    signal.throwIfAborted();
+    try {
+      await readStateForDiagnostics();
+      return '已保存，车况已更新';
+    } catch (error) {
+      signal.throwIfAborted();
+      return '身份已保存。' + failureLabels[failureFacts(error).kind];
+    }
+  }
   async function readVehicleReport() {
     const result = await cloudState.refetch({ cancelRefetch: false });
     return result.isSuccess ? result.data : undefined;
@@ -596,7 +691,7 @@ function useModel(widgetControl: boolean) {
     findCharge: (id?: string) => records.charges.find(row => row.id === id || !!id &&
       (row.sampledId === id || combinedCharges?.aliases.get(row.id)?.includes(id))),
     recordPeriod, setRecordPeriod, favorites, paint, hasCustomPaint: !!paintSets[currentId], toast, setToast, refresh, refreshing: cloudState.isFetching,
-    stateFailure: cloudState.isError ? failureLabels[failureFacts(cloudState.error).kind] : '',
+    stateRecovering, stateFailure: cloudState.isError ? failureLabels[failureFacts(cloudState.error).kind] : '',
     cloudDiagnostics: {
       listStatus: cloudVehicles.status, listLastSuccess: cloudVehicles.dataUpdatedAt, listFailure: () => readFailure(profileScope, 'list'),
       stateStatus: cloudState.status, stateLastSuccess: cloudState.dataUpdatedAt, stateFailure: () => readFailure(cloudKey, 'state'),
@@ -608,10 +703,7 @@ function useModel(widgetControl: boolean) {
         const result = await cloudVehicles.refetch({ cancelRefetch: false, throwOnError: true });
         return { result: '成功 · ' + (result.data?.length ?? 0) + ' 辆授权车辆', selectedAuthorized: !!vehicle && !!result.data?.some(item => item.vin === vehicle.vin) };
       },
-      readState: async () => {
-        await cloudState.refetch({ cancelRefetch: false, throwOnError: true });
-        return { result: '成功' };
-      },
+      readState: readStateForDiagnostics, identity: stateIdentity.data, identityLoadFailed: stateIdentity.isError, changeStateIdentity,
     },
     controlStateReady: cloudState.isSuccess,
     tireRange, tireAlerts, setTireRange: (range: typeof tireRange) => setTireRanges(all => ({ ...all, [tireRangeKey]: range })),

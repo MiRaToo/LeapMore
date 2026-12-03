@@ -2,7 +2,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { appendCloudFrame, cloudDay, cloudFrame, dayStart, energyParts, officialCharge, mergeTripFrames, RepeatedReportParking } from '../src/data/cloud/records.ts';
 import { energyWindow, sumEnergyComposition } from '../src/data/energyComposition.ts';
-import { CloudRateLimited, VehiclePolling, vehicleRateLimited } from '../src/data/cloud/polling.ts';
+import { CloudRateLimited, readDuringVehicleStateRecovery, retryVehicleStateRead,
+  VehiclePolling, vehicleRateLimited, vehicleStateRetryDelay } from '../src/data/cloud/polling.ts';
+import { ServiceFailure } from '../src/data/serviceFailure.ts';
 import { deriveTrips, framesOf, withChargePositions } from '../src/data/ha/measurements.ts';
 import type { Frame, Reading } from '../src/data/ha/measurements.ts';
 import type { CarState } from '../src/data/types.ts';
@@ -63,6 +65,37 @@ test('Vehicle reports drive the HA polling tiers and rate-limit cooldown', () =>
   policy.beforeRequest(start + 740_000);
   assert.throws(() => policy.beforeRequest(start + 741_000), CloudRateLimited);
   assert.equal(policy.delay(start + 1_520_000), 60_000);
+});
+
+test('vehicle state retry is bounded and respects auth and rate-limit failures', () => {
+  const offline = new TypeError('Failed to fetch');
+  assert.equal(retryVehicleStateRead(0, offline, false), true);
+  assert.equal(retryVehicleStateRead(1, new ServiceFailure('service', 503), false), true);
+  assert.equal(retryVehicleStateRead(2, offline, false), false);
+  assert.equal(retryVehicleStateRead(2, offline, true), true);
+  assert.equal(vehicleStateRetryDelay(2), 6_000);
+  assert.equal(retryVehicleStateRead(6, offline, true), false);
+  assert.equal(retryVehicleStateRead(0, new CloudRateLimited(429), true), false);
+  assert.equal(retryVehicleStateRead(0, new ServiceFailure('signature'), true), false);
+  assert.equal(retryVehicleStateRead(0, new ServiceFailure('vehicleAuth', 401), true), false);
+  assert.equal(retryVehicleStateRead(0, new ServiceFailure('auth'), true), false);
+});
+
+test('a late vehicle report cannot extend the recovery deadline', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const failure = new ServiceFailure('service', 503);
+  let signal!: AbortSignal;
+  let reply!: (state: CarState) => void;
+  const report = readDuringVehicleStateRecovery(new AbortController().signal, 500, failure, attempt => {
+    signal = attempt;
+    return new Promise<CarState>(resolve => { reply = resolve; });
+  });
+  const rejected = assert.rejects(report, error => error === failure);
+  t.mock.timers.tick(500);
+  await rejected;
+  assert.equal(signal.aborted, true);
+  reply({ soc: 80 } as CarState);
+  await assert.rejects(report, error => error === failure);
 });
 
 test('Duplicate and stale reports cannot keep driving or activate launch boost', () => {
