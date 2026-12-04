@@ -1115,7 +1115,6 @@ html[data-theme="dark"] .dual-range { color: var(--text2); }
 
 .c3d-loader { position: absolute; inset: 0; display: grid; place-items: center; z-index: 3; pointer-events: none; }
 .c3d-loader::before { content: ''; width: 24px; height: 24px; border: 2px solid var(--line-strong); border-top-color: var(--accent); border-radius: 50%; animation: c3d-spin .8s linear infinite; }
-.c3d-loader[data-unavailable]::before { animation: none; }
 @keyframes c3d-spin { to { transform: rotate(360deg); } }
 /* custom 3D panel */
 .c3d-custom { position: absolute; left: 0; right: 0; bottom: 0; z-index: 32; display: none; padding: 0 12px 14px; }

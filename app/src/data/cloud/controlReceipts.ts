@@ -11,13 +11,16 @@ function receiptId(value: unknown) {
 }
 
 export function controlReceipt(response: Record<string, unknown>) {
-  for (const data of [fields(response.data), response]) {
+  const sources = [fields(response.data), response];
+  const sendType = sources.map(data => data.sendType ?? data.sendtype).find(value => /^\d+$/.test(String(value)));
+  const delivery = sendType == null ? {} : { sendType: String(sendType) };
+  for (const data of sources) {
     const id = receiptId(data.msgID) ?? receiptId(data.msgId);
-    if (id) return { msgId: id, regionalResult: false };
+    if (id) return { msgId: id, regionalResult: false, ...delivery };
     const eventId = receiptId(data.eventId);
-    if (eventId) return { msgId: eventId, regionalResult: true };
+    if (eventId) return { msgId: eventId, regionalResult: true, ...delivery };
   }
-  return { msgId: receiptId(response.data), regionalResult: false };
+  return { msgId: receiptId(response.data), regionalResult: false, ...delivery };
 }
 
 export function controlResult(response: Record<string, unknown>, numeric: boolean): ControlResult | undefined {

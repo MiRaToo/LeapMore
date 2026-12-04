@@ -2,7 +2,8 @@ import { haTripRange, localDay, numberOf, position } from './measurements';
 import type { Charge, MetricSample, Point, TrackSample, Trip } from './measurements';
 import type { EnergyDay } from '../types';
 import type { HAConfig } from './schema';
-import { vehicleChargeIndex, vehicleLedger } from './archive';
+import { ArchiveError, vehicleChargeIndex, vehicleLedger } from './archive';
+import { previousEnergyWeek, sumEnergyComposition, type EnergyBreakdown } from '../energyComposition';
 import { readDataset, saveDataset, updateDataset } from '../localDatabase';
 import { ledgerKey, savedLedgerKey, trackPrefix } from './cacheKeys';
 import { chargeWindowStart } from '../tariff';
@@ -192,13 +193,6 @@ export async function haEnergy(config: HAConfig, vehicle: string, days: number, 
     return typeof row.day === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(row.day) ? [{ day: row.day, km, kwh,
       composition, efficiency: km !== null && km > 0 && kwh !== null ? kwh * 100 / km : null }] : [];
   }).sort((a, b) => a.day.localeCompare(b.day));
-  const last = Date.parse(daily.at(-1)?.day ?? '');
-  const monday = last - (new Date(last).getUTCDay() + 6) % 7 * 86_400_000;
-  const parts = rows(result.days).filter(row => typeof row.day === 'string' && Date.parse(row.day) >= monday - 7 * 86_400_000 && Date.parse(row.day) < monday);
-  const sum = (field: string) => {
-    const values = parts.map(row => energy(row[field]));
-    return values.some(v => v !== null) ? values.reduce<number>((s, v) => s + (v ?? 0), 0) : null;
-  };
   let today = localDay(Date.now());
   let timeZone: string | undefined;
   if (result.time_zone) {
@@ -208,6 +202,25 @@ export async function haEnergy(config: HAConfig, vehicle: string, days: number, 
     }
     catch { /* Older integrations may omit a usable time zone. */ }
   }
+  const week = previousEnergyWeek(today);
+  const breakdown = sumEnergyComposition(daily, week.from, week.through);
   return { daily: daily.slice(-days), today, timeZone, pending: energy(result.pending) ?? 0, fuel: energy(result.fuel_average),
-    breakdown: { drive: sum('drv'), climate: sum('ac'), other: sum('oth') } };
+    week, breakdown };
+}
+
+export async function haWeeklyEnergy(config: HAConfig, vin: string, signal: AbortSignal, refresh: boolean):
+  Promise<{ begin: number; end: number; parts: EnergyBreakdown } | null> {
+  try {
+    const reply = await vehicleLedger<{ vin: string; week?: { begin?: unknown; end?: unknown }; breakdown?: Row | null }>(
+      config, vin, 'energy/lastweek', { refresh }, signal);
+    const begin = epoch(reply.week?.begin), end = epoch(reply.week?.end);
+    const parts = { drive: energy(reply.breakdown?.driver), climate: energy(reply.breakdown?.ac), other: energy(reply.breakdown?.other) };
+    if (begin === null || end === null || end < begin || Object.values(parts).every(value => value === null)) {
+      throw new Error('暂时无法读取 HA 上周能耗');
+    }
+    return { begin, end, parts };
+  } catch (error) {
+    if (error instanceof ArchiveError && error.code === 'unknown_command') return null;
+    throw error;
+  }
 }

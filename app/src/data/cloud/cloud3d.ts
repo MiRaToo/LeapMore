@@ -191,15 +191,20 @@ export async function prepareCloud3D(client: LiveVehicleClient, vehicleId: strin
       .replace(/<script type="module"[^>]*><\/script>/, () => '<script>' + bootstrap + '</script>');
     return { ...base, webId: id, document };
   };
-  const cached = web ? await web.cache.match(web.urlFor('manifest.json')).then(response => response?.json()) :
-    await Filesystem.readFile({ path: metaPath, directory: Directory.Data, encoding: Encoding.UTF8 }).then(value => JSON.parse(String(value.data))).catch(() => null);
-  if (cached?.params && typeof cached.params === 'string' && (web || await exists(nativeBase + '/view.html'))) {
+  const cached = await (web ? web.cache.match(web.urlFor('manifest.json')).then(response => response?.json()) :
+    Filesystem.readFile({ path: metaPath, directory: Directory.Data, encoding: Encoding.UTF8 }).then(value => JSON.parse(String(value.data)))).catch(() => null);
+  if (cached?.params && typeof cached.params === 'string' &&
+      (web ? await web.cache.match(web.urlFor('index.js')) : await exists(nativeBase + '/index.js'))) {
     trace?.('hit');
     if (checkCachedManifest) {
       await client.get3DManifest(vehicleId, trace).catch(error => trace?.('manifestCheckError', failureFacts(error)));
       signal?.throwIfAborted();
     }
-    return result(cached);
+    try { return await result(cached); }
+    catch {
+      signal?.throwIfAborted();
+      trace?.('cacheError');
+    }
   }
   onProgress?.('下载 3D 素材包…');
   const { h5, src, modelParam } = await client.get3DPackages(vehicleId, trace);

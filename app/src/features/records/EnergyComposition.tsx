@@ -34,7 +34,7 @@ export function useCloudComposition(from: string, through: string, active: boole
   const m = useModelContext();
   return useQuery({
     queryKey: ['cloud', 'energy-composition', m.cloudKey, from, through],
-    queryFn: () => m.client!.getEnergyComposition(m.vehicleId, from, through),
+    queryFn: ({ signal }) => m.readCloudVehicle(signal, live => live.getEnergyComposition(m.vehicleId, from, through)),
     enabled: active && !!m.client && m.canSee('mileage') && !m.expired,
     staleTime: 5 * 60_000, retry: false,
   });

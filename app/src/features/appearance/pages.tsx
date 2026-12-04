@@ -54,12 +54,14 @@ export function AppearancePage({ active, show, setShow, visual, setPaused, model
   function setCustom(h: number, s: number, v: number) { setColor({ h, s, v }); m.setPaint(hsv(h, s, v), '自定义'); }
   const viewName = mode === '2d' && visual.picture?.[0] === 'market' ? market?.model ?? visual.modelName : visual.modelName;
   const paintList = visual.colors.length ? visual.colors.map(row => [row.name, row.hex] as const) : paints;
-  const panelTitle = show === 'paint' ? '自定义车漆' : mode === '3d' ? '3D 设置' : '外观设置';
-  const show3DSettings = mode === '3d' && !visual.autoPicture;
+  const show3DSettings = mode === '3d' && !visual.autoPicture && !visual.noModel;
+  const panelTitle = show === 'paint' ? '自定义车漆' : show3DSettings ? '3D 设置' : '外观设置';
+  const modelLabel = show3DSettings ? ' · 3D 车模' : modelStatus === '2d' ? ' · 2D 车模' : '';
   const previewTip = {
     full: '拖动旋转 · 双指缩放 · 双击复位',
     loading: visual.autoPicture ? '正在读取车辆外观图' : '正在加载 3D 车模',
-    unavailable: visual.autoPicture ? '暂无可用外观图' : '当前无可用 3D 模型',
+    unavailable: '',
+    missing: '',
     '2d': visual.picture?.[0] === 'vin' ? 'VIN 原车图' : visual.picture?.[0] === 'market' ? '商城车型外观' : '2D 车辆外观',
   }[modelStatus];
   return <div className="stage3d appearance-layout" data-settings-open={!!show} data-wrap-editor={show === 'wrap' || undefined}>
@@ -68,12 +70,12 @@ export function AppearancePage({ active, show, setShow, visual, setPaused, model
       <button className="iconbtn glass" onClick={() => { setPaused(false); setMode(mode === '3d' ? '2d' : '3d'); if (show === 'wrap') setShow('settings'); }} aria-label="切换静态图"><Icon name="file" size={18} /></button>
       <button className="iconbtn glass" onClick={() => setShow(active => active === 'settings' ? null : 'settings')} aria-label="3D 设置"
         aria-expanded={!!show} aria-controls={show ? 'appearance-settings' : undefined}><Icon name="gear" size={18} /></button></div></div>
-    <div className="c3d-tip">{previewTip}</div>
+    {previewTip && <div className="c3d-tip">{previewTip}</div>}
     </div>
     <div className="appearance-controls" key={show ?? 'closed'}>
-    {!show && <div className="card"><div className="between"><div><b>{viewName} · {show3DSettings ? '3D' : '2D'} 车模</b>
-      <div className="tiny muted">{visual.autoPicture ? '官方车辆外观' : cloud.isError && mode === '3d' ? '暂未读到本车 3D 素材' : rendering ? '官方查看器' : status || (visual.picture?.[0] === 'market' ? market?.trim : '车辆外观')}</div></div>{rendering && <span className="pill green">{cloud.data ? '已缓存' : '本地样例'}</span>}</div>
-      {!visual.autoPicture && <><div className="divider" /><div className="c3d-actions">
+    {!show && <div className="card"><div className="between"><div><b>{viewName}{modelLabel}</b>
+      <div className="tiny muted">{visual.autoPicture ? '官方车辆外观' : rendering ? '官方查看器' : status || (visual.picture?.[0] === 'market' ? market?.trim : '车辆外观')}</div></div>{rendering && <span className="pill green">{cloud.data ? '已缓存' : '本地样例'}</span>}</div>
+      {(show3DSettings || mode === '2d') && <><div className="divider" /><div className="c3d-actions">
         {mode === '3d' ? <>
           <button className="c3d-chip" onClick={() => setShow('settings')}><i className="sw" style={{ background: shownPaint.hex }} />车漆 · {shownPaint.name}</button>
           <button className="c3d-chip" onClick={() => setShow('settings')}><Icon name="sun" size={14} />{backgrounds.find(b => b[0] === background)?.[1]}</button>
@@ -84,7 +86,7 @@ export function AppearancePage({ active, show, setShow, visual, setPaused, model
       focusFace={focusFace} finish={() => setShow('settings')} />}
     {show && show !== 'wrap' && <section className="card appearance-sheet" id="appearance-settings" aria-label={panelTitle}>
       <header className="appearance-panel-heading">
-        <div><h2>{panelTitle}</h2><span className="tiny muted">{viewName} · {mode === '3d' ? '3D' : '2D'} 车模</span></div>
+        <div><h2>{panelTitle}</h2><span className="tiny muted">{viewName}{modelLabel}</span></div>
         {rendering && <span className="pill green">{cloud.data ? '已缓存' : '本地样例'}</span>}
         <button className="iconbtn" aria-label={show === 'settings' ? '收起设置' : '返回设置'}
           onClick={() => setShow(show === 'settings' ? null : 'settings')}><Icon name={show === 'settings' ? 'x' : 'back'} size={17} /></button>

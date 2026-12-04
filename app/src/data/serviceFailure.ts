@@ -13,7 +13,10 @@ export type RenewalStage = keyof typeof renewalStages;
 export const nativeSteps = { prepare: '准备请求', send: '发送请求', 'wait-headers': '等待响应头', 'read-body': '读取响应内容',
   'decode-json': '解析 JSON', 'decode-credential': '解析凭据', 'service-response': '处理服务响应', 'local-processing': '本机处理' } as const;
 export const nativeReasons = { 'service-result': '服务处理结果', dns: '域名解析失败', tls: '安全连接失败', timeout: '超时',
-  connection: '连接失败', json: 'JSON 格式异常', 'invalid-format': '数据格式异常', io: '读写异常', other: '原因待确认' } as const;
+  connection: '连接失败', json: 'JSON 格式异常', 'invalid-format': '数据格式异常',
+  'credential-token-format': '车端令牌格式异常', 'credential-parameters': '缺少车端签名参数',
+  'credential-r2-format': '签名参数 r2 格式异常', 'credential-r3-format': '签名参数 r3 格式异常',
+  io: '读写异常', other: '原因待确认' } as const;
 export class ServiceFailure extends Error {
   renewalStage?: RenewalStage;
   nativeStep?: keyof typeof nativeSteps;

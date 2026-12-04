@@ -3,8 +3,10 @@ import md5 from 'blueimp-md5';
 import { readSetting, saveSetting } from './localDatabase.ts';
 
 export const diagnosticSteps = {
-  cache: '检查本机缓存', hit: '使用已缓存素材', key: '请求素材清单', fallback: '改用备用参数请求清单',
+  cache: '检查本机缓存', hit: '使用已缓存素材', cacheError: '缓存素材无法加载，重新请求清单',
+  key: '请求素材清单', fallback: '改用备用参数请求清单', alternateIdentity: '签名被拒绝，改用另一种身份请求素材清单',
   manifest: '收到素材清单', unavailable: '清单缺少 3D 素材参数',
+  pictureOnly: '云端本次仅返回 2D 素材', noModel: '云端本次未提供车模素材',
   h5: '下载查看器包', src: '下载本车模型包', received: '收到素材包',
   unpackH5: '解压查看器包', unpackSrc: '解压本车模型包', files: '检查模型目录与文件',
   store: '写入素材缓存', viewerBuild: '识别查看器版本', prepared: '素材准备就绪', failed: '素材准备失败', cancelled: '加载已取消',
@@ -19,7 +21,7 @@ type Facts = {
   kind?: FailureKind; businessCode?: number; modelType?: number; modelVersion?: string; hasH5Key?: boolean; hasSrcKey?: boolean; hasCarType?: boolean; hasYear?: boolean;
   family?: string; year?: number; bytes?: number; format?: 'zip' | 'gzip' | 'other';
   hasViewer?: boolean; hasWorker?: boolean; hasStarter?: boolean; hasFull?: boolean; matchesDirectory?: boolean;
-  viewerSha256?: string; c01Compat?: boolean; httpStatus?: number; elapsedMs?: number;
+  viewerSha256?: string; c01Compat?: boolean; httpStatus?: number; elapsedMs?: number; identity?: 'login' | 'vehicle';
 };
 export type DiagnosticEvent = { step: Step; at: number; facts?: Facts };
 export type DiagnosticRun = { id: string; at: number; events: DiagnosticEvent[] };

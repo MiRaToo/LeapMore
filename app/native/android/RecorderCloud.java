@@ -255,6 +255,24 @@ final class RecorderCloud {
         }
     }
 
+    private static Failure credentialFormatFailure(String reason) {
+        Failure failure = new Failure("response");
+        failure.nativeStep = "decode-credential";
+        failure.nativeReason = reason;
+        return failure;
+    }
+
+    private static byte[] decodeCredentialPart(Object part, String reason) throws Failure {
+        if (!(part instanceof String) || !((String)part).matches("[A-Za-z0-9+/_-]+={0,2}"))
+            throw credentialFormatFailure(reason);
+        try {
+            // Use one alphabet for the JWT signature (base64url) and the server parameters (standard base64).
+            return Base64.decode(((String)part).replace('-', '+').replace('_', '/'), Base64.DEFAULT);
+        } catch (IllegalArgumentException error) {
+            throw credentialFormatFailure(reason);
+        }
+    }
+
     private static JSONObject exchange(JSONObject account, JSONObject previousCar) throws Exception {
         JSONObject h = core().put("nonce", nonce());
         JSONObject body = json("identifier", account.getString("userId"), "security",
@@ -272,32 +290,29 @@ final class RecorderCloud {
                 if ("signature".equals(error.kind) && variant != null) continue;
                 throw error;
             }
-            if (data.optString("accessToken").isEmpty()) throw new Failure("response", 200, code(reply));
-            try {
-                String token = data.getString("accessToken");
-                JSONObject sp = data.getJSONObject("signParam");
-                byte[] b = Base64.decode(token.split("\\.")[2], Base64.URL_SAFE);
-                byte[] r2 = Base64.decode(sp.getString("r2"), Base64.URL_SAFE),
-                       r3 = Base64.decode(sp.getString("r3"), Base64.URL_SAFE);
-                byte[] key = new byte[Math.min(b.length, Math.min(r2.length, r3.length))];
-                if (key.length == 0)
-                    throw new IOException();
-                for (int i = 0; i < key.length; i++)
-                    key[i] = (byte) (b[i] ^ r2[i] ^ r3[i]);
-                String userId = data.isNull("accountId") ? "" : data.getString("accountId").trim();
-                if (userId.isEmpty() && !previousCar.isNull("userId"))
-                    userId = previousCar.getString("userId").trim();
-                long expiresAt = jwtExpiryMillis(token);
-                if (expiresAt == 0) {
-                    long ttlMillis = validTimestamp(data.optDouble("tokenExpireTime") * 1000);
-                    if (ttlMillis > 0) expiresAt = validTimestamp(System.currentTimeMillis() + ttlMillis);
-                }
-                return json("accessToken", token, "userId", userId.isEmpty() ? null : userId, "hkdfKeyHex", hex(key), "refreshToken",
-                    data.opt("refreshToken"), "expiresAt", expiresAt);
-            } catch (Exception error) {
-                error.addSuppressed(new HttpObservation("decode-credential", 0));
-                throw error;
+            Object rawToken = data.opt("accessToken");
+            if (!(rawToken instanceof String)) throw credentialFormatFailure("credential-token-format");
+            String token = (String)rawToken;
+            String[] parts = token.split("\\.", -1);
+            if (parts.length != 3) throw credentialFormatFailure("credential-token-format");
+            byte[] signature = decodeCredentialPart(parts[2], "credential-token-format");
+            JSONObject sp = data.optJSONObject("signParam");
+            if (sp == null) throw credentialFormatFailure("credential-parameters");
+            byte[] r2 = decodeCredentialPart(sp.opt("r2"), "credential-r2-format");
+            byte[] r3 = decodeCredentialPart(sp.opt("r3"), "credential-r3-format");
+            byte[] key = new byte[Math.min(signature.length, Math.min(r2.length, r3.length))];
+            for (int i = 0; i < key.length; i++)
+                key[i] = (byte) (signature[i] ^ r2[i] ^ r3[i]);
+            String userId = data.isNull("accountId") ? "" : data.getString("accountId").trim();
+            if (userId.isEmpty() && !previousCar.isNull("userId"))
+                userId = previousCar.getString("userId").trim();
+            long expiresAt = jwtExpiryMillis(token);
+            if (expiresAt == 0) {
+                long ttlMillis = validTimestamp(data.optDouble("tokenExpireTime") * 1000);
+                if (ttlMillis > 0) expiresAt = validTimestamp(System.currentTimeMillis() + ttlMillis);
             }
+            return json("accessToken", token, "userId", userId.isEmpty() ? null : userId, "hkdfKeyHex", hex(key), "refreshToken",
+                data.opt("refreshToken"), "expiresAt", expiresAt);
         }
         checked(reply);
         throw new IOException();
@@ -357,9 +372,9 @@ final class RecorderCloud {
             : new Failure("transport", observation == null ? 0 : observation.status, null);
         if ("exchange".equals(stage) && "auth".equals(failure.kind))
             failure = new Failure("vehicleAuth", failure.httpStatus, failure.businessCode);
-        failure.nativeStep = observation != null ? observation.step
+        if (failure.nativeStep == null) failure.nativeStep = observation != null ? observation.step
             : e instanceof Failure && failure.httpStatus != 0 ? "service-response" : "local-processing";
-        failure.nativeReason = e instanceof Failure ? "service-result"
+        if (failure.nativeReason == null) failure.nativeReason = e instanceof Failure ? "service-result"
             : e instanceof java.net.UnknownHostException ? "dns"
             : e instanceof javax.net.ssl.SSLException ? "tls"
             : e instanceof java.net.SocketTimeoutException ? "timeout"

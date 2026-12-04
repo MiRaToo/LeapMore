@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { CSSProperties } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { Capacitor } from '@capacitor/core';
 import widgetPalette from '../../data/widgetPalette.json';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { AppBar, Row, Section, Seg, Sheet, Switch, asset, value } from '../../ui/components';
@@ -10,8 +11,10 @@ import { ControlNotice } from './commands';
 import { chargeLabels, useVehicleControls } from './controls';
 import { widgetBridge } from '../../platform/widgets';
 import type { WidgetControlRequest } from '../../platform/widgets';
-import { hasWidgetPin, removeWidgetPin, saveWidgetPin, validOperationPin, widgetPinQueryKey } from '../../platform/operationAuth';
+import { hasSurfacePin, removeSurfacePin, saveSurfacePin, surfacePinQueryKey, validOperationPin } from '../../platform/operationAuth';
+import type { ControlSurface } from '../../platform/operationAuth';
 import { RemoteCommandError } from '../../data/cloud/remote';
+import { vehicleCredentialsRejected } from '../../data/cloud/LiveClient';
 import { SentryIndicator } from './Sentry';
 
 type WidgetSize = 'small' | 'medium' | 'large';
@@ -34,13 +37,13 @@ const widgetVehicle = (model: ReturnType<typeof useModelContext>) => model.mode 
 const widgetDirectScope = (model: ReturnType<typeof useModelContext>) =>
   model.mode === 'cloud' && !model.expired ? model.operationScope : '';
 
-function useWidgetPin(scope: string) {
-  return useQuery({ queryKey: widgetPinQueryKey(scope), queryFn: () => hasWidgetPin(scope), enabled: !!scope });
+function useSurfacePin(surface: ControlSurface, scope: string) {
+  return useQuery({ queryKey: surfacePinQueryKey(surface, scope), queryFn: () => hasSurfacePin(surface, scope), enabled: !!scope });
 }
 
 export function PublishWidget() {
   const { current, range, state, model, commands, controls } = useWidgetData();
-  const pin = useWidgetPin(widgetDirectScope(model));
+  const pin = useSurfacePin('widget', widgetDirectScope(model));
   const direct = !!model.vehicle?.vin && !!widgetDirectScope(model) && pin.data === true;
   const summary = model.vehicle && !model.expired ? {
     vehicle: widgetVehicle(model),
@@ -73,17 +76,20 @@ export function PublishWidget() {
   return null;
 }
 
-function WidgetDirectSettings({ scope }: { scope: string }) {
+function SurfaceControlSettings({ scope, surface, shortcutsTo }: { scope: string; surface: ControlSurface; shortcutsTo?: string }) {
   const model = useModelContext();
   const qc = useQueryClient();
-  const { data: enabled, isError } = useWidgetPin(scope);
-  const support = useQuery({ queryKey: ['widget-direct-available'], queryFn: widgetBridge.directAvailable, enabled: !!scope, staleTime: Infinity });
+  const widget = surface === 'widget';
+  const { data: enabled, isError } = useSurfacePin(surface, scope);
+  const support = useQuery({ queryKey: ['widget-direct-available'], queryFn: widgetBridge.directAvailable, enabled: widget && !!scope, staleTime: Infinity });
+  const supported = !widget || support.data === true;
+  const label = widget ? '小组件免密码控车' : '快捷方式免密码控车';
   const [editing, setEditing] = useState(false);
   const [pin, setPin] = useState('');
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState('');
   const active = useRef<AbortController>();
-  const canEnable = !!scope && support.data === true && enabled !== undefined;
+  const canEnable = !!scope && supported && enabled !== undefined && !isError;
   useEffect(() => () => { active.current?.abort(); }, []);
   async function change(save: boolean) {
     if (active.current) return;
@@ -93,35 +99,48 @@ function WidgetDirectSettings({ scope }: { scope: string }) {
     setNote('');
     try {
       if (save) {
-        const client = await model.controlClient();
-        await client.verifyOperationPin(model.vehicleId, model.vehicle!.vin, pin, controller.signal);
+        const verify = async (force: boolean) => {
+          const client = await model.controlClient(force);
+          controller.signal.throwIfAborted();
+          await client.verifyOperationPin(model.vehicleId, model.vehicle!.vin, pin, controller.signal);
+        };
+        await verify(false).catch(error => {
+          controller.signal.throwIfAborted();
+          if (vehicleCredentialsRejected(error)) return verify(true);
+          throw error;
+        });
         controller.signal.throwIfAborted();
-        await saveWidgetPin(scope, pin);
-      } else await removeWidgetPin(scope);
-      qc.setQueryData(widgetPinQueryKey(scope), save);
+        await saveSurfacePin(surface, scope, pin);
+      } else await removeSurfacePin(surface, scope);
+      qc.setQueryData(surfacePinQueryKey(surface, scope), save);
       setPin('');
       setEditing(false);
     } catch (error) {
-      if (!controller.signal.aborted) setNote(error instanceof RemoteCommandError ? error.message : '无法更新桌面控车设置，请重试。');
+      if (!controller.signal.aborted) setNote(error instanceof RemoteCommandError || vehicleCredentialsRejected(error)
+        ? error.message : '无法更新控车设置，请重试。');
     } finally {
       active.current = undefined;
       setBusy(false);
     }
   }
   const detail = !scope ? '登录零跑账号并选择车辆后可开启。' :
-    support.isError || isError ? '无法读取桌面控车设置。' :
-    support.data === false ? '当前系统版本的桌面卡片会打开 App。' :
-    '仅对本车的桌面小、中、大卡片生效。';
-  return <Section title="桌面控车">
-    <Row icon="doorLock" title="免密码控车" sub={detail}
-      right={<Switch checked={enabled === true && support.data === true} label="小组件免密码控车"
+    isError || widget && support.isError ? '无法读取控车设置。' :
+    widget && support.data === false ? '当前系统版本的桌面卡片会打开 App。' :
+    widget ? '仅对本车的桌面小、中、大卡片生效。' :
+    Capacitor.getPlatform() === 'ios' ? '仅对本车的快捷指令和控制中心生效。' : '仅对本车的系统快捷设置磁贴生效。';
+  return <Section title={widget ? '桌面控车' : '快捷方式'}>
+    <Row icon="doorLock" title={widget ? '免密码控车' : label} sub={detail}
+      right={<Switch checked={enabled === true && supported} label={label}
         disabled={busy || !canEnable} action={() => { setNote(''); if (enabled) void change(false); else setEditing(true); }} />} />
+    {shortcutsTo && <Row icon="gear" title="配置快捷方式" to={shortcutsTo} />}
     {!editing && note && <p className="tiny muted" role="status">{note}</p>}
-    {editing && <Sheet title="开启小组件免密码控车" close={() => {
+    {editing && <Sheet title={'开启' + label} close={() => {
       if (!busy) { setEditing(false); setPin(''); setNote(''); }
     }} showClose>
       <form onSubmit={event => { event.preventDefault(); if (validOperationPin(pin)) void change(true); }}>
-        <p className="confirm-desc">验证一次车辆操作密码。开启后，在已解锁的设备上点按桌面按钮即可发送指令，请留意误触。</p>
+        <p className="confirm-desc">{widget
+          ? '验证一次车辆操作密码。开启后，在已解锁的设备上点按桌面按钮即可发送指令，请留意误触。'
+          : '验证一次车辆操作密码。开启后，通过本车的快捷方式控车时，确认操作即可发送。'}</p>
         <label className="field">车辆操作密码<input aria-label="车辆操作密码" type="password" inputMode="numeric" autoComplete="off" maxLength={6}
           value={pin} disabled={busy} onChange={event => setPin(event.target.value.replace(/\D/g, ''))} /></label>
         {note && <p className="tiny muted" role="status">{note}</p>}
@@ -185,7 +204,10 @@ export function WidgetPreview() {
   const charge = <span className="widget-charge-state" data-status={current.charging}><Icon name={current.charging === 'charging' ? 'bolt' : 'plug'} size={12} /><span>{current.power === null ? chargeLabels[current.charging] : value(current.power, 1) + ' kW'}</span></span>;
   const meter = (v: number | null, label: string, icon: 'battery' | 'fuel') => <div className={'widget-level ' + icon}>
     <span><Icon name={icon} size={15} />{label}</span><div className="widget-meter"><i style={{ width: (v ?? 0) + '%' }} /></div><b>{value(v)}{v !== null && '%'}</b></div>;
-  return <><AppBar title="桌面卡片预览" back={params.get('from') === 'mine' ? '/mine' : '/home'} /><div className="page no-nav widget-page">
+  const fromMine = params.get('from') === 'mine';
+  const scope = widgetDirectScope(model);
+  const platform = Capacitor.getPlatform();
+  return <><AppBar title="桌面卡片与快捷方式" back={fromMine ? '/mine' : '/home'} /><div className="page no-nav widget-page">
     <Seg current={size} options={[[ 'small', '小 · 2×2'], ['medium', '中 · 4×2'], ['large', '大 · 4×4']]} choose={setSize} label="卡片尺寸" />
     <ControlNotice />
     <div className="widget-desktop"><section className={'widget widget-' + size} style={colors as CSSProperties} aria-label="桌面预览">
@@ -215,6 +237,8 @@ export function WidgetPreview() {
         <button key={c.id} className={'widget-action' + (c.active ? ' on' : '')} disabled={!c.enabled} onClick={c.invoke} aria-label={c.title}>
           <Icon name={c.icon} /><span>{c.label}</span></button>)}</div>
     </section><div className="widget-caption">LeapMore</div></div>
-    <WidgetDirectSettings key={widgetDirectScope(model)} scope={widgetDirectScope(model)} />
+    <SurfaceControlSettings key={'widget:' + scope} surface="widget" scope={scope} />
+    {(platform === 'ios' || platform === 'android') &&
+      <SurfaceControlSettings key={'shortcut:' + scope} surface="shortcut" scope={scope} shortcutsTo={'/quick-controls?from=widgets' + (fromMine ? '&entry=mine' : '')} />}
   </div></>;
 }

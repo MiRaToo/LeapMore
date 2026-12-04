@@ -17,19 +17,23 @@ async function keys(scope: string) {
   return { prefs: 'remote-control:mode:' + id, reuse: 'remote-control:pin:' + id, biometrics: 'remote-control-biometric:' + id };
 }
 
-async function widgetPinKey(scope: string) {
-  return 'widget-control:pin:' + await scopeId(scope);
+export type ControlSurface = 'widget' | 'shortcut';
+async function surfacePinKey(surface: ControlSurface, scope: string) {
+  return surface + '-control:pin:' + await scopeId(scope);
 }
-export const widgetPinQueryKey = (scope: string) => ['widget-control-pin', scope] as const;
-export async function hasWidgetPin(scope: string): Promise<boolean> {
-  const pin = await secureGet<unknown>(await widgetPinKey(scope));
-  return typeof pin === 'string' && validOperationPin(pin);
+export const surfacePinQueryKey = (surface: ControlSurface, scope: string) => [surface + '-control-pin', scope] as const;
+export async function readSurfacePin(surface: ControlSurface, scope: string): Promise<string | null> {
+  const pin = await secureGet<unknown>(await surfacePinKey(surface, scope));
+  return typeof pin === 'string' && validOperationPin(pin) ? pin : null;
 }
-export async function saveWidgetPin(scope: string, pin: string) {
-  await secureSet(await widgetPinKey(scope), pin);
+export async function hasSurfacePin(surface: ControlSurface, scope: string): Promise<boolean> {
+  return (await readSurfacePin(surface, scope)) !== null;
 }
-export async function removeWidgetPin(scope: string) {
-  await secureRemove(await widgetPinKey(scope));
+export async function saveSurfacePin(surface: ControlSurface, scope: string, pin: string) {
+  await secureSet(await surfacePinKey(surface, scope), pin);
+}
+export async function removeSurfacePin(surface: ControlSurface, scope: string) {
+  await secureRemove(await surfacePinKey(surface, scope));
 }
 
 export async function operationAuth(scope: string): Promise<OperationAuth> {

@@ -2,6 +2,7 @@ import { cabinMemoryKey, rememberedCabin } from '../cabinMemory';
 import { cabinCapabilities, cabinLimits, readCabin, seats, seatFolded, seatReading, shortcutRight, validClimate } from '../cabin.ts';
 import { defaultStateIdentity, type StateIdentity } from './stateIdentity';
 import { modelField, observeRead, responseShape, startReadTrace, transportFacts } from './stateReadTrace';
+import { rememberFailure } from '../readDiagnostics';
 import type { LoginStage } from '../serviceFailure';
 import { failureFacts, failureLabels, nativeSteps, nativeReasons, ServiceFailure, type FailureKind, type RenewalStage } from '../serviceFailure';
 import md5 from 'blueimp-md5';
@@ -90,6 +91,10 @@ export class CloudVehicleAuthRejected extends ServiceFailure {
 export function vehicleCredentialsRejected(error: unknown) {
   return error instanceof CloudVehicleAuthRejected || error instanceof CloudSignatureRejected;
 }
+function vehicleSignatureRejected(error: unknown): error is ServiceFailure {
+  return error instanceof ServiceFailure && error.kind !== 'rate' && error.httpStatus !== 429 && (error.httpStatus ?? 0) < 500 &&
+    cloudSignatureErrors.has(error.businessCode ?? 0);
+}
 export function nativeVehicleFailure(error: unknown) {
   const native = error as { code?: FailureKind; data?: { httpStatus?: number; businessCode?: number; renewalStage?: RenewalStage; nativeStep?: keyof typeof nativeSteps; nativeReason?: keyof typeof nativeReasons } } | null;
   const kind = native?.code;
@@ -107,6 +112,9 @@ export function nativeVehicleFailure(error: unknown) {
 export class CarPictureOnly extends Error {
   readonly picture: PictureManifest;
   constructor(picture: PictureManifest) { super('零跑云本次仅提供 2D 外观。'); this.picture = picture; }
+}
+export class CarModelNotProvided extends Error {
+  constructor() { super('零跑云暂未提供车模素材。'); }
 }
 type PictureManifest = { urls: string[]; carType?: string; year?: number };
 
@@ -424,6 +432,10 @@ function mapVehicle(raw: Record<string, unknown>): Vehicle {
   };
 }
 
+function vehicleRequestType(vehicle?: Vehicle) {
+  return vehicle?.carType ?? (vehicle?.model?.trim().toUpperCase() === 'T03' ? 'T03' : undefined);
+}
+
 export function mapState(vehicleId: string, vin: string, payload: Record<string, unknown>, t03: boolean): CarState {
   const data = record(payload.data);
   const signalMap = record(data.signalMap);
@@ -524,7 +536,9 @@ export class LiveVehicleClient implements VehicleClient {
   private readonly stateRoutes = new Map<string, { base: string; form: boolean; expires: number }>();
   private readonly stateProbeAfter = new Map<string, number>();
   private readonly appointmentRoutes = new Map<string, { base: string; expires: number }>();
-  private readonly lockResultRoutes = new Map<string, { kind: 'owner' | 'regional'; base: string; expires: number }>();
+  private readonly commandResultRoutes = new Map<string, { kind: 'owner' | 'regional'; base: string; expires: number }>();
+  private readonly pinIdentities = new Map<string, string>();
+  private readonly pictureIdentities = new Map<string, string>();
   constructor(private readonly car: CarLogin, private readonly account: AccountLogin, private readonly deviceId: string, vehicles: Vehicle[] = [],
     private readonly readIdentity?: (vin: string) => Promise<StateIdentity>) {
     for (const vehicle of vehicles) this.vehiclesById.set(vehicle.id, vehicle);
@@ -542,9 +556,20 @@ export class LiveVehicleClient implements VehicleClient {
   private get vehicleUserId() { return this.car.userId || this.account.userId; }
   get vehicleIdentityMatchesLogin() { return this.vehicleUserId === this.account.userId; }
 
-  async getVehicles(): Promise<Vehicle[]> {
+  private async tryRequestIdentity<T>(request: (userId: string) => Promise<T>, preferred = this.account.userId,
+    onSignatureFallback?: (error: ServiceFailure, userId: string) => void): Promise<T> {
+    try { return await request(preferred); }
+    catch (error) {
+      const alternate = preferred === this.account.userId ? this.vehicleUserId : this.account.userId;
+      if (alternate === preferred || !vehicleSignatureRejected(error)) throw error;
+      onSignatureFallback?.(error, alternate);
+      return request(alternate);
+    }
+  }
+
+  async getVehicles(timeoutMs = 20_000): Promise<Vehicle[]> {
     const headers = await signedHeaders(this.car, this.account.userId, this.deviceId, {});
-    const res = await requestJson('GET', GLOBAL_BASE + 'v1/vehicle/list', { headers, timeoutMs: 20000 });
+    const res = await requestJson('GET', GLOBAL_BASE + 'v1/vehicle/list', { headers, timeoutMs });
     const data = (res.data && typeof res.data === 'object' ? res.data : {}) as Record<string, unknown>;
     const items: Vehicle[] = [];
     requireCloudResponse(res, true);
@@ -580,21 +605,26 @@ export class LiveVehicleClient implements VehicleClient {
     return this.vehiclesById.get(vehicleId)?.vin ?? vehicleId;
   }
 
-  private async carGet(path: string, params: Record<string, string>, vin: string, allowEmpty = false, timeoutMs = 20_000, carType?: string, base = CAR_BASE): Promise<Record<string, unknown>> {
-    const headers = await signedHeaders(this.car, this.vehicleUserId, this.deviceId, params, vin, carType);
+  private async carGet(path: string, params: Record<string, string>, vin: string, allowEmpty = false, timeoutMs = 20_000, carType?: string, base = CAR_BASE,
+    userId?: string): Promise<Record<string, unknown>> {
     const query = new URLSearchParams(params).toString();
-    const response = await requestJson('GET', base + '/carownerservice/' + path + '?' + query, { headers, timeoutMs });
-    if (!allowEmpty || Number(response.code ?? response.result) !== 100 && !/未找到数据|no data/i.test(String(response.message ?? ''))) {
-      requireCloudResponse(response);
-    }
-    return response;
+    const read = async (identity: string) => {
+      const headers = await signedHeaders(this.car, identity, this.deviceId, params, vin, carType);
+      const response = await requestJson('GET', base + '/carownerservice/' + path + '?' + query, { headers, timeoutMs });
+      const status = Number(response._status);
+      const empty = status >= 200 && status < 300 && !response._raw &&
+        (Number(response.code ?? response.result) === 100 || /未找到数据|no data/i.test(String(response.message ?? '')));
+      if (!allowEmpty || !empty) requireCloudResponse(response);
+      return response;
+    };
+    return userId === undefined ? this.tryRequestIdentity(read) : read(userId);
   }
 
   async getState(vehicleId: string, timeoutMs = 20_000, afterCredentialRenewal = false): Promise<CarState> {
     const vin = await this.resolveVin(vehicleId);
     const vehicle = this.vehiclesById.get(vehicleId);
-    const carType = vehicle?.carType;
-    const t03 = (carType || vehicle?.model?.trim().toUpperCase()) === 'T03';
+    const carType = vehicleRequestType(vehicle);
+    const t03 = carType === 'T03';
     const payload = { vin };
     const identity = this.readIdentity ? await this.readIdentity(vin) : defaultStateIdentity;
     const userId = identity === 'vehicle' ? this.vehicleUserId : this.account.userId;
@@ -726,8 +756,13 @@ export class LiveVehicleClient implements VehicleClient {
       nonce: String(1_000_000 + crypto.getRandomValues(new Uint32Array(1))[0]! % 9_000_000), deviceID: this.deviceId };
     const signStr = md5(sortAndConcat({ ...params, token: this.account.token })).slice(8, 24);
     const query = { ...params, signStr };
-    const headers = await signedHeaders(this.car, this.vehicleUserId, this.deviceId, query, vin, carType);
-    const res = await requestJson('GET', base + '/carownerservice/v3/api/appremotectl/getappointment?' + new URLSearchParams(query), { headers, timeoutMs });
+    const res = await this.tryRequestIdentity(async userId => {
+      const headers = await signedHeaders(this.car, userId, this.deviceId, query, vin, carType);
+      const response = await requestJson('GET', base + '/carownerservice/v3/api/appremotectl/getappointment?' + new URLSearchParams(query), { headers, timeoutMs });
+      const code = num(response.code ?? response.result);
+      if (code !== null && cloudSignatureErrors.has(code)) throw new CloudSignatureRejected(num(response._status) ?? undefined, code);
+      return response;
+    });
     const code = num(res.code ?? res.result);
     if (cloudAuthErrors.has(code ?? num(res._status) ?? 0)) throw new CloudSessionExpired();
     if (code !== 0 || Number(res._status) >= 400 || res._raw) throw new RemoteCommandError(id === 361 ? '暂时无法读取预约备车。' : '暂时无法读取电池预热预约。');
@@ -762,8 +797,13 @@ export class LiveVehicleClient implements VehicleClient {
     const vin = await this.resolveVin(vehicleId);
     const carType = this.pictureCarType(vehicleId);
     const endpoint = 'v3/api/carpicture/3d/key';
-    const manifest = async (params: Record<string, string>) => {
-      const response = await this.carGet(endpoint, params, vin, true, undefined, carType);
+    const manifest = async (params: Record<string, string>, userId: string) => {
+      const response = await this.carGet(endpoint, params, vin, true, undefined, carType, CAR_BASE, userId).catch(error => {
+        if (vehicleSignatureRejected(error)) {
+          throw new CloudSignatureRejected(error.httpStatus, error.businessCode);
+        }
+        throw error;
+      });
       const nested = record(response.data);
       const data = Object.keys(nested).length ? nested : response;
       checkPictureVin(vin, nested, response);
@@ -774,38 +814,52 @@ export class LiveVehicleClient implements VehicleClient {
       trace?.('manifest', { httpStatus: num(response._status) ?? undefined, modelType: [1, 2, 3].includes(modelType) ? modelType : undefined,
         modelVersion: /^\d{1,4}(?:\.\d{1,4}){0,3}$/.test(version) ? version : undefined,
         hasH5Key: !!data.h5Key, hasSrcKey: !!data.srcKey, hasCarType: !!model.carType, hasYear: model.year != null && model.year !== '',
-        family: diagnosticFamily(model.carType), year: diagnosticYear(model.year) });
+        family: diagnosticFamily(model.carType), year: diagnosticYear(model.year),
+        identity: userId === this.account.userId ? 'login' : 'vehicle' });
       return { data, picture };
     };
-    let result = await manifest({ vin, deviceID: this.deviceId, osVersion: '120.0.6099.230' });
-    const { data, picture } = result;
-    if (!(purpose === 'picture' && picture.urls.length) &&
-        ![data.h5Key, data.srcKey, Object.keys(record(data.modelParam)).length, data.modelType, data.modelVersion].some(Boolean)) {
-      trace?.('fallback');
-      result = await manifest({ vin });
-      result.picture.urls = [...new Set([...picture.urls, ...result.picture.urls])];
-    }
-    return { ...result, vin, carType };
+    const read = async (userId: string) => {
+      let result = await manifest({ vin, deviceID: this.deviceId, osVersion: '120.0.6099.230' }, userId);
+      const { data, picture } = result;
+      if (!(purpose === 'picture' && picture.urls.length) &&
+          ![data.h5Key, data.srcKey, Object.keys(record(data.modelParam)).length, data.modelType, data.modelVersion].some(Boolean)) {
+        trace?.('fallback');
+        result = await manifest({ vin }, userId);
+        result.picture.urls = [...new Set([...picture.urls, ...result.picture.urls])];
+      }
+      this.pictureIdentities.set(vin, userId);
+      return { ...result, vin, carType, userId };
+    };
+    return this.tryRequestIdentity(read, this.pictureIdentities.get(vin), (error, userId) => {
+      trace?.('alternateIdentity', { ...failureFacts(error), identity: userId === this.account.userId ? 'login' : 'vehicle' });
+    });
   }
 
   async get3DPackages(vehicleId: string, trace?: ModelTrace): Promise<{ h5: ArrayBuffer; src: ArrayBuffer; modelParam: Record<string, unknown> }> {
-    const { data, picture, vin, carType } = await this.get3DManifest(vehicleId, trace);
+    const { data, picture, vin, carType, userId } = await this.get3DManifest(vehicleId, trace);
     const h5Key = String(data.h5Key || '');
     const srcKey = String(data.srcKey || '');
     const modelParam = record(data.modelParam);
-    const hasPackages = Number(data.modelType) !== 1 && !!h5Key && !!srcKey && !!modelParam.carType && modelParam.year != null && modelParam.year !== '';
-    if (Number(data.modelType) === 2 || !hasPackages && picture.urls.length > 0) {
-      trace?.('unavailable');
+    const modelType = Number(data.modelType);
+    const typeUnspecified = data.modelType == null || data.modelType === '' || modelType === 0;
+    const hasPackageKeys = !!(h5Key || srcKey);
+    // Some older manifests offer a static image without an explicit model type.
+    if (modelType === 2 || typeUnspecified && !hasPackageKeys && picture.urls.length > 0) {
+      trace?.('pictureOnly');
       throw new CarPictureOnly(picture);
     }
-    if (!hasPackages) {
+    if (modelType === 1 || typeUnspecified && !hasPackageKeys && !Object.keys(modelParam).length && !data.modelVersion) {
+      trace?.('noModel');
+      throw new CarModelNotProvided();
+    }
+    if (!h5Key || !srcKey || !modelParam.carType || modelParam.year == null || modelParam.year === '') {
       trace?.('unavailable');
-      throw new Error('零跑云未提供本车的 3D 素材。');
+      throw new ServiceFailure('response');
     }
     const getZip = async (key: string, kind: 'h5' | 'src'): Promise<ArrayBuffer> => {
       trace?.(kind);
       const params = { vin, key };
-      const headers = await signedHeaders(this.car, this.vehicleUserId, this.deviceId, params, vin, carType);
+      const headers = await signedHeaders(this.car, userId, this.deviceId, params, vin, carType);
       let httpStatus: number | undefined;
       const bytes = await requestBinary(CAR_BASE + '/carownerservice/v3/api/carpicture/key/package?' + new URLSearchParams(params).toString(),
         { headers, timeoutMs: 180000, onStatus: status => { httpStatus = status; } }).catch(error => {
@@ -843,37 +897,82 @@ export class LiveVehicleClient implements VehicleClient {
   }
 
   async verifyOperationPin(vehicleId: string, expectedVin: string, pin: string, signal: AbortSignal): Promise<void> {
-    const vehicle = (await this.getVehicles()).find(item => item.id === vehicleId && item.vin === expectedVin);
+    signal.throwIfAborted();
+    const vehicle = (await this.getVehicles(remoteTimeout)).find(item => item.id === vehicleId && item.vin === expectedVin);
     if (!vehicle) throw new RemoteCommandError('当前账号未授权此车辆。');
+    await this.verifyVehiclePin(vehicle, pin, signal, CAR_BASE);
+  }
+
+  private async verifyVehiclePin(vehicle: Vehicle, pin: string, signal: AbortSignal, base: string) {
+    signal.throwIfAborted();
     const password = await encryptOperationPin(pin, this.car.accessToken);
     const payload = { vin: vehicle.vin, oprpwd: password };
-    const headers = await signedHeaders(this.car, this.vehicleUserId, this.deviceId, payload, vehicle.vin, vehicle.carType);
-    signal.throwIfAborted();
-    const response = await requestJson('POST', CAR_BASE + '/carownerservice/v3/api/appoperate/verifyoperatepwdnew', {
-      headers: { ...headers, 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: new URLSearchParams(payload).toString(), timeoutMs: remoteTimeout,
-    });
-    this.requireRemoteApproval(response, true);
-    signal.throwIfAborted();
+    const key = JSON.stringify([base, vehicle.vin]);
+    let response: Record<string, unknown> | undefined;
+    const verify = async (userId: string) => {
+      response = undefined;
+      const headers = await signedHeaders(this.car, userId, this.deviceId, payload, vehicle.vin, vehicleRequestType(vehicle));
+      signal.throwIfAborted();
+      response = await requestJson('POST', base + '/carownerservice/v3/api/appoperate/verifyoperatepwdnew', {
+        headers: { ...headers, 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams(payload).toString(), timeoutMs: remoteTimeout,
+      });
+      signal.throwIfAborted();
+      this.requireRemoteApproval(response, true);
+      this.pinIdentities.set(key, userId);
+      return { password, userId };
+    };
+    try {
+      // A signature rejection can switch identities here, before the command is dispatched.
+      return await this.tryRequestIdentity(verify, this.pinIdentities.get(key));
+    } catch (error) {
+      if (!signal.aborted) {
+        const status = Number(response?._status);
+        const code = Number(response?.code ?? response?.result);
+        const facts = response && !(error instanceof ServiceFailure)
+          ? new ServiceFailure('service', Number.isInteger(status) && status >= 100 && status <= 599 ? status : undefined,
+            Number.isSafeInteger(code) && code >= 0 && code <= 999_999_999 ? code : undefined)
+          : error;
+        rememberFailure(this.account.userId + ':' + vehicle.id, 'control-pin', facts);
+      }
+      throw error;
+    }
   }
 
   private requireRemoteApproval(response: Record<string, unknown>, verifying: boolean) {
-    const code = Number(response.code ?? response.result ?? response._status);
+    const status = Number(response._status) || undefined;
+    const business = Number(response.code ?? response.result);
+    const businessCode = Number.isSafeInteger(business) && business > 0 && business <= 999_999_999 ? business : undefined;
+    const code = Number.isFinite(business) ? business : status ?? NaN;
+    // Explicit PIN failures must not trigger a credential renewal or another PIN attempt.
     if (code === 70) throw new RemoteCommandError('操作密码已锁定，请 5 分钟后再试。');
     if (code === 4) throw new OperationPinRejected('零跑操作密码错误，请核对后再试。');
-    if (code === 40 || code === 403) throw new RemoteCommandError('零跑拒绝了本次操作，请核对共享车辆授权。');
-    if (cloudAuthErrors.has(code)) throw new CloudSessionExpired();
-    if (response._raw || Number(response._status) >= 500 || !Number.isFinite(code)) {
+    if (code === 49) throw new RemoteCommandError('零跑显示未设置操作密码，请在官方 App 设置后重试。');
+    if (status === 401 || cloudAuthErrors.has(code) || verifying && code === 3) {
+      throw new CloudVehicleAuthRejected(status, businessCode);
+    }
+    if (status === 403 || code === 40 || code === 403) throw new RemoteCommandError('零跑拒绝了本次操作，请核对共享车辆授权。');
+    if (vehicleRateLimited(response)) throw new RemoteCommandError('零跑云限制操作频率，请稍后再试。');
+    if (response._raw || (status ?? 0) >= 500 || !Number.isFinite(code)) {
       if (!verifying) throw new RemoteDeliveryUnknown();
       throw new RemoteCommandError('暂时无法验证操作密码，请稍后再试。');
     }
-    if (code !== 0 || Number(response._status) >= 400 || response.result === false || response.data === false) {
-      throw new RemoteCommandError(verifying ? '零跑未通过操作密码校验。' : '零跑拒绝了本次操作，请检查车辆状态和授权。');
+    if (cloudSignatureErrors.has(code)) throw new CloudSignatureRejected(status, code);
+    if (code !== 0 || (status ?? 0) >= 400 || response.result === false || response.data === false) {
+      const detail = businessCode ? '（业务码 ' + businessCode + '）' : status && status >= 400 ? '（HTTP ' + status + '）' : '';
+      throw new RemoteCommandError(verifying ? '零跑拒绝了操作密码校验请求' + detail + '。' : '零跑拒绝了本次操作，请检查车辆状态和授权。');
     }
   }
 
-  async sendCommand(vehicleId: string, command: RemoteCommand, pin: string, signal: AbortSignal, preparing: () => void, pinVerified?: () => Promise<void>, expectedVin?: string) {
-    const vehicle = (await this.getVehicles()).find(item => item.id === vehicleId);
+  async sendCommand(vehicleId: string, command: RemoteCommand, pin: string, signal: AbortSignal, preparing: () => void,
+    pinVerified?: () => Promise<void>, expectedVin?: string, afterCredentialRenewal = false) {
+    signal.throwIfAborted();
+    const cached = this.vehiclesById.get(vehicleId);
+    const readState = () => this.getState(vehicleId, remoteTimeout, afterCredentialRenewal);
+    // Recheck authorization and read the current vehicle independently when its identity is already known.
+    const pendingState = cached && (!expectedVin || cached.vin === expectedVin)
+      ? readState().then(state => ({ state }), error => ({ error })) : undefined;
+    const vehicle = (await this.getVehicles(remoteTimeout)).find(item => item.id === vehicleId);
     signal.throwIfAborted();
     if (!vehicle || expectedVin && vehicle.vin !== expectedVin || vehicle.shared && command.kind !== 'lock' && !vehicle.grants?.control
       || vehicle.shared && command.kind === 'navigation' && !vehicle.grants?.location) {
@@ -886,8 +985,11 @@ export class LiveVehicleClient implements VehicleClient {
     }
     const chargeAction = command.kind === 'stopCharge' || command.kind === 'unlockChargeConnector' ? command.kind : null;
     if (chargeAction && !permitsChargeControl(vehicle, chargeAction)) throw new RemoteCommandError('当前车辆或账号未授权此项充电操作。');
-    const { vin, carType } = vehicle;
-    const before = await this.getState(vehicleId, remoteTimeout);
+    const { vin } = vehicle;
+    const carType = vehicleRequestType(vehicle);
+    const candidate = cached?.vin === vin && vehicleRequestType(cached) === carType ? await pendingState : undefined;
+    if (candidate && 'error' in candidate) throw candidate.error;
+    const before = candidate?.state ?? await readState();
     signal.throwIfAborted();
     if (command.kind !== 'lock' && (before.isDriving || !before.stationaryGear)) {
       throw new RemoteCommandError('未确认车辆已驻车。请停车挂 P 挡并刷新车况。');
@@ -926,19 +1028,16 @@ export class LiveVehicleClient implements VehicleClient {
     const planPatch = command.kind === 'charge' && 'plan' in command ? command.plan : null;
     const plan = planPatch ? await this.getChargePlan(vehicleId, remoteTimeout) : {};
     const standard = command.kind === 'preheat' || command.kind === 'prepareSchedule' ? null : encodeRemote(command, plan, vehicle);
-    const password = await encryptOperationPin(pin, this.car.accessToken);
-    const post = async (path: string, payload: Record<string, string>, sending = false) => {
-      const headers = await signedHeaders(this.car, this.vehicleUserId, this.deviceId, payload, vin, carType);
+    const { password, userId } = await this.verifyVehiclePin(vehicle, pin, signal, base);
+    const post = async (path: string, payload: Record<string, string>) => {
+      const headers = await signedHeaders(this.car, userId, this.deviceId, payload, vin, carType);
       signal.throwIfAborted();
-      if (sending) preparing();
+      preparing();
       return requestJson('POST', base + '/carownerservice/' + path, {
         headers: { ...headers, 'Content-Type': 'application/x-www-form-urlencoded' },
         body: new URLSearchParams(payload).toString(), timeoutMs: remoteTimeout,
       });
     };
-    const verification = await post('v3/api/appoperate/verifyoperatepwdnew', { vin, oprpwd: password });
-    this.requireRemoteApproval(verification, true);
-    signal.throwIfAborted();
     await pinVerified?.();
     signal.throwIfAborted();
     const preheat = command.kind === 'preheat'
@@ -957,26 +1056,29 @@ export class LiveVehicleClient implements VehicleClient {
       payload.signStr = md5(sortAndConcat({ ...payload, token: this.account.token })).slice(8, 24);
     }
     const response = await (encoded.id === null
-      ? post('v3/api/healthyCharging/control', { carvin: vin, state: String(encoded.state), oppwd: password }, true)
-      : post('v3/api/appremotectl', payload, true));
+      ? post('v3/api/healthyCharging/control', { carvin: vin, state: String(encoded.state), oppwd: password })
+      : post('v3/api/appremotectl', payload));
     this.requireRemoteApproval(response, false);
-    return { vehicleId, vin, carType, before, sentAt, base, planPatch, plan, commandId: encoded.id,
+    return { vehicleId, vin, carType, before, sentAt, base, userId, planPatch, plan, commandId: encoded.id,
       preparationTarget: schedule, preheatTarget: preheat?.plan, ...controlReceipt(response) };
   }
 
   async queryCommand(receipt: Awaited<ReturnType<LiveVehicleClient['sendCommand']>>, signal?: AbortSignal): Promise<ControlResult> {
-    if (!receipt.msgId) return 'pending';
-    if (receipt.commandId === doorLockCommandId) return this.queryDoorLock(receipt, receipt.msgId, signal);
-    const res = await this.carGet('v3/api/appremotectl/query', { msgID: receipt.msgId }, receipt.vin, false, remoteTimeout, receipt.carType, receipt.base);
-    const numeric = receipt.commandId === chargeControlId.stopCharge || receipt.commandId === chargeControlId.unlockChargeConnector;
-    return controlResult(res, numeric) ?? 'pending';
+    const { msgId } = receipt;
+    if (!msgId) return 'pending';
+    if (receipt.commandId === doorLockCommandId || receipt.commandId === windowCommandId || receipt.regionalResult || receipt.sendType !== undefined) {
+      return this.queryRoutedCommand(receipt, msgId, signal);
+    }
+    const res = await this.tryRequestIdentity(userId =>
+      this.carGet('v3/api/appremotectl/query', { msgID: msgId }, receipt.vin, false, remoteTimeout, receipt.carType, receipt.base, userId), receipt.userId);
+    return controlResult(res, true) ?? 'pending';
   }
 
-  private async queryDoorLock(receipt: Awaited<ReturnType<LiveVehicleClient['sendCommand']>>, msgID: string, signal?: AbortSignal) {
+  private async queryRoutedCommand(receipt: Awaited<ReturnType<LiveVehicleClient['sendCommand']>>, msgID: string, signal?: AbortSignal) {
     const { vin, carType, base } = receipt;
     const timeoutMs = 2_500;
-    const key = vin + (receipt.regionalResult ? ':event' : ':message');
-    const known = this.lockResultRoutes.get(key);
+    const key = JSON.stringify([vin, receipt.userId, receipt.commandId, receipt.regionalResult]);
+    const known = this.commandResultRoutes.get(key);
     const cached = known && known.expires > Date.now() ? known : undefined;
     const preferred = cached?.kind ?? 'regional';
 
@@ -991,21 +1093,27 @@ export class LiveVehicleClient implements VehicleClient {
           const params = { msgID, timespan: String(Date.now()),
             nonce: String(1_000_000 + crypto.getRandomValues(new Uint32Array(1))[0]! % 9_000_000), deviceID: this.deviceId };
           const query = { ...params, signStr: md5(sortAndConcat({ ...params, token: this.account.token })).slice(8, 24) };
-          const headers = await signedHeaders(this.car, this.vehicleUserId, this.deviceId, query, vin, carType);
-          signal?.throwIfAborted();
-          response = await requestJson('GET', origin + '/app/app-control-service/v3/api/appremotectl/query?' + new URLSearchParams(query),
-            { headers: { ...accountHeaders(this.deviceId), ...headers, 'XFX-CDN-CROSS-NODE': this.account.token }, timeoutMs });
-          requireCloudResponse(response);
+          response = await this.tryRequestIdentity(async userId => {
+            const headers = await signedHeaders(this.car, userId, this.deviceId, query, vin, carType);
+            signal?.throwIfAborted();
+            const result = await requestJson('GET', origin + '/app/app-control-service/v3/api/appremotectl/query?' + new URLSearchParams(query),
+              { headers: { ...accountHeaders(this.deviceId), ...headers, 'XFX-CDN-CROSS-NODE': this.account.token }, timeoutMs });
+            requireCloudResponse(result, true);
+            return result;
+          }, receipt.userId);
         } else {
-          response = await this.carGet('v3/api/appremotectl/query', { msgID }, vin, false, timeoutMs, carType, base);
+          response = await this.tryRequestIdentity(userId => this.carGet('v3/api/appremotectl/query', { msgID }, vin, false, timeoutMs, carType, base, userId),
+            receipt.userId);
         }
         signal?.throwIfAborted();
         const result = controlResult(response, true);
         if (result === undefined) continue;
-        this.lockResultRoutes.set(key, { kind, base: origin, expires: Date.now() + 300_000 });
+        this.commandResultRoutes.set(key, { kind, base: origin, expires: Date.now() + 300_000 });
         return result;
       } catch (error) {
         signal?.throwIfAborted();
+        if (kind === 'regional' && receipt.userId === this.account.userId && error instanceof CloudVehicleAuthRejected) continue;
+        if (vehicleSignatureRejected(error)) continue;
         if (!(error instanceof ServiceFailure) || error.kind !== 'response' &&
             ![404, 405, 501].includes(error.httpStatus ?? 0) && error.businessCode !== 100) throw error;
       }
@@ -1044,10 +1152,15 @@ export class LiveVehicleClient implements VehicleClient {
     type DayCache = Record<string, { kwh: number; fetched: number }>;
     const cache = await readDataset<DayCache>(statusKey).catch(() => undefined) ?? {};
     const updates: DayCache = {};
-    const res = await this.carGet('v3/api/drivingrecord/mileage/energy/detail', {
+    const failureLimit = 2;
+    let failures = 0;
+    let lastFailure: unknown;
+    const res = await this.energyGet('mileage/energy/detail', {
       vin, begintime: String(begin), endtime: String(end),
     }, vin, true).catch(error => {
-      if (error instanceof CloudSessionExpired) throw error;
+      if (vehicleCredentialsRejected(error)) throw error;
+      lastFailure = error;
+      if (error instanceof CloudRateLimited) failures = failureLimit;
       return null;
     });
     const data = record(res?.data);
@@ -1058,7 +1171,6 @@ export class LiveVehicleClient implements VehicleClient {
       return [String(row.day ?? '').slice(0, 10), km !== null && km >= 0 ? km : null];
     }));
     const rows: EnergyDay[] = [];
-    let unavailable = false;
     for (let at = today; at >= begin; at -= 86400_000) {
       signal?.throwIfAborted();
       const day = cloudDay(at);
@@ -1067,16 +1179,18 @@ export class LiveVehicleClient implements VehicleClient {
       // A value fetched before the next midnight covers only part of that day.
       const usable = cached && (at === today || cached.fetched >= at + 86_400_000);
       let kwh = usable ? cached.kwh : null;
-      if (!unavailable && (!usable || at === today && end - cached.fetched >= 30 * 60_000)) {
+      if (failures < failureLimit && (!usable || at === today && end - cached.fetched >= 30 * 60_000)) {
         try {
           const { total } = await this.readEnergyParts(vin, at, Math.min(end, at + 86_400_000 - 1));
+          failures = 0;
           if (total !== null) {
             kwh = total;
             updates[day] = { kwh, fetched: end };
           }
         } catch (error) {
-          if (error instanceof CloudSessionExpired) throw error;
-          unavailable = true;
+          if (vehicleCredentialsRejected(error)) throw error;
+          lastFailure = error;
+          failures = error instanceof CloudRateLimited ? failureLimit : failures + 1;
         }
       }
       rows.push({ day, km, kwh, efficiency: km !== null && km > 0 && kwh !== null ? kwh / km * 100 : null });
@@ -1090,7 +1204,10 @@ export class LiveVehicleClient implements VehicleClient {
       }
       return merged;
     }).catch(() => {});
-    if (!res && rows.every(row => row.kwh === null)) throw new Error('暂时无法读取零跑云能耗。');
+    if (rows.every(row => row.kwh === null && row.km === null)) {
+      if (lastFailure) throw lastFailure;
+      if (!res) throw new Error('暂时无法读取零跑云能耗。');
+    }
     return rows.reverse();
   }
   async getMileageSummary(vehicleId: string, signal: AbortSignal) {
@@ -1098,10 +1215,9 @@ export class LiveVehicleClient implements VehicleClient {
     const end = Date.now(), monthStart = Date.parse(cloudDay(end).slice(0, 7) + '-01T00:00:00+08:00');
     const read = async (from: number) => {
       signal.throwIfAborted();
-      const response = await this.carGet('v3/api/drivingrecord/mileage/energy/detail', {
+      const response = await this.energyGet('mileage/energy/detail', {
         vin, begintime: String(from), endtime: String(end),
-      }, vin, true);
-      requireCloudResponse(response);
+      }, vin);
       return record(response.data);
     };
     const month = await read(monthStart);
@@ -1113,7 +1229,7 @@ export class LiveVehicleClient implements VehicleClient {
       try {
         const entire = delivered >= monthStart ? month : await read(delivered);
         totalEnergy = nonnegative(entire.totalEnergy);
-      } catch (error) { if (signal.aborted || error instanceof CloudSessionExpired) throw error; }
+      } catch (error) { if (signal.aborted || vehicleCredentialsRejected(error) || error instanceof CloudRateLimited) throw error; }
     }
     return { deliveryDays, totalKm: nonnegative(month.totalmileage), totalEnergy, monthKm: nonnegative(month.totalAccumulatedMileage),
       daily: Array.isArray(month.detail) ? month.detail.map(item => {
@@ -1123,15 +1239,29 @@ export class LiveVehicleClient implements VehicleClient {
   }
   async getEnergyRank(vehicleId: string) {
     const vin = await this.resolveVin(vehicleId);
-    const response = await this.carGet('v3/api/drivingrecord/getLastNweeks100kmECAndRank', { carvin: vin }, vin);
+    const response = await this.energyGet('getLastNweeks100kmECAndRank', { carvin: vin }, vin);
     const result = record(record(response.data).rankResult);
     return { rank: energyRankOf(result.rank), efficiency: num(result.hundredKmEC) };
   }
+  private async energyGet(path: string, params: Record<string, string>, vin: string, allowEmpty = false) {
+    try {
+      return await this.carGet('v3/api/drivingrecord/' + path, params, vin, allowEmpty);
+    } catch (error) {
+      if (error instanceof CloudSessionExpired) throw new CloudVehicleAuthRejected(error.httpStatus, error.businessCode);
+      if (vehicleSignatureRejected(error)) {
+        throw new CloudSignatureRejected(error.httpStatus, error.businessCode);
+      }
+      throw error;
+    }
+  }
   private async readEnergyParts(vin: string, start: number, end: number) {
-    const reply = await this.carGet('v3/api/drivingrecord/getLastweekEC', {
+    const reply = await this.energyGet('getLastweekEC', {
       carvin: vin, begintime: String(Math.floor(start / 1000)), endtime: String(Math.floor(end / 1000)),
     }, vin, true);
-    return energyParts(record(reply.data));
+    if (Number(reply.code ?? reply.result) === 100 || /未找到数据|no data/i.test(String(reply.message ?? ''))) return energyParts({});
+    const parts = energyParts(record(reply.data));
+    if (parts.drive === null && parts.climate === null && parts.other === null) throw new ServiceFailure('response');
+    return parts;
   }
   async getEnergyComposition(vehicleId: string, from: string, through: string) {
     const vin = await this.resolveVin(vehicleId);
@@ -1140,22 +1270,15 @@ export class LiveVehicleClient implements VehicleClient {
     const { drive, climate, other } = await this.readEnergyParts(vin, start, end);
     return drive === null || climate === null || other === null ? null : { drive, climate, other };
   }
-  async getEnergyFacts(vehicleId: string, withFuel: boolean) {
+  async getWeeklyEnergy(vehicleId: string, from: string, through: string) {
     const vin = await this.resolveVin(vehicleId);
-    const today = dayStart(Date.now());
-    const monday = today - (new Date(today + 8 * 3_600_000).getUTCDay() + 6) % 7 * 86_400_000;
-    const start = monday - 7 * 86_400_000;
-    const splitQuery = this.readEnergyParts(vin, start, monday - 1);
-    const fuelQuery = withFuel ? this.carGet('v3/api/drivingrecord/getPlugInLastNweeks100kmEC', { carvin: vin }, vin) : Promise.resolve(null);
-    const [splitInfo, fuelInfo] = await Promise.allSettled([splitQuery, fuelQuery]);
-    const read = (result: PromiseSettledResult<Record<string, unknown> | null>) =>
-      result.status === 'fulfilled' && result.value?.data && typeof result.value.data === 'object'
-        ? result.value.data as Record<string, unknown> : {};
-    const energy = read(fuelInfo).hundredKmEC as Record<string, unknown> | undefined;
-    return {
-      breakdown: splitInfo.status === 'fulfilled' ? splitInfo.value : energyParts({}),
-      fuel: num(energy?.oc100km ?? read(fuelInfo).oc100km),
-    };
+    const { drive, climate, other } = await this.readEnergyParts(vin, Date.parse(from + 'T00:00:00+08:00'), Date.parse(through + 'T23:59:59+08:00'));
+    return drive === null && climate === null && other === null ? null : { from, through, parts: { drive, climate, other } };
+  }
+  async getFuelAverage(vehicleId: string) {
+    const vin = await this.resolveVin(vehicleId);
+    const data = record((await this.energyGet('getPlugInLastNweeks100kmEC', { carvin: vin }, vin, true)).data);
+    return num(record(data.hundredKmEC).oc100km ?? data.oc100km);
   }
   async getCharges(vehicleId: string, signal?: AbortSignal, includeLocation = false): Promise<Charge[]> {
     const vin = await this.resolveVin(vehicleId);
@@ -1166,11 +1289,15 @@ export class LiveVehicleClient implements VehicleClient {
     for (let pageNum = 1; pageNum <= 10; pageNum++) {
       signal?.throwIfAborted();
       const body = { ...request, pageNum };
-      const headers = await signedHeaders(this.car, this.vehicleUserId, this.deviceId, body, vin);
-      const response = await requestJson('POST', CAR_BASE + '/carownerservice/charge/daily/detail/page', {
-        headers: { ...headers, 'Content-Type': 'application/json;charset=UTF-8' }, body: JSON.stringify(body),
+      const response = await this.tryRequestIdentity(async userId => {
+        const headers = await signedHeaders(this.car, userId, this.deviceId, body, vin);
+        signal?.throwIfAborted();
+        const reply = await requestJson('POST', CAR_BASE + '/carownerservice/charge/daily/detail/page', {
+          headers: { ...headers, 'Content-Type': 'application/json;charset=UTF-8' }, body: JSON.stringify(body),
+        });
+        requireCloudResponse(reply);
+        return reply;
       });
-      requireCloudResponse(response);
       const data = record(response.data);
       if (!Array.isArray(data.list)) throw new Error('充电记录暂不可用。');
       for (const raw of data.list) {

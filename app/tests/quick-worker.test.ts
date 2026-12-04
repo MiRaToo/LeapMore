@@ -3,12 +3,13 @@ import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import type { CarState } from '../src/data/types.ts';
 import type { Frame } from '../src/data/ha/measurements.ts';
+import { encryptOperationPin } from '../src/data/cloud/remote.ts';
 import { buildQuickWorker } from '../scripts/quick-worker.mjs';
 
 let js = '';
 before(async () => { js = (await buildQuickWorker(false))[0].output[0].code; });
 
-async function press(action: string, options: {mode?:string; confirm?:boolean; saved?:boolean; entered?:string; gear?:number; abilities?:string; carType?:string; denied?:boolean; rebind?:boolean; vinChanged?:boolean; uncertain?:boolean; loggedOut?:boolean; expired?:boolean; on?:boolean;
+async function press(action: string, options: {confirm?:boolean; shortcutPin?:boolean; revokeShortcutPin?:boolean; entered?:string; gear?:number; abilities?:string; carType?:string; denied?:boolean; rebind?:boolean; vinChanged?:boolean; uncertain?:boolean; loggedOut?:boolean; expired?:boolean; on?:boolean;
   widgetPin?: boolean; wrongWidgetAction?: boolean; revokeWidgetPin?: boolean; rejectedWidgetPin?: boolean; pending?: boolean; harmony?: boolean} = {}) {
   const vin = 'FIXTURE00012345678';
   const first = action === 'prepare';
@@ -20,9 +21,10 @@ async function press(action: string, options: {mode?:string; confirm?:boolean; s
   const keyReads: string[] = [];
   let listReads = 0, verified = false;
   let effect = '';
+  let encryptedPin = '';
   const lock = ['lock-only', 'widget-lock', 'widget-unlock'].includes(action);
   const token = 'fixture-token'.repeat(8);
-  let session = { account:{userId:'test',token:'fixture',accountNumber:'12345',refreshToken:'sample-refresh',expiresAt:Date.now()+(options.expired ? -1000 : 600_000)}, car:{accessToken:token,hkdfKeyHex:'ab'.repeat(16),expiresAt:Date.now()+(options.expired ? -1000 : 600_000)}, deviceId:'device', vehicles:[] };
+  let session = { account:{userId:'test',token:'fixture',accountNumber:'12345',refreshToken:'sample-refresh',expiresAt:Date.now()+(options.expired ? -1000 : 600_000)}, car:{userId:'vehicle-test',accessToken:token,hkdfKeyHex:'ab'.repeat(16),expiresAt:Date.now()+(options.expired ? -1000 : 600_000)}, deviceId:'device', vehicles:[] };
   let finish!: (message:string)=>void;
   let result = new Promise<string>(resolve => { finish = resolve; });
   const host = {
@@ -34,8 +36,11 @@ async function press(action: string, options: {mode?:string; confirm?:boolean; s
       if (key.startsWith('widget-control:pin:')) {
         return options.widgetPin && !(options.revokeWidgetPin && verified) ? JSON.stringify('543210') : '';
       }
-      if (key.includes(':mode:')) return JSON.stringify({ mode:options.mode ?? 'instant', saved:options.saved ?? true });
-      if (key.includes(':pin:')) return JSON.stringify('654321');
+      if (key.startsWith('shortcut-control:pin:')) {
+        return options.shortcutPin !== false && !(options.revokeShortcutPin && verified) ? JSON.stringify('678901') : '';
+      }
+      if (key.startsWith('remote-control:mode:')) return JSON.stringify({ mode:'instant', saved:true });
+      if (key.startsWith('remote-control:pin:')) return JSON.stringify('654321');
       return '';
     },
     session: (previous:string,next:string) => {
@@ -45,6 +50,9 @@ async function press(action: string, options: {mode?:string; confirm?:boolean; s
     },
     http: (raw:string) => {
       const req=JSON.parse(raw), url=new URL(req.url), path=url.pathname;
+      if (!path.endsWith('/getnewtoken') && !path.endsWith('/account/v1/login') && req.headers.userId !== 'test') {
+        return JSON.stringify({status:403,body:JSON.stringify({code:403})});
+      }
       let data:unknown;
       if(path.endsWith('/getnewtoken')) data={token:'renewed-account',refreshToken:'next-refresh',tokenExpired:7200};
       else if(path.endsWith('/account/v1/login')) data={accessToken:'test.'+'a'.repeat(64)+'.'+Buffer.alloc(32,1).toString('base64url'),
@@ -57,6 +65,7 @@ async function press(action: string, options: {mode?:string; confirm?:boolean; s
       else if (path.endsWith('/getCarRoute')) data={vin,appCenter:'https://appgateway.leapmotor.com',appRegion:'https://appgateway.leapmotor.com'};
       else if (path.endsWith('/verifyoperatepwdnew')) {
         verified=true;
+        encryptedPin = new URLSearchParams(req.body).get('oprpwd') ?? '';
         if (options.rejectedWidgetPin) return JSON.stringify({status:200,body:JSON.stringify({code:4})});
         data=true;
       }
@@ -100,14 +109,14 @@ async function press(action: string, options: {mode?:string; confirm?:boolean; s
   }
   start();
   let message=await result;
-  if (options.confirm && /^(pin|confirm):[a-f0-9]{64}$/.test(message)) {
+  if (options.confirm !== false && /^(pin|confirm):[a-f0-9]{64}$/.test(message)) {
     assert.equal(writes.length, 0);
     assert.equal(listReads, 0);
     result = new Promise(resolve => { finish = resolve; });
     start(message);
     message = await result;
   }
-  return {message,writes,effect,keyReads};
+  return {message,writes,effect,keyReads,encryptedPin,token};
 }
 
 test('widget commands use a separate PIN and update controls only after a vehicle receipt', async () => {
@@ -117,12 +126,12 @@ test('widget commands use a separate PIN and update controls only after a vehicl
     ['widget-trunk-open', '130', 'widget-trunk-close'], ['widget-trunk-close', '130', 'widget-trunk-open'],
     ['widget-find', '120', ''],
   ]) {
-    const result = await press(action, { widgetPin: true, mode: 'verify' });
+    const result = await press(action, { widgetPin: true });
     assert.equal(result.message, '车辆已确认', action);
     assert.equal(result.writes.length, 1);
     assert.equal(result.writes[0].get('cmdid'), cmd);
     assert.ok(result.keyReads.some(key => /^widget-control:pin:[a-f0-9]{64}$/.test(key)));
-    assert.ok(result.keyReads.every(key => !key.startsWith('remote-control:')));
+    assert.ok(result.keyReads.every(key => !/^(remote|shortcut)-control:/.test(key)));
     assert.equal(result.effect ? JSON.parse(result.effect).next : '', next);
   }
   for (const options of [{ widgetPin: false }, { revokeWidgetPin: true }, { rebind: true },
@@ -133,9 +142,25 @@ test('widget commands use a separate PIN and update controls only after a vehicl
   }
   assert.equal((await press('widget-climate-on', { widgetPin: true, wrongWidgetAction: true })).writes.length, 0);
   assert.equal((await press('widget-climate-on', { widgetPin: true, pending: true })).effect, '');
-  const quick = await press('find', { widgetPin: true, mode: 'verify' });
+  const quick = await press('find', { widgetPin: true, shortcutPin: false, confirm: false });
   assert.match(quick.message, /^pin:/);
-  assert.ok(quick.keyReads.every(key => !key.startsWith('widget-control:')));
+  assert.ok(quick.keyReads.every(key => !/^(remote|widget)-control:/.test(key)));
+});
+
+test('shortcuts use the vehicle-scoped shortcut PIN only after confirmation', async () => {
+  const prompt = await press('find', { confirm: false });
+  assert.match(prompt.message, /^confirm:/);
+  assert.equal(prompt.writes.length, 0);
+  assert.ok(prompt.keyReads.includes('shortcut-control:pin:' +
+    Buffer.from(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify(['test', 'FIXTURE00012345678'])))).toString('hex')));
+  const saved = await press('find');
+  assert.equal(saved.writes.length, 1);
+  assert.equal(saved.encryptedPin, await encryptOperationPin('678901', saved.token));
+  const manual = await press('find', { shortcutPin: false, entered: '12345' });
+  assert.equal(manual.writes.length, 1);
+  assert.equal(manual.encryptedPin, await encryptOperationPin('12345', manual.token));
+  assert.equal((await press('find', { shortcutPin: false })).writes.length, 0);
+  assert.equal((await press('find', { revokeShortcutPin: true })).writes.length, 0);
 });
 
 test('the Harmony widget uses the asynchronous native transport and credential update', async () => {
@@ -187,17 +212,12 @@ test('window shortcuts validate car capability and use the model-specific remote
   }
 });
 
-test('direct controls stop at revoked permission, changed bind, driving, or missing instant authorization',async () => {
-  for(const options of [{mode:'verify'},{mode:'reuse'},{denied:true},{rebind:true},{gear:3},{vinChanged:true},{loggedOut:true}]) {
+test('direct controls stop at revoked permission, changed bind, driving, or missing authorization',async () => {
+  for(const options of [{shortcutPin:false},{confirm:false},{denied:true},{rebind:true},{gear:3},{vinChanged:true},{loggedOut:true}]) {
     const {message,writes}=await press('find',options);
     assert.equal(writes.length,0,JSON.stringify(options));
     assert.notEqual(message,'车辆已确认');
   }
-  assert.match((await press('find',{mode:'reuse'})).message, /^confirm:/);
-  assert.match((await press('find',{mode:'verify'})).message, /^pin:/);
-  assert.equal((await press('find',{mode:'reuse',confirm:true})).writes.length, 1);
-  assert.equal((await press('find',{mode:'verify',confirm:true,entered:'12345'})).writes.length, 1);
-  assert.equal((await press('find',{mode:'verify',confirm:true})).writes.length, 0);
   assert.equal((await press('climate-on',{on:true})).message,'空调已开启');
   assert.equal((await press('climate-heat',{abilities:'21,30'})).writes.length,0);
   assert.equal((await press('climate-def',{abilities:'6,30'})).writes.length,0);

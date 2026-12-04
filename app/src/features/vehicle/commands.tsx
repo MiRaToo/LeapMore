@@ -7,15 +7,16 @@ import { useModelContext } from '../context';
 import { Hint, Sheet, SheetButtons } from '../../ui/components';
 import { Icon } from '../../ui/Icon';
 import type { IconName } from '../../ui/Icon';
-import { CloudSessionExpired, CloudVehicleAuthRejected } from '../../data/cloud/LiveClient';
-import { requiresSeatReadback, matchesReportedCommand, seatCommandFeedback, OperationPinRejected, RemoteCommandError } from '../../data/cloud/remote';
+import { CloudSessionExpired, vehicleCredentialsRejected } from '../../data/cloud/LiveClient';
+import { requiresSeatReadback, matchesReportedCommand, reportedWindowPosition, seatCommandFeedback, OperationPinRejected, RemoteCommandError } from '../../data/cloud/remote';
 import { chargeControlReady, permitsChargeControl } from '../../data/cloud/chargeControl';
 import { sentryAccessIssue } from '../../data/cloud/sentryControl';
-import { doorLockPanelWaitMs, doorLockSendWaitMs, waitForDoorLock } from '../../data/cloud/doorLockFeedback';
+import { controlWaitMs, doorLockPanelWaitMs, doorLockSendWaitMs, waitForControlFeedback } from '../../data/cloud/doorLockFeedback';
 import type { RemoteCommand } from '../../data/cloud/remote';
 import { confirmsPreparation, permitsCommand, preparationKey } from '../../data/cloud/preparation';
 import { allowsPreheat, preheatSchedulesKey, samePreheatPlan } from '../../data/cloud/preheat';
 import { biometricAvailabilityKey, defaultOperationAuth, forgetOperationPin, operationAuth, operationAuthKey, readOperationPin, rememberOperationPin, validOperationPin } from '../../platform/operationAuth';
+import { hasSurfacePin, readSurfacePin, removeSurfacePin, surfacePinQueryKey } from '../../platform/operationAuth';
 import type { OperationMode } from '../../platform/operationAuth';
 import { biometricsAvailable } from '../../platform/secure';
 
@@ -23,7 +24,7 @@ export type Command = { kind: RemoteCommand['kind']; title: string; description?
   stillRequested?: () => boolean; remote?: RemoteCommand; apply?: () => void; onComplete?: () => void };
 type CabinOperation = Extract<RemoteCommand, { kind: 'climate' | 'seat' | 'cabinHeat' }>;
 export type CabinCommand = Command & { kind: CabinOperation['kind']; remote: CabinOperation };
-type Request = Command & { settings?: CabinCommand[] };
+type Request = Command & { settings?: CabinCommand[]; shortcut?: boolean };
 type Success = 'confirmed' | 'saved' | 'preheatSaved' | 'preparationSaved';
 const status = {
   sending: '正在发送', accepted: '云端已受理', waiting: '等待车辆确认',
@@ -33,14 +34,6 @@ const status = {
 type Step = keyof typeof status;
 type AuthMethod = 'password' | 'saved' | 'biometrics';
 type SendProgress = 'submitted' | 'accepted';
-
-function vehicleFeedback(ack: Promise<'confirmed' | 'failed' | 'pending'>, observed: Promise<boolean>) {
-  return new Promise<'confirmed' | 'failed' | 'pending' | 'observed'>(resolve => {
-    void ack.then(result => { if (result !== 'pending') resolve(result); });
-    void observed.then(matched => { if (matched) resolve('observed'); });
-    void Promise.all([ack, observed]).then(() => resolve('pending'));
-  });
-}
 
 function useCommandModel(onClose?: () => void) {
   const model = useModelContext();
@@ -61,8 +54,12 @@ function useCommandModel(onClose?: () => void) {
   const [verifying, setVerifying] = useState(false);
   const [authNote, setAuthNote] = useState('');
   const { mode, saved: savedPin, biometric: savedBioPin } = auth.data ?? defaultOperationAuth;
-  const useSaved = mode !== 'verify' && savedPin && !manual;
-  const useBiometrics = mode === 'verify' && savedBioPin && !!biometrics.data && !manual;
+  const shortcutAuth = useQuery({ queryKey: surfacePinQueryKey('shortcut', scope),
+    enabled: !!scope && !!command?.shortcut, queryFn: () => hasSurfacePin('shortcut', scope),
+    retry: false, networkMode: 'always' });
+  const useSaved = (command?.shortcut ? shortcutAuth.data === true : mode !== 'verify' && savedPin) && !manual;
+  const useBiometrics = !command?.shortcut && mode === 'verify' && savedBioPin && !!biometrics.data && !manual;
+  const authLoading = command?.shortcut ? shortcutAuth.isLoading : auth.isLoading;
   const [checking, setChecking] = useState(false);
   const timers = useRef<ReturnType<typeof setTimeout>[]>([]);
   const operation = useRef<AbortController | null>(null);
@@ -132,6 +129,7 @@ function useCommandModel(onClose?: () => void) {
     setPartIndex(0);
     setChecking(false);
     setStep(null);
+    if (quickLink) { setCommand({ ...next, shortcut: true }); return; }
     if (latest.current.simulated || !scope) { setCommand(next); return; }
 
     const controller = new AbortController();
@@ -143,7 +141,7 @@ function useCommandModel(onClose?: () => void) {
     if (next.stillRequested && !next.stillRequested()) { close(); return; }
     setCommand(next);
     // Public widget URLs open a review sheet. Opening a URL alone is not a control-button tap.
-    if (!onClose && !widgetLink && !quickLink && prefs?.mode === 'instant' && prefs.saved) {
+    if (!onClose && !widgetLink && prefs?.mode === 'instant' && prefs.saved) {
       setStep('sending');
       await authorizeSend(next, controller, 'saved', prefs.mode);
     } else {
@@ -158,7 +156,7 @@ function useCommandModel(onClose?: () => void) {
     setStep(step);
     after(880, close);
   }
-  async function sendLive(next: Command, password: string, saved: boolean, authMode: OperationMode, signal: AbortSignal,
+  async function sendLive(next: Command, password: string, saved: boolean, authMode: OperationMode, shortcut: boolean, signal: AbortSignal,
     onProgress?: (progress: SendProgress) => void): Promise<Success | undefined> {
     const m = latest.current;
     const remote = next.remote!;
@@ -173,17 +171,17 @@ function useCommandModel(onClose?: () => void) {
         submitted = true;
         onProgress?.('submitted');
       },
-        !saved ? async () => {
+        !saved && !shortcut ? async () => {
           try {
             const prefs = await rememberOperationPin(scope, authMode, password);
             if (!signal.aborted) qc.setQueryData(operationAuthKey(scope), prefs);
           } catch { if (!signal.aborted) m.setToast('本机未能保存操作密码。'); }
-        } : undefined, m.vehicle?.vin);
+        } : undefined, m.vehicle?.vin, force);
       return { client, receipt };
     };
     try {
       const { client, receipt } = await submit(false).catch(error => {
-        if (!submitted && (error instanceof CloudSessionExpired || error instanceof CloudVehicleAuthRejected)) return submit(true);
+        if (!submitted && (error instanceof CloudSessionExpired || vehicleCredentialsRejected(error))) return submit(true);
         throw error;
       });
       signal.throwIfAborted();
@@ -191,6 +189,13 @@ function useCommandModel(onClose?: () => void) {
       onProgress?.('accepted');
       setStep('accepted');
       after(650, () => setStep(current => current === 'accepted' ? 'waiting' : current));
+      const readReceipt = receipt.msgId ? (pollSignal: AbortSignal) => client.queryCommand(receipt, pollSignal) : undefined;
+      const readFeedbackState = async (pollSignal: AbortSignal) => {
+        const frame = await client.getState(receipt.vehicleId, 3_000);
+        if (pollSignal.aborted || !sameVehicle()) return null;
+        m.showControlState(frame);
+        return frame;
+      };
       if (remote.kind === 'lock') {
         const controller = operation.current!;
         lockOperation.current = controller;
@@ -205,14 +210,10 @@ function useCommandModel(onClose?: () => void) {
         }, doorLockPanelWaitMs);
 
         try {
-          const result = await waitForDoorLock(signal,
-            receipt.msgId ? pollSignal => client.queryCommand(receipt, pollSignal) : undefined,
-            async pollSignal => {
-              const frame = await client.getState(receipt.vehicleId, 3_000);
-              if (pollSignal.aborted || !sameVehicle()) return 'pending';
-              m.showControlState(frame);
-              return matchesReportedCommand(remote, receipt.before, frame, receipt.sentAt) ? 'observed' : 'pending';
-            });
+          const result = await waitForControlFeedback(signal, readReceipt, async pollSignal => {
+            const frame = await readFeedbackState(pollSignal);
+            return frame && matchesReportedCommand(remote, receipt.before, frame, receipt.sentAt) ? 'observed' : 'pending';
+          }, receipt.sendType);
           if (signal.aborted || !sameVehicle() || result === 'cancelled') return;
           const success = result === 'confirmed' || result === 'observed';
           if (result === 'confirmed') m.showConfirmedControl(remote, receipt.before, receipt.sentAt);
@@ -233,7 +234,31 @@ function useCommandModel(onClose?: () => void) {
           if (lockOperation.current === controller) lockOperation.current = null;
         }
       }
-      const deadline = Date.now() + 25_000;
+      const stopCharge = remote.kind === 'stopCharge';
+      const unlockCharge = remote.kind === 'unlockChargeConnector';
+      if (!receipt.preheatTarget && !receipt.preparationTarget && !receipt.planPatch && !stopCharge && !unlockCharge && !requiresSeatReadback(remote)) {
+        const openingWindow = remote.kind === 'window' && remote.position !== 'closed' && receipt.before.windowOpen === false;
+        let windowReportedAt = receipt.before.reportedAt ?? 0;
+        let windowOpenWithoutPosition = false;
+        const result = await waitForControlFeedback(signal, readReceipt, async pollSignal => {
+          const frame = await readFeedbackState(pollSignal);
+          if (!frame) return 'pending';
+          const reportedAt = frame.reportedAt ?? 0;
+          if (openingWindow && reportedAt >= receipt.sentAt - 5_000 && reportedAt > windowReportedAt) {
+            windowReportedAt = reportedAt;
+            windowOpenWithoutPosition = frame.windowOpen === true && reportedWindowPosition(frame.windowPercent) === null;
+          }
+          return matchesReportedCommand(remote, receipt.before, frame, receipt.sentAt) ? 'observed' : 'pending';
+        }, receipt.sendType);
+        if (signal.aborted || !sameVehicle() || result === 'cancelled') return;
+        if (result === 'failed') throw new RemoteCommandError('车辆未能执行本次操作。');
+        if (result === 'confirmed') m.showConfirmedControl(remote, receipt.before, receipt.sentAt);
+        if (result === 'confirmed' || result === 'observed') return 'confirmed';
+        setMessage(windowOpenWithoutPosition ? '车况显示车窗已打开，具体开度待确认。' : '云端已受理，车辆暂未确认。');
+        setStep('unconfirmed');
+        return;
+      }
+      const deadline = Date.now() + controlWaitMs;
       const wait = (delay = 1_600) => new Promise<void>((resolve) => {
         const finish = () => { signal.removeEventListener('abort', finish); clearTimeout(timer); resolve(); };
         const timer = setTimeout(finish, delay);
@@ -271,15 +296,13 @@ function useCommandModel(onClose?: () => void) {
       let delay = 650;
       let chargeAcknowledged = false;
       let nextChargeRead = 0;
-      const stopCharge = remote.kind === 'stopCharge';
-      const unlockCharge = remote.kind === 'unlockChargeConnector';
       if (stopCharge || unlockCharge) delay = 1_600;
       do {
         await wait(delay);
         delay = stopCharge || unlockCharge ? 2_000 : 1_600;
         signal.throwIfAborted();
         const ack: Promise<'confirmed' | 'failed' | 'pending'> = chargeAcknowledged
-          ? Promise.resolve('confirmed') : client.queryCommand(receipt).catch(() => 'pending' as const);
+          ? Promise.resolve('confirmed') : client.queryCommand(receipt, signal).catch(() => 'pending' as const);
         if (receipt.planPatch) {
           const [result, configured] = await Promise.all([ack, client.confirmChargePlan(m.vehicleId, receipt.planPatch, receipt.plan).catch(() => false)]);
           signal.throwIfAborted();
@@ -305,16 +328,11 @@ function useCommandModel(onClose?: () => void) {
           chargeAcknowledged = result === 'confirmed';
           continue;
         }
-        const observed = readState();
-        const result = requiresSeatReadback(remote)
-          ? await Promise.all([ack, observed]).then(([status, matched]) => seatCommandFeedback(remote, status, matched))
-          : await vehicleFeedback(ack, observed);
+        const [receiptResult, matched] = await Promise.all([ack, readState()]);
+        const result = seatCommandFeedback(remote, receiptResult, matched);
         signal.throwIfAborted();
         if (result === 'failed') throw new RemoteCommandError('车辆未能执行本次操作。');
-        if (result !== 'pending') {
-          if (result === 'confirmed') m.showConfirmedControl(remote, receipt.before, receipt.sentAt);
-          return 'confirmed';
-        }
+        if (result === 'observed') return 'confirmed';
       } while (Date.now() < deadline);
       if (receipt.planPatch) m.refreshChargePlan();
       setMessage(stopCharge ? '云端已受理，车况暂未确认已停止充电。' :
@@ -323,18 +341,23 @@ function useCommandModel(onClose?: () => void) {
     } catch (error) {
       if (signal.aborted) return;
       if (saved && error instanceof OperationPinRejected) {
-        try {
-          const prefs = await forgetOperationPin(scope);
-          if (!signal.aborted) qc.setQueryData(operationAuthKey(scope), prefs);
-        } catch {
-          if (!signal.aborted) qc.setQueryData(operationAuthKey(scope), { mode: authMode, saved: false, biometric: false });
+        if (shortcut) {
+          await removeSurfacePin('shortcut', scope).catch(() => {});
+          if (!signal.aborted) qc.setQueryData(surfacePinQueryKey('shortcut', scope), false);
+        } else {
+          try {
+            const prefs = await forgetOperationPin(scope);
+            if (!signal.aborted) qc.setQueryData(operationAuthKey(scope), prefs);
+          } catch {
+            if (!signal.aborted) qc.setQueryData(operationAuthKey(scope), { mode: authMode, saved: false, biometric: false });
+          }
         }
         if (signal.aborted) return;
       }
       if (error instanceof CloudSessionExpired) m.expireCloud();
       if (remote.kind === 'prepareSchedule') void qc.invalidateQueries({ queryKey: preparationKey(m.cloudKey) });
       if (remote.kind === 'preheat') void qc.invalidateQueries({ queryKey: preheatSchedulesKey(m.cloudKey) });
-      const known = error instanceof RemoteCommandError || error instanceof CloudSessionExpired;
+      const known = error instanceof RemoteCommandError || error instanceof CloudSessionExpired || vehicleCredentialsRejected(error);
       if (submitted && !accepted && !known) {
         setMessage('连接中断，无法确认零跑是否收到操作。请先查询车况。');
         setStep('unconfirmed');
@@ -366,7 +389,9 @@ function useCommandModel(onClose?: () => void) {
     try {
       let password: string | null = pin;
       try {
-        if (method !== 'password') password = await readOperationPin(scope, method);
+        if (method !== 'password') {
+          password = next.shortcut ? await readSurfacePin('shortcut', scope) : await readOperationPin(scope, method);
+        }
       } catch {
         if (!signal.aborted && method !== 'biometrics') setAuthNote('无法读取本机密码，请重新输入。');
         password = null;
@@ -392,7 +417,7 @@ function useCommandModel(onClose?: () => void) {
         const denied = reason(part.kind);
         if (denied) { setMessage(denied[0]); setStep('failed'); return; }
         setStep('sending');
-        const result = await sendLive(part, password, method !== 'password', authMode, signal, door ? progress => {
+        const result = await sendLive(part, password, method !== 'password', authMode, !!next.shortcut, signal, door ? progress => {
           if (progress === 'submitted') submitted = true;
           else stopDeadline();
         } : undefined);
@@ -411,7 +436,7 @@ function useCommandModel(onClose?: () => void) {
     const blocked = reason(command.kind);
     if (blocked) { setMessage(blocked[0]); setStep('failed'); return; }
     const simulation = latest.current.simulated;
-    if (!simulation && ((!command.remote && !command.settings) || auth.isLoading || method === 'biometrics' && !useBiometrics || method === 'password' && !validOperationPin(pin))) return;
+    if (!simulation && ((!command.remote && !command.settings) || authLoading || method === 'biometrics' && !useBiometrics || method === 'password' && !validOperationPin(pin))) return;
     const controller = new AbortController();
     operation.current = controller;
     if (!simulation) {
@@ -477,9 +502,9 @@ function useCommandModel(onClose?: () => void) {
 
   return { ask, askSettings, reason, command, step, send, close, check, checking, pin, setPin, message, partIndex, lockPending,
     useSaved, useBiometrics, showPassword: () => { setManual(true); setAuthNote(''); }, authNote, verifying,
-    loadingAuth: auth.isLoading || mode === 'verify' && savedBioPin && biometrics.isLoading,
-    confirmDisabled: auth.isLoading || verifying || !useSaved && !validOperationPin(pin),
-    saveOnVerify: mode !== 'verify' && !savedPin || mode === 'verify' && !!biometrics.data && !savedBioPin };
+    loadingAuth: authLoading || !command?.shortcut && mode === 'verify' && savedBioPin && biometrics.isLoading,
+    confirmDisabled: authLoading || verifying || !useSaved && !validOperationPin(pin),
+    saveOnVerify: !command?.shortcut && (mode !== 'verify' && !savedPin || mode === 'verify' && !!biometrics.data && !savedBioPin) };
 }
 
 const Context = createContext<ReturnType<typeof useCommandModel> | null>(null);

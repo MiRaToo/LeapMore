@@ -116,7 +116,7 @@ final class DirectQuickControl {
         @JavascriptInterface public String enteredPin() { return current() == null ? "" : enteredPin; }
         @JavascriptInterface public String input() { JSONObject entry = current(); return entry == null ? "" : entry.toString(); }
         @JavascriptInterface public String vault(String key) {
-            String pattern = widgetSlot == null ? "remote-control:(mode|pin):[0-9a-f]{64}" : "widget-control:pin:[0-9a-f]{64}";
+            String pattern = widgetSlot == null ? "shortcut-control:pin:[0-9a-f]{64}" : "widget-control:pin:[0-9a-f]{64}";
             if (current() == null || !("leapmotor-session".equals(key) || key.matches(pattern) || key.matches("state-identity:[0-9a-f]{64}"))) return null;
             try { return LeapVaultPlugin.stored(context, key); } catch (Exception ignored) { return null; }
         }

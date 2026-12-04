@@ -105,9 +105,9 @@ export function Mine() {
     <div className="list-card"><Row list icon="car" title="车辆管理" right={m.vehicles.length + ' 辆'} to="/vehicle-manage" />
       <Row list icon="key" title="车辆授权" to="/vehicle-access" /></div>
     <div className="list-card"><Row list icon="sun" title="外观" right={themeModes[m.theme]} to="/mine/appearance" />
-      {Capacitor.getPlatform() === 'android' && <Row list icon="gear" title="快捷控制" to="/quick-controls" />}
+      {Capacitor.getPlatform() === 'android' && <Row list icon="gear" title="快捷方式" to="/quick-controls" />}
       <Row list icon="spark" title="实验功能" to="/mine/experiments" />
-      <Row list icon="layout" title="桌面卡片预览" to="/widgets?from=mine" />
+      <Row list icon="layout" title="桌面卡片与快捷方式" to="/widgets?from=mine" />
       <Row list icon="map" title="高德地图 Key" right={key ? '已配置' : '未配置'} onClick={() => setSheet('amap')} />
       <Row list icon="file" title="缓存管理" onClick={() => setSheet('cache')} /></div>
     <div className="list-card"><Row list icon="shield" title="隐私与免责声明" onClick={() => setSheet('privacy')} />

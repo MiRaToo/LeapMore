@@ -13,9 +13,15 @@ const secondVehicle = { carId: 'fixture-second', vin: 'FIXTURE0054321', nickName
 const access = 'local-session-test-account';
 const requests = { sms: 0, signIn: 0, exchange: 0 };
 const verifiedPins = [];
+const verifiedPinIdentities = [];
 const remoteWrites = [];
-let pinCode = 0, commandStatus = 'pending', commandHttpStatus = 200, gear = 0;
+let pinCode = 0, pinHttpStatus = 200, commandStatus = 'pending', commandHttpStatus = 200, gear = 0;
+let stalePinToken = '', commandCode = 0;
+let retainedPinToken = '', rotatedPinSignature = false;
+let b01RequiresVehicleIdentity = false;
+const renewedPinKey = Buffer.alloc(16, 17);
 let lockQuery;
+let windowQuery;
 let chargeCommandResult;
 let expectedStateUser = 'fixture-account';
 let t03 = '', routeRequests = 0, regionReads = 0;
@@ -33,11 +39,21 @@ let weatherFailure = false;
 const weatherReport = new Date(Date.now() + 8 * 3_600_000 - 5 * 60_000).toISOString().slice(0, 19).replace('T', ' ');
 const hybridHA = process.env.LEAPMORE_HYBRID_HA_TEST_ORIGIN;
 const recoveryOnly = process.argv.includes('--cloud-recovery-only');
+// Serve both tagged builds on the same loopback origin, built with NODE_ENV=development to enable the local session vault.
+const upgradeOnly = process.argv.includes('--cloud-upgrade-019-only');
 const doorLockTimeoutOnly = process.argv.includes('--door-lock-timeout-only');
 const foregroundRecoveryOnly = process.argv.includes('--foreground-recovery-only');
 const chargeCycleOnly = process.argv.includes('--charge-cycle-only');
 const widgetDirectOnly = process.argv.includes('--widget-direct-only');
 const amapWeatherOnly = process.argv.includes('--amap-weather-only');
+const appearanceOnly = process.argv.includes('--vehicle-appearance-only');
+const energyRecoveryOnly = process.argv.includes('--energy-recovery-only');
+const t03ControlOnly = process.argv.includes('--t03-control-only');
+const b01ControlOnly = process.argv.includes('--b01-control-only');
+const windowControlOnly = process.argv.includes('--window-control-only');
+const distinctIdentities = recoveryOnly || upgradeOnly || b01ControlOnly || appearanceOnly || windowControlOnly || energyRecoveryOnly || chargeCycleOnly;
+if (t03ControlOnly) t03 = 'signature';
+if (b01ControlOnly) Object.assign(vehicle, { carType: 'B01', seriesName: 'B01' });
 const greenRender = 'https://ueapp-oss-static.leapmotor.com/fixture-green.png';
 const blueRender = 'https://ueapp-oss-static.leapmotor.com/fixture-blue.png';
 const whiteRender = 'https://ueapp-oss-static.leapmotor.com/fixture-white.png';
@@ -56,6 +72,14 @@ let includeSecondVehicle = false;
 const viewer = new URL('../public/car3d-demo/', import.meta.url);
 const assets = (directory, names) => Object.fromEntries(names.map(name => [name, readFileSync(new URL(name, directory))]));
 const makeZip = files => Buffer.from(zipSync(files, { level: 0 })).toString('base64');
+let appearanceFixture = '2d';
+const appearanceDownloads = [];
+const appearanceManifestIdentities = [];
+let staleEnergyToken = '', rejectWeeklyEnergy = false, rateLimitEnergy = false, weeklyDrive = '8.2';
+let weeklyEnergyReads = 0, failedDailyReads = 0, successfulDailyReads = 0;
+const weeklyEnergyIdentities = [];
+const appearanceManifest = { modelType: 3, shareBindUrl: ownerPicture, h5Key: 'viewer', srcKey: 'model',
+  modelParam: { carType: 'C10', year: 2026, carTypeCode: '605激光雷达版', colorCode: 2 } };
 const zip = process.env.LEAPMORE_TEST_3D === '1' ? {
   viewer: makeZip({ ...assets(viewer, ['index.js', 'FBX.worker.js']),
     ...assets(viewer, ['textures/', 'models/'].flatMap(dir => readdirSync(new URL(dir, viewer), { recursive: true, withFileTypes: true })
@@ -71,6 +95,10 @@ let soc = 73, reportedAt = Date.now() - 3_600_000, emptySignals = false, minExch
 let recordSignals = {};
 let rejectSession = false;
 let openings = { 1298: 0, 1281: 1, 1693: 2, 1694: 0, 1695: 0, 1696: 0, 1724: 100 };
+if (b01ControlOnly) openings[1298] = 1;
+if (windowControlOnly) openings[1693] = 0;
+const upgradeReadIdentities = [];
+let reloginWithMixedBase64 = false;
 const secondPreheat = { set_id: 'another-plan', on: '0', start_time: '2026-11-27 09:00:00', days: [], preserved: true };
 let preheatPlans = [{ set_id: 'preheat-test', on: '1', start_time: '2026-11-26 07:00:00', days: [1] }, secondPreheat];
 const carToken = count => 'eyJhbGciOiJub25lIn0.' + Buffer.from(JSON.stringify({ fixture: count, device: 'local-browser-test' })).toString('base64url') + '.' + nonce;
@@ -127,11 +155,23 @@ async function open() {
       if (rejectNextExchange) {
         rejectNextExchange = false;
         code = 302002004;
-      } else data = { ...(recoveryOnly && {accountId:'fixture-vehicle-user'}), accessToken: carToken(requests.exchange), signParam: { r2: nonce, r3: nonce }, tokenExpireTime: requests.exchange === 1 ? 1 : 7200 };
+      } else {
+        const token = retainedPinToken || carToken(requests.exchange);
+        if (retainedPinToken) rotatedPinSignature = true;
+        data = { ...(distinctIdentities && {accountId:'fixture-vehicle-user'}),
+          accessToken: reloginWithMixedBase64 ? token.replace(/\.[^.]+$/, '.-___') : token,
+          signParam: reloginWithMixedBase64 ? { r2: '+//A', r3: '/+7d' } :
+            { r2: rotatedPinSignature ? renewedPinKey.toString('base64url') : nonce, r3: nonce },
+          tokenExpireTime: !upgradeOnly && !energyRecoveryOnly && !t03ControlOnly && !b01ControlOnly && !windowControlOnly && requests.exchange === 1 ? 1 : 7200 };
+      }
     } else if (path.endsWith('/v1/vehicle/list')) {
-      if (recoveryOnly) assert.equal(headers.userid, 'fixture-account');
+      if (distinctIdentities && !upgradeOnly) assert.equal(headers.userid, 'fixture-account');
+      if (windowQuery?.measure) {
+        windowQuery.listStartedAt = Date.now();
+        replyDelay = 450;
+      }
       data = { [boundOwner ? 'bindcars' : 'sharedcars']: [
-      { ...vehicle, ...(t03 ? { carType: 'T03', seriesName: 'T03' } : {}), moduleRights, rightList: commandRights, abilities: sentryAbilities ?? vehicle.abilities },
+      { ...vehicle, ...(t03 ? { carType: t03ControlOnly ? undefined : 'T03', seriesName: 'T03' } : {}), moduleRights, rightList: commandRights, abilities: sentryAbilities ?? vehicle.abilities },
       ...(includeSecondVehicle ? [{ ...secondVehicle, moduleRights }] : []),
       ] };
     } else if (path.endsWith('/v1/vehicle/getCarRoute')) {
@@ -159,6 +199,9 @@ async function open() {
         }
       }
       if (recoveryOnly && headers.deviceid !== 'fixture-device') assert.equal(headers.userid, expectedStateUser);
+      if (windowControlOnly) assert.equal(headers.userid, 'fixture-account');
+      if (windowQuery?.measure) windowQuery.stateStartedAt ??= Date.now();
+      if (upgradeOnly) upgradeReadIdentities.push(headers.userid);
       if (lockQuery?.sent && lockQuery.delayTelemetry) {
         lockQuery.telemetryStarted = true;
         replyDelay = lockQuery.delayTelemetry;
@@ -177,7 +220,7 @@ async function open() {
         } else code = t03 === 'signature' ? 302010205 : 100;
       } else if (minExchange && headers.token !== carToken(minExchange)) code = 302002004;
       else if (c10Regional && headers.deviceid === 'fixture-device' && !headers['content-type'].includes('json')) code = 100;
-      else data = { collectTime: collectedAt ?? Date.now(), signalMap: emptySignals ? {} : { sts: reportedAt, 100003: soc, 2188: 312, 1010: gear, 3636: sentrySignal,
+      else data = { collectTime: collectedAt ?? Date.now(), signalMap: emptySignals ? {} : { sts: windowControlOnly ? Date.now() : reportedAt, 100003: soc, 2188: 312, 1010: gear, 3636: sentrySignal,
         2: 121.47, 3: 31.23, 2646: 234, 2653: 235, 2660: 231, 1182: 0, 1186: 1, ...openings, ...recordSignals } };
     } else if (path.endsWith('/verifyoperatepwdnew')) {
       const form = new URLSearchParams(request.postData);
@@ -185,17 +228,27 @@ async function open() {
       assert.equal(form.get('oprpwd'), expectedPin(headers.token));
       assert.equal(headers.carvin, vehicle.vin);
       assert.match(headers['content-type'], /application\/x-www-form-urlencoded/i);
+      if (recoveryOnly && headers.token !== stalePinToken || windowControlOnly) assert.equal(headers.userid, 'fixture-account');
+      if (t03ControlOnly) assert.equal(headers.cartype, 'T03');
+      if (b01ControlOnly) assert.equal(headers.cartype, 'B01');
       verifiedPins.push(form.get('oprpwd'));
-      code = pinCode;
+      verifiedPinIdentities.push(headers.userid);
+      const incompatibleIdentity = b01RequiresVehicleIdentity && headers.userid === 'fixture-account';
+      code = incompatibleIdentity || headers.token === stalePinToken && !rotatedPinSignature ? 302010205 : pinCode;
+      status = pinHttpStatus;
     } else if (path.endsWith('/appremotectl')) {
       const form = new URLSearchParams(request.postData);
       assert.equal(form.get('carvin'), vehicle.vin);
+      if (t03ControlOnly) assert.equal(headers.cartype, 'T03');
+      if (b01RequiresVehicleIdentity) assert.equal(headers.userid, 'fixture-vehicle-user');
+      if (windowControlOnly || recoveryOnly) assert.equal(headers.userid, 'fixture-account');
       assert.equal(form.get('oppwd'), verifiedPins.at(-1));
       assert.match(form.get('nonce'), /^\d{7}$/);
       const signedFields = Object.fromEntries(['acceptLanguage', 'channel', 'deviceType', 'source', 'timestamp', 'version', 'deviceId']
         .map(key => [key, headers[key.toLowerCase()]]));
       const fields = { ...Object.fromEntries(form), ...signedFields };
-      const key = headers.deviceid === 'fixture-device' ? Buffer.from('ab'.repeat(16), 'hex') : Buffer.alloc(16, 11);
+      const key = headers.deviceid === 'fixture-device' ? Buffer.from('ab'.repeat(16), 'hex') :
+        rotatedPinSignature ? renewedPinKey : Buffer.alloc(16, 11);
       const sign = createHmac('sha256', key).update(Object.keys(fields).sort().map(key => fields[key]).join('')).digest('hex');
       assert.equal(headers.sign, sign);
       assert.equal(headers.digest, sign);
@@ -208,7 +261,13 @@ async function open() {
         lockQuery.sent = true;
         data = lockQuery.event ? { eventId: lockQuery.id } : lockQuery.id;
       }
+      if (form.get('cmdid') === '230' && windowQuery) {
+        windowQuery.sentAt = Date.now();
+        data = windowQuery.event ? { eventId: windowQuery.id, sendtype: windowQuery.sendType } : windowQuery.id;
+        openings[1693] = windowQuery.opens ? 2 : 0;
+      }
       status = commandHttpStatus;
+      code = commandCode;
     } else if (path.endsWith('/healthyCharging/control')) {
       const form = new URLSearchParams(request.postData);
       assert.equal(form.get('carvin'), vehicle.vin);
@@ -216,9 +275,11 @@ async function open() {
       remoteWrites.push(['healthyCharging', form.get('state')]);
     } else if (path.endsWith('/appremotectl/query')) {
       const id = url.searchParams.get('msgID');
-      if (lockQuery && id === lockQuery.id) {
+      const commandQuery = [lockQuery, windowQuery].find(query => query?.id === id);
+      if (commandQuery) {
+        commandQuery.firstPollAt ??= Date.now();
         const regional = path.startsWith('/app/app-control-service/');
-        lockQuery.polls.push(regional ? 'regional' : 'owner');
+        commandQuery.polls.push(regional ? 'regional' : 'owner');
         if (regional) {
           const { signStr, ...query } = Object.fromEntries(url.searchParams);
           assert.equal(headers['xfx-cdn-cross-node'], access);
@@ -226,14 +287,17 @@ async function open() {
           const signed = { ...query, token: access };
           assert.equal(signStr, createHash('md5').update(Object.keys(signed).sort().map(key => signed[key]).join('')).digest('hex').slice(8, 24));
         }
-        if (lockQuery.ownerOnly && regional) status = 404;
-        data = lockQuery.result;
+        if (commandQuery.ownerOnly && regional) status = 404;
+        if (b01RequiresVehicleIdentity) assert.equal(headers.userid, 'fixture-vehicle-user');
+        if (windowControlOnly || recoveryOnly) assert.equal(headers.userid, 'fixture-account');
+        data = commandQuery.result;
       } else {
         assert.equal(id, 'mock-command-id');
         data = chargeCommandResult ?? { status: commandStatus };
       }
     }
     else if (path.endsWith('/charge/daily/detail/page')) {
+      if (chargeCycleOnly || energyRecoveryOnly) assert.equal(headers.userid, 'fixture-account');
       const payload = JSON.parse(request.postData);
       chargeRequests++;
       assert.match(headers['content-type'], /application\/json/i);
@@ -245,13 +309,32 @@ async function open() {
         data = { total: 2, list: payload.pageNum === 1 ? [row] : [row, { ...row, chargeGunStartTs: started - 86_400_000, chargeGunEndTs: ended - 86_400_000, chargeType: 'SLOW' }] };
       }
     } else if (path.endsWith('/vehicleinfo/commonConfig')) data = { config: { 3: { percent: '80', isEnable: '1', circulation: '1', beginTime: '23:00', endTime: '06:00', cycles: '1,1,1,1,1,1,1', recharge: 1 } } };
-    else if (path.endsWith('/mileage/energy/detail')) data = { deliveryDays: 436, totalmileage: 9598, totalAccumulatedMileage: 604,
-      totalEnergy: Number(url.searchParams.get('begintime')) < Date.now() - 365 * 86_400_000 ? 1935 : 81,
-      detail: [{ day: energyDay, accumulatedMileage: '40', accumulatedEnergyConsume: 0 }] };
+    else if (path.endsWith('/mileage/energy/detail')) {
+      if (rateLimitEnergy) {
+        assert.equal(headers.userid, 'fixture-account');
+        status = 429;
+        code = 302010205;
+      } else data = { deliveryDays: 436, totalmileage: 9598, totalAccumulatedMileage: 604,
+        totalEnergy: Number(url.searchParams.get('begintime')) < Date.now() - 365 * 86_400_000 ? 1935 : 81,
+        detail: [{ day: energyDay, accumulatedMileage: '40', accumulatedEnergyConsume: 0 }] };
+    }
     else if (path.endsWith('/getLastweekEC')) {
       assert.match(url.searchParams.get('begintime'), /^\d{10}$/);
       assert.match(url.searchParams.get('endtime'), /^\d{10}$/);
       data = { driverEC: '8.2', acEC: '1.2', otherEC: '.6' };
+      if (energyRecoveryOnly) {
+        const span = Number(url.searchParams.get('endtime')) - Number(url.searchParams.get('begintime'));
+        if (span === 7 * 86_400 - 1) {
+          weeklyEnergyReads++;
+          weeklyEnergyIdentities.push(headers.userid);
+          if (headers.token === staleEnergyToken) status = 401;
+          else if (rejectWeeklyEnergy) code = 302010205;
+          else data.driverEC = weeklyDrive;
+        } else if (!failedDailyReads) {
+          failedDailyReads++;
+          status = 503;
+        } else successfulDailyReads++;
+      }
     }
     else if (path.endsWith('/getLastNweeks100kmECAndRank')) data = { rankResult: { rank: '8%', hundredKmEC: '21.3' } };
     else if (path.endsWith('/getPlugInLastNweeks100kmEC')) {
@@ -305,13 +388,34 @@ async function open() {
       contentType = 'image/png';
     }
     else if (path.endsWith('/carpicture/3d/key')) {
-      if (!t03 && url.searchParams.get('vin') === vehicle.vin) assert.equal(headers.cartype, 'C10');
+      if (!t03 && url.searchParams.get('vin') === vehicle.vin) assert.equal(headers.cartype, vehicle.carType);
       assert.equal(url.searchParams.has('year'), false);
-      data = zip
-      ? { modelType: 3, shareBindUrl: ownerPicture, h5Key: 'viewer', srcKey: 'model', modelParam: { carType: 'C10', year: 2026, carTypeCode: '605激光雷达版', colorCode: 2 } }
-      : url.searchParams.has('deviceID') ? { modelParam: {}, h5Key: '', srcKey: '' } : { modelType: 2, modelVersion: '1.0', srcKey: '2d-only', imageUrl: ownerPicture };
+      if (appearanceOnly) replyDelay = 250;
+      if (appearanceOnly && appearanceFixture !== 'signature-recovery') assert.equal(headers.userid, 'fixture-account');
+      if (appearanceOnly && appearanceFixture !== '2d') {
+        if (appearanceFixture === 'signature-recovery') {
+          appearanceManifestIdentities.push(headers.userid);
+          if (headers.userid === 'fixture-account') code = 302010205;
+          else data = appearanceManifest;
+        } else if (appearanceFixture === 'none') data = { modelType: 1, shareBindUrl: ownerPicture };
+        else if (appearanceFixture === 'partial') data = { ...appearanceManifest, srcKey: '' };
+        else if (appearanceFixture === 'legacy') data = { imageUrl: ownerPicture };
+        else if (appearanceFixture === 'manifest-error') status = 503;
+        else data = appearanceManifest;
+      } else data = zip ? appearanceManifest : url.searchParams.has('deviceID')
+        ? { modelParam: {}, h5Key: '', srcKey: '' } : { modelType: 2, modelVersion: '1.0', srcKey: '2d-only', imageUrl: ownerPicture };
     }
     else if (path.endsWith('/carpicture/key')) { legacyPictureReads++; data = { picUrl: legacyPicture }; }
+    else if (path.endsWith('/carpicture/key/package') && appearanceOnly) {
+      const key = url.searchParams.get('key');
+      appearanceDownloads.push(key);
+      assert.equal(headers.userid, appearanceFixture === 'signature-recovery' ? 'fixture-vehicle-user' : 'fixture-account');
+      if (appearanceFixture === 'download-error') status = 503;
+      else if (key === 'viewer') binary = makeZip({ 'index.js': Buffer.from(appearanceFixture === 'broken-render'
+        ? 'window.newInit = () => { throw new Error("fixture viewer error"); };'
+        : 'window.newInit = () => { window.onFirstFrame(); window.onFullCarLoaded(); };') });
+      else binary = makeZip({ 'C10_2026/fixture_full_car.fbx': new Uint8Array([1]) });
+    }
     else if (path.endsWith('/carpicture/key/package') && zip) binary = zip[url.searchParams.get('key')];
     else status = 404;
     const responseHeaders = [
@@ -364,12 +468,13 @@ async function chooseC10Pack(tab) {
 let tab = await open();
 sessionTests: try {
   await tab.send('Storage.clearDataForOrigin', { origin, storageTypes: 'local_storage,indexeddb' });
-  await tab.navigate(base + '#/login');
+  await tab.navigate((upgradeOnly ? new URL('v019/index.html', base).href : base) + '#/login');
   await tab.run(`import('/src/data/cloud/cloud3d.ts').then(module => module.dropCloud3D('fixture-car'))`);
   await until(tab, '!!document.querySelector(\'[aria-label="同意条款"]\')');
   await click(tab, '故障诊断与导出');
   await click(tab, '检测网络与车辆');
   await text(tab, /跳过 · 未使用零跑账号登录/);
+  if (upgradeOnly) await text(tab, /LeapMore 0\.1\.9/);
   assert.deepEqual(requests, { sms: 0, signIn: 0, exchange: 0 });
   await tab.run('location.hash="/login"');
   await until(tab, `!!document.querySelector('[aria-label="同意条款"]')`);
@@ -388,6 +493,145 @@ sessionTests: try {
     signatureRejections = 0;
   }
   await click(tab, '进入车辆');
+  if (t03ControlOnly || b01ControlOnly || windowControlOnly) {
+    const battery = t03ControlOnly ? /61%/ : new RegExp(soc + '%');
+    await text(tab, new RegExp(battery.source + '|选择电池容量'));
+    if (await tab.run('!!document.querySelector(".vehicle-energy-sheet")')) await click(tab, '稍后设置');
+    await text(tab, battery);
+    const trigger = async (selector = '.hero-actions .circ:first-child') => {
+      await until(tab, '!!document.querySelector(' + JSON.stringify(selector + ':not(:disabled)') + ')');
+      await tab.click(selector);
+      const passwordField = '!!document.querySelector("dialog [aria-label=零跑操作密码]")';
+      await until(tab, passwordField + ' || !!document.querySelector(".confirm-sheet")?.innerText.includes("使用本机保存的操作密码")');
+      if (await tab.run(passwordField)) await fill(tab, '零跑操作密码', '654321');
+      await click(tab, '确认发送');
+    };
+    if (windowControlOnly) {
+      const start = () => trigger('.hero-actions .circ[aria-label^="车窗"]');
+      windowQuery = { id: 'window-vent-event', event: true, sendType: '0', result: { state: 0 }, polls: [], measure: true };
+      await start();
+      await text(tab, /等待车辆确认/);
+      windowQuery.result = { state: 1 };
+      await text(tab, /车端已确认/);
+      assert.deepEqual([...new Set(windowQuery.polls)], ['regional']);
+      assert.ok(Math.abs(windowQuery.stateStartedAt - windowQuery.listStartedAt) < 400);
+      assert.ok(windowQuery.firstPollAt - windowQuery.sentAt < 450);
+      assert.deepEqual(remoteWrites, [['230', { value: '2' }]]);
+
+      await tab.run('location.reload()');
+      await text(tab, battery);
+      windowQuery = { id: 'window-vent-message', ownerOnly: true, result: { state: '1' }, polls: [] };
+      await start();
+      await text(tab, /车端已确认/);
+      assert.deepEqual(windowQuery.polls, ['regional', 'owner']);
+
+      await tab.run('location.reload()');
+      await text(tab, battery);
+      windowQuery = { id: 'window-vent-without-ack', event: true, sendType: '0', result: { state: 0 }, polls: [], opens: true };
+      await start();
+      await text(tab, /车况显示车窗已打开，具体开度待确认/, 9_000);
+      assert.deepEqual(remoteWrites, Array.from({ length: 3 }, () => ['230', { value: '2' }]));
+      assert.equal(await tab.run('document.querySelector(".cmd-sheet")?.innerText.includes("车端已确认")'), false);
+      console.log('C10 车窗微开支持两种数字回执，只有开关信号时提示开度待确认，每次只下发一条指令。');
+      break sessionTests;
+    }
+    const before = requests.exchange;
+    pinCode = t03ControlOnly ? 49 : 4;
+    if (b01ControlOnly) pinHttpStatus = 401;
+    await trigger();
+    await text(tab, t03ControlOnly ? /零跑显示未设置操作密码/ : /零跑操作密码错误/);
+    assert.equal(remoteWrites.length, 0);
+    assert.equal(requests.exchange, before);
+    const refusal = await tab.run(`import('/src/data/readDiagnostics.ts').then(module =>
+      module.readFailure('fixture-account:fixture-car', 'control-pin'))`);
+    assert.equal(refusal.httpStatus, pinHttpStatus);
+    assert.equal(refusal.businessCode, pinCode);
+    assert.doesNotMatch(JSON.stringify(refusal), /654321|fixture-account|fixture-car/);
+    await click(tab, '关闭');
+
+    pinCode = 0;
+    pinHttpStatus = 200;
+    if (b01ControlOnly) {
+      b01RequiresVehicleIdentity = true;
+      lockQuery = { id: 'b01-compatibility-pin', ownerOnly: true, result: 1, polls: [] };
+      await trigger();
+      await text(tab, /车端已确认/);
+      assert.deepEqual(verifiedPinIdentities, ['fixture-account', 'fixture-account', 'fixture-vehicle-user']);
+      assert.deepEqual(remoteWrites, [['110', { value: 'unlock' }]]);
+      assert.deepEqual(lockQuery.polls, ['regional', 'owner']);
+      assert.equal(requests.exchange, before);
+
+      await until(tab, '!document.querySelector("dialog[open]")');
+      commandCode = 302010205;
+      await trigger();
+      await text(tab, /零跑云未通过车端签名校验/);
+      assert.deepEqual(verifiedPinIdentities, ['fixture-account', 'fixture-account', 'fixture-vehicle-user', 'fixture-vehicle-user']);
+      assert.equal(remoteWrites.length, 2);
+      assert.equal(requests.exchange, before);
+      console.log('B01 默认登录账号身份，明确拒签后才用车辆服务身份，通过校验后只下发一次。');
+      break sessionTests;
+    }
+    stalePinToken = carToken(before);
+    retainedPinToken = stalePinToken;
+    lockQuery = { id: 'vehicle-lock', result: 1, polls: [] };
+    const priorRegionReads = regionReads;
+    await trigger();
+    await text(tab, /车端已确认/);
+    assert.equal(requests.exchange, before + 1);
+    if (t03ControlOnly) assert.ok(regionReads >= priorRegionReads + 2);
+    assert.equal(verifiedPins.length, 3);
+    assert.deepEqual(remoteWrites, [['110', { value: 'unlock' }]]);
+    assert.equal(requests.signIn, 1);
+    console.log('T03 区域车况与未设置密码验证通过，拒签后仅更新签名密钥也能完成一次指令提交。');
+    break sessionTests;
+  }
+  if (upgradeOnly) {
+    await text(tab, /73%|选择电池容量/);
+    if (await tab.run('!!document.querySelector(".vehicle-energy-sheet")')) await click(tab, '稍后设置');
+    await text(tab, /73%/);
+    assert.deepEqual(requests, { sms: 1, signIn: 1, exchange: 1 });
+    assert.ok(upgradeReadIdentities.length && upgradeReadIdentities.every(identity => identity === 'fixture-vehicle-user'));
+    console.log('0.1.9 实际登录并写入会话，使用车辆服务身份读取车况。');
+
+    const beforeUpgrade = upgradeReadIdentities.length;
+    await tab.navigate(new URL('v010/index.html#/states', base).href);
+    await until(tab, '!!document.querySelector(\'a[href="#/states/identity"]\')');
+    await click(tab, '检测网络与车辆');
+    await text(tab, /读取授权车辆列表\s+成功.*读取所选车辆车况\s+成功/s);
+    assert.ok(upgradeReadIdentities.slice(beforeUpgrade).includes('fixture-account'));
+    assert.deepEqual(requests, { sms: 1, signIn: 1, exchange: 1 });
+    console.log('同一会话原地升级到原版 0.1.10 后，默认改用登录账号身份，列表和车况均正常，未重新登录或换证。');
+
+    const beforeFix = upgradeReadIdentities.length;
+    soc = 74;
+    reportedAt = Date.now();
+    await tab.navigate(base + '#/home');
+    await text(tab, /74%/);
+    assert.ok(upgradeReadIdentities.slice(beforeFix).includes('fixture-account'));
+    assert.deepEqual(requests, { sms: 1, signIn: 1, exchange: 1 });
+    console.log('保留原会话切换到修复版后，继续以登录账号身份读取新车况。');
+
+    reloginWithMixedBase64 = true;
+    soc = 75;
+    reportedAt = Date.now();
+    await tab.navigate(new URL('v010/index.html#/login', base).href);
+    await until(tab, '!!document.querySelector(\'[aria-label="同意条款"]\')');
+    await tab.click('[aria-label="同意条款"]');
+    await fill(tab, '手机号', '13800001234');
+    await click(tab, '获取验证码');
+    await text(tab, /验证码已发送/);
+    await fill(tab, '验证码', '654321');
+    await tab.click('.login form button[type=submit]');
+    await text(tab, /本地验收车辆/);
+    await click(tab, '进入车辆');
+    await text(tab, /75%|选择电池容量/);
+    if (await tab.run('!!document.querySelector(".vehicle-energy-sheet")')) await click(tab, '稍后设置');
+    await text(tab, /75%/);
+    assert.deepEqual(requests, { sms: 2, signIn: 2, exchange: 2 });
+    assert.equal(upgradeReadIdentities.at(-1), 'fixture-account');
+    console.log('原版 0.1.10 重新登录通过共享解码器接受同一种格式的换证参数，身份选择仍为登录账号，主页读到新车况。');
+    break sessionTests;
+  }
   await text(tab, /选择电池容量/);
   assert.equal(await tab.run('document.querySelectorAll(".vehicle-energy-sheet input").length'), 1);
   assert.equal(await tab.run('document.querySelectorAll(".vehicle-energy-sheet select").length'), 0);
@@ -399,6 +643,125 @@ sessionTests: try {
   await chooseC10Pack(tab);
   await click(tab, '保存并进入');
   await text(tab, /73%/);
+  if (energyRecoveryOnly) {
+    await tab.run(`localStorage.setItem('leapmore.energyCards', JSON.stringify({
+      'fixture-car': {version: 2, cards: ['breakdown','trend','rank']}
+    }));`);
+    const before = requests.exchange;
+    staleEnergyToken = carToken(before);
+    await tab.run('location.hash="/energy"');
+    const weeklyTotal = expected => until(tab, `document.querySelector('[data-energy-card=breakdown] .chart-head b')?.textContent === ${JSON.stringify(expected + ' kWh')}`);
+    await weeklyTotal('10.0');
+    assert.equal(requests.exchange, before + 1);
+    assert.equal(weeklyEnergyReads, 2);
+    assert.deepEqual(weeklyEnergyIdentities, ['fixture-account', 'fixture-account']);
+    for (let attempt = 0; !successfulDailyReads && attempt < 30; attempt++) await wait(100);
+    assert.equal(failedDailyReads, 1);
+    assert.ok(successfulDailyReads > 0);
+
+    rejectWeeklyEnergy = true;
+    await tab.click('[aria-label="刷新统计"]');
+    await text(tab, /更新失败，显示上次数据/);
+    await weeklyTotal('10.0');
+    assert.equal(requests.exchange, before + 2);
+    assert.equal(weeklyEnergyReads, 6);
+    assert.deepEqual(weeklyEnergyIdentities.slice(-4), ['fixture-account', 'fixture-vehicle-user', 'fixture-account', 'fixture-vehicle-user']);
+    await until(tab, '!document.querySelector(\'[aria-label="刷新统计"]\').disabled');
+
+    rejectWeeklyEnergy = false;
+    weeklyDrive = '13.2';
+    await tab.click('[aria-label="刷新统计"]');
+    await weeklyTotal('15.0');
+    assert.equal(weeklyEnergyReads, 7);
+    assert.equal(weeklyEnergyIdentities.at(-1), 'fixture-account');
+    assert.equal(requests.signIn, 1);
+    await until(tab, '!document.querySelector(\'[aria-label="刷新统计"]\').disabled');
+
+    rateLimitEnergy = true;
+    const dailyBeforeLimit = successfulDailyReads;
+    await tab.click('[aria-label="刷新统计"]');
+    await until(tab, '!document.querySelector(\'[aria-label="刷新统计"]\').disabled');
+    assert.equal(successfulDailyReads, dailyBeforeLimit);
+
+    rateLimitEnergy = false;
+    rejectWeeklyEnergy = true;
+    await tab.run(`(() => {
+      const now = Date.now.bind(Date);
+      Date.now = () => now() + 7 * 86_400_000;
+      document.dispatchEvent(new Event('visibilitychange'));
+    })()`);
+    await text(tab, /更新失败，显示上次数据/);
+    await weeklyTotal('15.0');
+    assert.match(await tab.run("document.querySelector('[data-energy-card=breakdown] .composition-note').textContent"), /\d{4}-\d{2}-\d{2} – \d{4}-\d{2}-\d{2}/);
+    console.log('周统计 401 自动换证，拒签或跨周读取失败时保留旧值，手动刷新绕过缓存；单日失败继续补拉，限流时停止。');
+    break sessionTests;
+  }
+  if (appearanceOnly) {
+    const modelStatus = state => until(tab, `!!document.querySelector('.vehicle-scene [data-model-status="${state}"]')`);
+    const picture = () => until(tab, `document.querySelector('.vehicle-scene [data-model-status="2d"] img')?.currentSrc === ${JSON.stringify(ownerPicture)}`);
+    const selection = label => until(tab, `document.querySelector('[aria-label="车模显示"] [aria-pressed="true"]')?.textContent === ${JSON.stringify(label)}`);
+    await picture();
+    assert.notEqual(await tab.run('JSON.parse(localStorage.getItem("leapmore.visualMode"))'), '2d');
+
+    appearanceFixture = 'none';
+    await tab.run('location.hash="/appearance"');
+    await tab.reload();
+    await modelStatus('missing');
+    assert.equal(await tab.run('!!document.querySelector(".vehicle-scene img")'), false);
+    await selection('自动 / 3D');
+    await click(tab, '仅 2D');
+    await picture();
+    await tab.reload();
+    await selection('仅 2D');
+    await picture();
+
+    appearanceFixture = 'partial';
+    await click(tab, '自动 / 3D');
+    await modelStatus('unavailable');
+    assert.equal(appearanceDownloads.length, 0);
+    assert.equal(await tab.run('!!document.querySelector(".vehicle-scene img")'), false);
+    await tab.run('location.hash="/home"');
+    await until(tab, '!!document.querySelector(".home-model[data-model-status=unavailable]")');
+
+    const retry = async () => {
+      await click(tab, '重新加载车模');
+      await modelStatus('loading');
+    };
+    appearanceFixture = 'download-error';
+    await retry();
+    await modelStatus('unavailable');
+    assert.deepEqual(appearanceDownloads, ['viewer']);
+    assert.equal(await tab.run('!!document.querySelector(".vehicle-scene img")'), false);
+
+    appearanceFixture = 'broken-render';
+    await retry();
+    await modelStatus('unavailable');
+    await text(tab, /3D 车模暂不可用/);
+    const beforeRepair = appearanceDownloads.length;
+    appearanceFixture = 'signature-recovery';
+    await retry();
+    await modelStatus('full');
+    assert.equal(appearanceDownloads.length, beforeRepair + 2);
+    assert.deepEqual(appearanceManifestIdentities, ['fixture-account', 'fixture-vehicle-user']);
+
+    appearanceFixture = 'manifest-error';
+    await tab.reload();
+    await modelStatus('full');
+    assert.equal(appearanceDownloads.length, beforeRepair + 2);
+
+    appearanceFixture = 'legacy';
+    assert.equal(await tab.run(`(async () => {
+      const cache = await caches.open((await caches.keys()).find(key => key.startsWith('cloud3d-')));
+      const viewer = (await cache.keys()).find(request => new URL(request.url).pathname.endsWith('/index.js'));
+      return cache.delete(viewer);
+    })()`), true);
+    await tab.reload();
+    await picture();
+    assert.notEqual(await tab.run('JSON.parse(localStorage.getItem("leapmore.visualMode"))'), '2d');
+    assert.deepEqual(tab.errors, []);
+    console.log('清单明确拒签后切换身份，两个素材包沿用同一身份，3D 渲染成功。2D 显示、缓存复用和手动切换回归通过。');
+    break sessionTests;
+  }
   if (chargeCycleOnly) {
     const card = '[data-energy-card="sinceChargeKm"]';
     await tab.run(`localStorage.setItem('leapmore.source', JSON.stringify('off'));
@@ -595,14 +958,18 @@ sessionTests: try {
   if (widgetDirectOnly) {
     const scope = JSON.stringify(['fixture-account', vehicle.vin]);
     await tab.run(`(async () => {
+      window.Capacitor.getPlatform = () => 'android';
       const { widgetBridge } = await import('/src/platform/widgets.ts');
       widgetBridge.directAvailable = async () => true;
       widgetBridge.update = async summary => { window.latestDesktopSummary = summary };
       const { setOperationAuth } = await import('/src/platform/operationAuth.ts');
       await setOperationAuth(${JSON.stringify(scope)}, 'verify');
-      location.hash = '/widgets';
+      location.hash = '/mine';
     })()`);
+    await click(tab, '桌面卡片与快捷方式');
+    await text(tab, /桌面卡片与快捷方式/);
     const toggle = '[role="switch"][aria-label="小组件免密码控车"]';
+    const shortcut = '[role="switch"][aria-label="快捷方式免密码控车"]';
     await until(tab, `!!document.querySelector('${toggle}:enabled[aria-checked="false"]')`);
     await tab.click(toggle);
     await fill(tab, '车辆操作密码', '654321');
@@ -619,17 +986,51 @@ sessionTests: try {
     assert.deepEqual(await tab.run(`(async () => {
       const auth = await import('/src/platform/operationAuth.ts');
       return [(await auth.operationAuth(${JSON.stringify(scope)})).mode,
-        await auth.hasWidgetPin(${JSON.stringify(JSON.stringify(['fixture-account', secondVehicle.vin]))})];
+        await auth.hasSurfacePin('widget', ${JSON.stringify(JSON.stringify(['fixture-account', secondVehicle.vin]))})];
     })()`), ['verify', false]);
     await tab.run('location.hash="/widget-action?action=find"');
     await text(tab, /确认鸣笛寻车/);
+    await click(tab, '取消');
+    assert.equal(remoteWrites.length, before);
+    const quickFind = '/quick-action?' + new URLSearchParams({
+      action: 'find', target: JSON.stringify(['cloud:fixture-account', vehicle.carId, vehicle.vin]),
+    });
+    const openFind = () => tab.run('location.hash=' + JSON.stringify(quickFind));
+    await openFind();
+    await until(tab, '!!document.querySelector("dialog [aria-label=零跑操作密码]")');
+    await click(tab, '取消');
+    await tab.run('location.hash="/widgets"');
+    await until(tab, `!!document.querySelector('${shortcut}:enabled[aria-checked="false"]')`);
+    await tab.click(shortcut);
+    await text(tab, /开启快捷方式免密码控车/);
+    await fill(tab, '车辆操作密码', '654321');
+    await click(tab, '验证并开启');
+    await until(tab, `!!document.querySelector('${shortcut}[aria-checked="true"]')`);
+    assert.equal(await tab.run(`document.querySelector('${toggle}').getAttribute('aria-checked')`), 'true');
+    assert.equal(await tab.run(`(async () => {
+      const auth = await import('/src/platform/operationAuth.ts');
+      return auth.hasSurfacePin('shortcut', ${JSON.stringify(JSON.stringify(['fixture-account', secondVehicle.vin]))});
+    })()`), false);
+    await click(tab, '配置快捷方式');
+    await until(tab, 'location.hash.startsWith("#/quick-controls?from=widgets")');
+    await tab.run('location.hash="/widgets"');
+    await until(tab, `!!document.querySelector('${shortcut}:enabled[aria-checked="true"]')`);
+    await openFind();
+    await text(tab, /使用本机保存的操作密码/);
     await click(tab, '取消');
     assert.equal(remoteWrites.length, before);
     await tab.run('location.hash="/widgets"');
     await until(tab, `!!document.querySelector('${toggle}:enabled[aria-checked="true"]')`);
     await tab.click(toggle);
     await until(tab, `!!document.querySelector('${toggle}[aria-checked="false"]') && !window.latestDesktopSummary?.directTarget`);
-    console.log('桌面控车设置仅为当前车辆生效，错误密码、普通控车设置和公开深链均保持隔离。');
+    assert.equal(await tab.run(`document.querySelector('${shortcut}').getAttribute('aria-checked')`), 'true');
+    await tab.click(shortcut);
+    await until(tab, `!!document.querySelector('${shortcut}[aria-checked="false"]')`);
+    await openFind();
+    await until(tab, '!!document.querySelector("dialog [aria-label=零跑操作密码]")');
+    await click(tab, '取消');
+    assert.equal(remoteWrites.length, before);
+    console.log('桌面卡片和系统快捷方式各自验证、保存和移除本车密码，快捷方式始终要求确认。');
     break sessionTests;
   }
   if (recoveryOnly) {
@@ -767,6 +1168,32 @@ sessionTests: try {
     assert.equal(requests.sms, 1);
     assert.equal(requests.signIn, 1);
     console.log('连续两次车况 401 后仍留在主页，下一轮自动轮询显示 81%，无额外登录。');
+
+    const beforeControl = [requests.exchange, verifiedPins.length, remoteWrites.length];
+    stalePinToken = carToken(requests.exchange);
+    lockQuery = { id: 'pin-renewal-lock', result: 1, polls: [] };
+    const lockButton = '.hero-actions .circ:first-child';
+    await tab.click(lockButton);
+    await until(tab, '!!document.querySelector("dialog [aria-label=零跑操作密码]")');
+    await fill(tab, '零跑操作密码', '654321');
+    await click(tab, '确认发送');
+    await text(tab, /车端已确认/);
+    assert.deepEqual([requests.exchange, verifiedPins.length, remoteWrites.length],
+      [beforeControl[0] + 1, beforeControl[1] + 3, beforeControl[2] + 1]);
+    await until(tab, '!document.querySelector("dialog[open]")');
+    stalePinToken = '';
+
+    commandCode = 302010205;
+    await tab.click(lockButton);
+    await text(tab, /使用本机保存的操作密码/);
+    await click(tab, '确认发送');
+    await text(tab, /零跑云未通过车端签名校验/);
+    assert.deepEqual([requests.exchange, verifiedPins.length, remoteWrites.length],
+      [beforeControl[0] + 1, beforeControl[1] + 4, beforeControl[2] + 2]);
+    await click(tab, '关闭');
+    commandCode = 0;
+    lockQuery = undefined;
+    console.log('密码校验收到签名拒绝后换证一次并发送一次。已提交的指令遇到签名拒绝也不会重发。');
 
     await tab.send('Page.addScriptToEvaluateOnNewDocument', { source: `(() => {
       const open = indexedDB.open.bind(indexedDB);
@@ -913,6 +1340,7 @@ sessionTests: try {
   const beforeInstant = remoteWrites.length;
   await quickAction('find', quickCar);
   await text(tab, /确认鸣笛寻车/);
+  await until(tab, '!!document.querySelector("dialog [aria-label=零跑操作密码]")');
   assert.equal(remoteWrites.length, beforeInstant);
   await click(tab, '取消');
   await quickAction('lock-only', ['cloud:different-account', vehicle.carId, vehicle.vin]);
@@ -1909,7 +2337,7 @@ sessionTests: try {
   await text(tab, /尚无燃油贡献续航的记录/);
   await text(tab, /综合续航 · 383 km/);
   await tab.run('location.hash="/widgets"');
-  await text(tab, /桌面卡片预览/);
+  await text(tab, /桌面卡片与快捷方式/);
   await click(tab, '大 · 4×4');
   await until(tab, '!!document.querySelector(".widget-large .widget-level.battery")');
   assert.ok(await tab.run(`(async () => {

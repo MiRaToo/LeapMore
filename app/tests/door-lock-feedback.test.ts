@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { setImmediate } from 'node:timers/promises';
 import { test } from 'node:test';
 import { controlReceipt, controlResult } from '../src/data/cloud/controlReceipts.ts';
-import { doorLockWaitMs, waitForDoorLock } from '../src/data/cloud/doorLockFeedback.ts';
+import { controlWaitMs, waitForControlFeedback } from '../src/data/cloud/doorLockFeedback.ts';
 import { awaitingControlEcho, matchesReportedCommand } from '../src/data/cloud/remote.ts';
 import type { CarState } from '../src/data/types.ts';
 
@@ -13,6 +13,8 @@ test('door lock receipts support event IDs, message IDs and scalar IDs', () => {
   assert.deepEqual(controlReceipt({ data: 123456 }), { msgId: '123456', regionalResult: false });
   assert.equal(controlReceipt({ data: true }).msgId, null);
   assert.equal(controlReceipt({ data: 0 }).msgId, null);
+  assert.deepEqual(controlReceipt({ data: { eventId: 'online-event', sendType: 0 } }),
+    { msgId: 'online-event', regionalResult: true, sendType: '0' });
 });
 
 test('only a known acknowledgement confirms a door lock', () => {
@@ -33,11 +35,11 @@ test('pending door lock feedback ends at its deadline and ignores a late respons
   t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 0 });
   const controller = new AbortController();
   let reply!: (value: 'confirmed') => void;
-  const result = waitForDoorLock(controller.signal, () => new Promise(resolve => { reply = resolve; }), async () => 'pending');
+  const result = waitForControlFeedback(controller.signal, () => new Promise(resolve => { reply = resolve; }), async () => 'pending');
   t.mock.timers.tick(500);
   await setImmediate();
   assert.equal(typeof reply, 'function');
-  t.mock.timers.tick(doorLockWaitMs - 500);
+  t.mock.timers.tick(controlWaitMs - 500);
   assert.equal(await result, 'pending');
   reply('confirmed');
 });
@@ -49,7 +51,7 @@ test('without a receipt only a fresh matching lock report can finish feedback', 
   const command = { kind: 'lock', locked: true } as const;
   let frame = { ...before, locked: true };
   let observed = false;
-  const result = waitForDoorLock(new AbortController().signal, undefined, async () =>
+  const result = waitForControlFeedback(new AbortController().signal, undefined, async () =>
     matchesReportedCommand(command, before, frame, sentAt) ? 'observed' : 'pending');
   void result.then(() => { observed = true; });
   t.mock.timers.tick(1_200);
@@ -78,7 +80,7 @@ test('switching vehicle cancels pending polls and ignores an in-flight receipt',
   let reply!: (value: 'confirmed') => void;
   let receiptSignal: AbortSignal | undefined;
   let stateReads = 0;
-  const result = waitForDoorLock(controller.signal, signal => {
+  const result = waitForControlFeedback(controller.signal, signal => {
     receiptSignal = signal;
     return new Promise(resolve => { reply = resolve; });
   }, async () => { stateReads++; return 'pending'; });
@@ -89,7 +91,38 @@ test('switching vehicle cancels pending polls and ignores an in-flight receipt',
   assert.equal(await result, 'cancelled');
   assert.equal(receiptSignal?.aborted, true);
   reply('confirmed');
-  t.mock.timers.tick(doorLockWaitMs);
+  t.mock.timers.tick(controlWaitMs);
   await setImmediate();
   assert.equal(stateReads, 0);
+});
+
+test('online feedback starts immediately and ends after five seconds even if a read is still pending', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 0 });
+  let receiptStartedAt: number | undefined;
+  const signal = new AbortController().signal;
+  const result = waitForControlFeedback(signal, () => new Promise(() => { receiptStartedAt = Date.now(); }),
+    async () => 'pending', '0');
+  t.mock.timers.tick(0);
+  await setImmediate();
+  assert.equal(receiptStartedAt, 0);
+  t.mock.timers.tick(5_000);
+  assert.equal(await result, 'pending');
+});
+
+test('slow telemetry does not delay a later successful receipt', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 0 });
+  const receiptTimes: number[] = [];
+  let inFlightState: AbortSignal | undefined;
+  const signal = new AbortController().signal;
+  const result = waitForControlFeedback(signal, async () => {
+    receiptTimes.push(Date.now());
+    return receiptTimes.length < 3 ? 'pending' : 'confirmed';
+  }, signal => new Promise(() => { inFlightState = signal; }), '0');
+  for (const time of [0, 1_000, 200, 800]) {
+    t.mock.timers.tick(time);
+    await setImmediate();
+  }
+  assert.deepEqual(receiptTimes, [0, 1_000, 2_000]);
+  assert.equal(await result, 'confirmed');
+  assert.equal(inFlightState?.aborted, true);
 });

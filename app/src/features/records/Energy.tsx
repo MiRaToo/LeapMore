@@ -1,15 +1,16 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useModelContext } from '../context';
 import { useSetting } from '../../data/preferences';
-import { haEnergy } from '../../data/ha/ledger';
+import { haEnergy, haWeeklyEnergy } from '../../data/ha/ledger';
 import type { EnergyDay } from '../../data/types';
 import { localDay, numberOf } from '../../data/ha/measurements';
-import { energyWindow } from '../../data/energyComposition';
+import { energyWindow, previousEnergyWeek, type EnergyWeek } from '../../data/energyComposition';
 import { weeklyRangeAchievement } from '../../data/tripSampleMetrics';
 import { chargeCycleMetrics } from '../../data/chargeCycleMetrics';
 import { cloudDay } from '../../data/cloud/records';
+import { transientVehicleStateFailure } from '../../data/cloud/polling';
 import { AppBar, Seg, Sheet, value } from '../../ui/components';
 import { Icon } from '../../ui/Icon';
 import { cardGroupOptions, catalogOrder, energyCards, type EnergyCard as Card } from './energyCards';
@@ -78,6 +79,8 @@ function Trend({ active, days, setDays, rows, loading }: { active: boolean; days
 
 const initialCards: Card[] = ['monthKm', 'weekKm', 'efficiency', 'rank', 'trend', 'totalDays', 'totalKm', 'totalKwh', 'breakdown', 'cost'];
 type SavedCards = string[] | { version?: number; cards: string[] };
+const cloudEnergyQueries = new Set(['energy', 'energy-week', 'energy-fuel', 'energy-rank', 'energy-composition', 'mileage-summary']);
+const retryEnergy = (failures: number, error: unknown) => failures === 0 && transientVehicleStateFailure(error);
 function restoreCards(saved?: SavedCards): Card[] {
   if (!saved) return initialCards;
   // 早期数组布局始终在末尾展示费用卡；新布局只显示用户保留的卡片。
@@ -92,6 +95,7 @@ function restoreCards(saved?: SavedCards): Card[] {
 }
 export function EnergyPage({ active }: { active: boolean }) {
   const m = useModelContext();
+  const qc = useQueryClient();
   const [search, setSearch] = useSearchParams();
   const navigate = useNavigate();
   const jumpToExpense = search.get('section') === 'cost';
@@ -167,27 +171,70 @@ export function EnergyPage({ active }: { active: boolean }) {
     if (!active) return;
     if (jumpToExpense && mileage && hasCost) document.getElementById('expense-statistics')?.scrollIntoView({ block: 'start' });
   }, [active, jumpToExpense, mileage, hasCost]);
-  const useCloud = mileage && !!m.client;
+  const useCloud = mileage && !!m.client && !m.expired;
+  const fuel = m.current.powertrain === 'reev';
+  const range = previousEnergyWeek(today);
+  const showBreakdown = cards.includes('breakdown');
+  const haWeekEnabled = active && showBreakdown && mileage && m.mode === 'ha' && m.ha.connected && !!m.ha.vin;
+  const weekKey = ['cloud', 'energy-week', m.cloudKey, range.from] as const;
+  const forceHaWeek = useRef(false);
+  const [refreshingStats, setRefreshingStats] = useState(false);
+  const week = useQuery({
+    queryKey: weekKey,
+    queryFn: async ({ signal }) => {
+      const data = await m.readCloudVehicle(signal, live => live.getWeeklyEnergy(m.vehicleId, range.from, range.through));
+      if (data === null && qc.getQueryData<EnergyWeek>(weekKey)) throw new Error('本次未返回上周能耗');
+      return data;
+    },
+    enabled: active && useCloud && showBreakdown, retry: retryEnergy, retryDelay: 4_000,
+    staleTime: query => query.state.data === null ? 300_000 : 3_600_000,
+    gcTime: 86_400_000,
+  });
+  const haWeek = useQuery({
+    queryKey: ['ha', 'energy-week', m.ha.config?.url, m.ha.vin, range.from],
+    queryFn: ({ signal }) => {
+      const force = forceHaWeek.current;
+      forceHaWeek.current = false;
+      return haWeeklyEnergy(m.ha.config!, m.ha.vin, signal, force);
+    },
+    enabled: haWeekEnabled, staleTime: 3_600_000, retry: false,
+  });
+  const fuelAverage = useQuery({
+    queryKey: ['cloud', 'energy-fuel', m.cloudKey, today],
+    queryFn: ({ signal }) => m.readCloudVehicle(signal, live => live.getFuelAverage(m.vehicleId)),
+    enabled: active && useCloud && fuel && cards.includes('efficiency'), retry: false, staleTime: 300_000,
+  });
+  async function refreshStats() {
+    if (refreshingStats) return;
+    setRefreshingStats(true);
+    forceHaWeek.current = haWeekEnabled;
+    try {
+      await qc.refetchQueries({ type: 'active', predicate: ({ queryKey: [source, kind, scope, vin] }) => {
+        if (source === 'cloud') return useCloud && scope === m.cloudKey && cloudEnergyQueries.has(String(kind));
+        return source === 'ha' && (kind === 'energy' || kind === 'energy-week') && scope === m.ha.config?.url && vin === m.ha.vin;
+      } });
+    } finally {
+      forceHaWeek.current = false;
+      setRefreshingStats(false);
+    }
+  }
   // Only extend the daily cloud query when the selected cards actually need the full month.
   const queryDays = cards.includes('monthKwhWide')
     ? Math.max(days, Number(today.slice(-2))) : days;
-  const cloud = useQuery({ queryKey: ['cloud', 'energy', m.cloudKey, queryDays, today], queryFn: ({ signal }) => m.client!.getEnergy(m.vehicleId, queryDays, signal),
+  const cloud = useQuery({ queryKey: ['cloud', 'energy', m.cloudKey, queryDays, today],
+    queryFn: ({ signal }) => m.readCloudVehicle(signal, live => live.getEnergy(m.vehicleId, queryDays, signal)),
     enabled: active && useCloud, retry: false, staleTime: 5 * 60_000 });
-  const facts = useQuery({
-    queryKey: ['cloud', 'energy-facts', m.cloudKey, m.current.powertrain, today],
-    enabled: active && useCloud,
-    queryFn: () => m.client!.getEnergyFacts(m.vehicleId, m.current.powertrain === 'reev'), retry: false, staleTime: 300_000,
-  });
   const rank = useQuery({
-    queryKey: ['cloud', 'energy-rank', m.cloudKey], queryFn: () => m.client!.getEnergyRank(m.vehicleId),
-    enabled: active && useCloud, retry: false, staleTime: 300_000,
+    queryKey: ['cloud', 'energy-rank', m.cloudKey], queryFn: ({ signal }) => m.readCloudVehicle(signal, live => live.getEnergyRank(m.vehicleId)),
+    enabled: active && useCloud && cards.includes('rank'), retry: false, staleTime: 300_000,
   });
   const percentile = m.simulated ? '1%' : rank.data?.rank;
   const monthStart = energyWindow('month', today).from;
   const monthSplit = useCloudComposition(monthStart, today, active && (cards.includes('monthKwh') || cards.includes('monthKwhWide')));
   const monthKwh = monthSplit.data ? monthSplit.data.drive + monthSplit.data.climate + monthSplit.data.other : null;
   const summary = useQuery({ queryKey: ['cloud', 'mileage-summary', m.cloudKey, monthStart],
-    queryFn: ({ signal }) => m.client!.getMileageSummary(m.vehicleId, signal), enabled: active && useCloud, retry: false, staleTime: 300_000 });
+    queryFn: ({ signal }) => m.readCloudVehicle(signal, live => live.getMileageSummary(m.vehicleId, signal)),
+    enabled: active && useCloud, retry: false, staleTime: 300_000 });
   const fallback = new Map(m.energyPlaceholder(31).map(row => [row.day, row]));
   const tripTotals = useMemo(() => {
     const byDay = new Map<string, Readings>();
@@ -248,7 +295,6 @@ export function EnergyPage({ active }: { active: boolean }) {
   const lifetimeDays = m.simulated ? 436 : summary.data?.deliveryDays ?? numberOf(haReading?.deliveryDays);
   const lifetimeKm = summary.data?.totalKm ?? m.current.odometer ?? numberOf(haReading?.odometer);
   const recordedKwh = tripTotals.energy;
-  const fuel = m.current.powertrain === 'reev';
   const labelFor = (key: Card) => key === 'efficiency' && fuel ? '平均油耗' : energyCards[key].label;
   const editLabel = (key: Card) => {
     const info = energyCards[key];
@@ -267,9 +313,27 @@ export function EnergyPage({ active }: { active: boolean }) {
     if (!editing) page.current?.closest('.app-view')?.scrollTo({ top: 0 });
     setEditing(!editing);
   }
-  const breakdown = m.simulated ? { drive: 86.9, climate: 8.6, other: 6.2 } : m.mode === 'ha' ? history.data?.breakdown : facts.data?.breakdown;
+  const usingHaFallback = m.mode === 'ha' && haWeek.data === null;
+  const fallbackWeek = usingHaFallback ? history.data : undefined;
+  const earlierCloudWeek = week.isError && !week.data
+    ? qc.getQueryData<EnergyWeek>(['cloud', 'energy-week', m.cloudKey, previousEnergyWeek(range.from).from]) : undefined;
+  const haDate = new Intl.DateTimeFormat('sv-SE', { timeZone });
+  const displayedWeek: EnergyWeek | null | undefined = m.simulated ? { ...range, parts: { drive: 86.9, climate: 8.6, other: 6.2 } } :
+    m.mode !== 'ha' ? week.data ?? earlierCloudWeek : haWeek.data ? {
+      from: haDate.format(haWeek.data.begin), through: haDate.format(haWeek.data.end), parts: haWeek.data.parts,
+    } : fallbackWeek?.breakdown.parts ? { ...fallbackWeek.week, parts: fallbackWeek.breakdown.parts } : undefined;
+  const breakdown = displayedWeek?.parts;
+  const incompleteHaWeek = !!(fallbackWeek && breakdown && fallbackWeek.breakdown.count < 7);
   const total = breakdown && breakdown.drive !== null && breakdown.climate !== null && breakdown.other !== null
     ? breakdown.drive + breakdown.climate + breakdown.other : null;
+  const weeklyRead = m.mode === 'ha' ? usingHaFallback ? history : haWeek : week;
+  const weekNote = m.simulated ? '' :
+    weeklyRead.isFetching && !breakdown ? '正在读取上周能耗…' :
+    weeklyRead.fetchStatus === 'paused' && !breakdown ? '网络恢复后将读取上周能耗。' :
+    weeklyRead.isError ? breakdown ? '更新失败，显示上次数据。' : '上周能耗读取失败，可刷新重试。' :
+    incompleteHaWeek ? '已有 ' + fallbackWeek!.breakdown.count + ' / 7 天的完整分项' :
+    !breakdown ? '上周暂无能耗分项。' : total === null ? '上周部分能耗分项暂不可用。' : '';
+  const averageFuel = m.simulated ? 6.8 : m.mode === 'ha' ? history.data?.fuel : fuelAverage.data;
   function content(key: Card) {
     const info = energyCards[key];
     if ('period' in info) return <PeriodMetric label={info.label} icon={info.icon} metric={info.metric} period={info.period}
@@ -290,7 +354,7 @@ export function EnergyPage({ active }: { active: boolean }) {
       }
       return <MetricCard icon={info.icon} label={info.label} reading={value(reading?.value, 1)} unit={km ? 'km' : 'kWh'} note={note} />;
     }
-    if (key === 'efficiency') return <MetricCard icon={fuel ? 'fuel' : 'bolt'} label={labelFor(key)} reading={value(fuel ? m.simulated ? 6.8 : facts.data?.fuel : eff, 1)} unit={fuel ? 'L/100km' : 'kWh/100km'} />;
+    if (key === 'efficiency') return <MetricCard icon={fuel ? 'fuel' : 'bolt'} label={labelFor(key)} reading={value(fuel ? averageFuel : eff, 1)} unit={fuel ? 'L/100km' : 'kWh/100km'} />;
     if (key === 'rank') return <MetricCard icon="trophy" label="近 6 周排名" reading={percentile ? '超过 ' + percentile : '—'}
       note={m.simulated || rank.data?.efficiency != null ? (m.simulated ? '14.6' : value(rank.data?.efficiency, 1)) + ' kWh/100km' :
         rank.isFetching ? '正在读取排名…' : m.mode === 'ha' ? '请登录零跑账号查看排名。' : '暂无排名数据'} />;
@@ -298,11 +362,18 @@ export function EnergyPage({ active }: { active: boolean }) {
     if (key === 'totalKm') return <MetricCard icon="gauge" label={info.label} reading={value(lifetimeKm)} unit="km" />;
     if (key === 'totalKwh') return <MetricCard icon="battery" label={info.label} reading={value(lifetimeKwh ?? recordedKwh, 1)} unit="kWh"
       note={lifetimeKwh == null && recordedKwh !== null ? '已记录行程' : undefined} />;
-    return <div className="card chart-card"><div className="chart-head"><h3>{energyCards.breakdown.label}</h3><b className="num">{value(total, 1)} kWh</b></div>
-        <CompositionReadings parts={breakdown} total={total} active={active} /></div>;
+    return <div className="card chart-card"><div className="chart-head"><h3>{energyCards.breakdown.label}</h3>
+        <b className="num">{incompleteHaWeek && '小计 '}{value(total, 1)} kWh</b></div>
+        <CompositionReadings parts={breakdown} total={total} active={active} />
+        {displayedWeek && displayedWeek.from !== range.from && <p className="composition-note">{displayedWeek.from} – {displayedWeek.through}</p>}
+        {weekNote && <p className="composition-note" role="status">{weekNote}</p>}</div>;
   }
-  return <div className="energy-screen" hidden={!active}><AppBar title="统计" back="/home" action={mileage ? <button className="appbar-action icon-action" aria-label={editing ? '完成' : '编辑'}
-    title={editing ? '完成' : '编辑'} onClick={toggleEditing}><Icon name={editing ? 'check' : 'edit'} size={18} /></button> : undefined} />
+  return <div className="energy-screen" hidden={!active}><AppBar title="统计" back="/home" action={mileage ? <>
+    {!m.simulated && (useCloud || m.ha.connected) && <button className="appbar-action icon-action" aria-label="刷新统计"
+      title="刷新统计" aria-busy={refreshingStats} disabled={refreshingStats} onClick={() => void refreshStats()}><Icon name="refresh" size={18} /></button>}
+    <button className="appbar-action icon-action" aria-label={editing ? '完成' : '编辑'}
+      title={editing ? '完成' : '编辑'} onClick={toggleEditing}><Icon name={editing ? 'check' : 'edit'} size={18} /></button>
+    </> : undefined} />
     <div className="page energy-page" ref={page}>{!mileage ? <MileageNotice /> : <>
       {editing && <div className="card-edit-toolbar"><span>长按排序，点 × 移除</span>
         <button type="button" aria-expanded={adding} aria-controls="energy-card-library"

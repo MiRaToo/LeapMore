@@ -1,6 +1,6 @@
 import 'core-js/web/url';
 import 'core-js/web/url-search-params';
-import { CloudSessionExpired, renewVehicleCredentials, LiveVehicleClient, RemoteDeliveryUnknown, vehicleRenewalDue } from '../../src/data/cloud/LiveClient';
+import { CloudSessionExpired, renewVehicleCredentials, LiveVehicleClient, RemoteDeliveryUnknown, vehicleCredentialsRejected, vehicleRenewalDue } from '../../src/data/cloud/LiveClient';
 import type { LiveVehicles } from '../../src/data/cloud/LiveClient';
 import { matchesReportedCommand, requiresSeatReadback, seatCommandFeedback, OperationPinRejected, RemoteCommandError } from '../../src/data/cloud/remote';
 import type { RemoteCommand } from '../../src/data/cloud/remote';
@@ -79,22 +79,15 @@ async function execute(action: string, target: string, approval: string) {
   let session = JSON.parse(original || 'null') as LiveVehicles | null;
   if (!session || profile !== 'cloud:' + session.account.userId) throw new RemoteCommandError('请先登录绑定车辆的账号');
   const scope = await sha256Hex(JSON.stringify([session.account.userId, vin.toUpperCase()]));
-  function credentials() {
-    if (widget) {
-      const pin = read<unknown>('widget-control:pin:' + scope);
-      return { mode: 'widget', saved: typeof pin === 'string' && /^\d{4,6}$/.test(pin) ? pin : '' };
-    }
-    const prefs = read<{ mode: string; saved: boolean }>('remote-control:mode:' + scope);
-    const saved = (prefs?.mode === 'instant' || prefs?.mode === 'reuse') && prefs.saved && read<string>('remote-control:pin:' + scope);
-    return { mode: prefs?.mode, saved: typeof saved === 'string' && /^\d{4,6}$/.test(saved) ? saved : '' };
+  function savedPin() {
+    const pin = read<unknown>((widget ? 'widget' : 'shortcut') + '-control:pin:' + scope);
+    return typeof pin === 'string' && /^\d{4,6}$/.test(pin) ? pin : '';
   }
-  const auth = credentials();
+  const saved = savedPin();
   if (widget) {
-    if (approval || !auth.saved) throw new RemoteCommandError('请在桌面卡片预览中启用免密码控车');
-  } else if (!auth.saved || auth.mode !== 'instant') {
-    if (!await userApproved(auth.saved ? 'confirm' : 'pin')) return;
-  } else if (approval) throw new RemoteCommandError('控车配置已变更，请重新操作');
-  const pin = auth.saved || QuickHost.enteredPin?.() || '';
+    if (approval || !saved) throw new RemoteCommandError('请在桌面卡片与快捷方式中开启小组件免密码控车');
+  } else if (!await userApproved(saved ? 'confirm' : 'pin')) return;
+  const pin = saved || QuickHost.enteredPin?.() || '';
   if (!/^\d{4,6}$/.test(pin)) throw new RemoteCommandError('请输入 4 至 6 位操作密码');
   const accountId = session.account.userId, deviceId = session.deviceId;
   async function save(next: LiveVehicles) {
@@ -126,7 +119,7 @@ async function execute(action: string, target: string, approval: string) {
     const latest = read<LiveVehicles>('leapmotor-session');
     if (latest?.account.userId !== active.account.userId || latest.deviceId !== active.deviceId ||
         latest.car.accessToken !== active.car.accessToken) throw new CloudSessionExpired();
-    if (JSON.stringify(entry()) !== JSON.stringify(current) || JSON.stringify(credentials()) !== JSON.stringify(auth)) throw new RemoteCommandError(invalid);
+    if (JSON.stringify(entry()) !== JSON.stringify(current) || savedPin() !== saved) throw new RemoteCommandError(invalid);
   };
   const guard = { throwIfAborted: checkSession } as AbortSignal;
   let submitted = false;
@@ -170,8 +163,10 @@ async function execute(action: string, target: string, approval: string) {
     }
     feedback(ack === 'confirmed' ? '车辆已确认' : ack === 'failed' ? '车辆执行失败' : '云端已受理，等待车辆确认', ack === 'confirmed');
   } catch (error) {
-    if (widget && error instanceof OperationPinRejected) throw new RemoteCommandError('桌面控车密码已失效，请在卡片预览中重新设置');
-    if (error instanceof RemoteCommandError || error instanceof CloudSessionExpired) throw error;
+    if (saved && error instanceof OperationPinRejected) {
+      throw new RemoteCommandError((widget ? '小组件' : '快捷方式') + '控车密码已失效，请在桌面卡片与快捷方式中重新设置');
+    }
+    if (error instanceof RemoteCommandError || error instanceof CloudSessionExpired || vehicleCredentialsRejected(error)) throw error;
     if (submitted || error instanceof RemoteDeliveryUnknown) throw new RemoteCommandError('发送结果未知，请查看车况');
     throw error;
   }
@@ -179,6 +174,6 @@ async function execute(action: string, target: string, approval: string) {
 
 export function run(action: string, target: string, approval = '') {
   return execute(action, target, approval).catch(error => QuickHost.finish(error instanceof CloudSessionExpired ? '登录已失效，请打开 App 刷新登录' :
-    error instanceof RemoteCommandError ? error.message : '无法连接车辆服务，请稍后重试', ''));
+    error instanceof RemoteCommandError || vehicleCredentialsRejected(error) ? error.message : '无法连接车辆服务，请稍后重试', ''));
 }
 

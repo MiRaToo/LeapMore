@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { appendCloudFrame, cloudDay, cloudFrame, dayStart, energyParts, officialCharge, mergeTripFrames, RepeatedReportParking } from '../src/data/cloud/records.ts';
-import { energyWindow, sumEnergyComposition } from '../src/data/energyComposition.ts';
+import { energyWindow, previousEnergyWeek, sumEnergyComposition } from '../src/data/energyComposition.ts';
 import { CloudRateLimited, readDuringVehicleStateRecovery, retryVehicleStateRead,
   VehiclePolling, vehicleRateLimited, vehicleStateRetryDelay } from '../src/data/cloud/polling.ts';
 import { ServiceFailure } from '../src/data/serviceFailure.ts';
@@ -277,6 +277,8 @@ test('current calendar periods include today, Monday and leap days', () => {
   assert.deepEqual(energyWindow('week', '2026-01-02'), { from: '2025-12-29', through: '2026-01-02', days: 5 });
   assert.deepEqual(energyWindow('month', '2024-02-29'), { from: '2024-02-01', through: '2024-02-29', days: 29 });
   assert.deepEqual(energyWindow('day', '2026-01-02'), { from: '2026-01-02', through: '2026-01-02', days: 1 });
+  assert.deepEqual(previousEnergyWeek('2026-12-06'), { from: '2026-11-23', through: '2026-11-29' });
+  assert.deepEqual(previousEnergyWeek('2026-12-07'), { from: '2026-11-30', through: '2026-12-06' });
 });
 
 test('composition counts only distinct days with all three readings, including confirmed zeros', () => {

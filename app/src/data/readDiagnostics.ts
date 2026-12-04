@@ -2,7 +2,7 @@ import md5 from 'blueimp-md5';
 import { readSetting, saveSetting } from './localDatabase.ts';
 import { failureFacts, type LoginStage } from './serviceFailure.ts';
 
-type Operation = 'list' | 'state' | 'sms' | 'login';
+type Operation = 'list' | 'state' | 'sms' | 'login' | 'control-pin';
 type LoginNetwork = {
   webViewOnline?: boolean; sampledAt?: string; activeNetwork?: boolean; validated?: boolean; networkInfoError?: number;
 };

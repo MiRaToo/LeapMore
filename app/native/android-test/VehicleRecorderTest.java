@@ -42,6 +42,7 @@ public class VehicleRecorderTest {
     private static Object exchangeUserId = "vehicle-user";
     private static Object exchangeTtl;
     private static String exchangeToken = "a.b.AQID";
+    private static String exchangeR2 = "AQID", exchangeR3 = "AQID";
     private static boolean checkTimeouts;
     private static boolean mileage = true;
     private static String carType = "T03";
@@ -119,7 +120,7 @@ public class VehicleRecorderTest {
             return rejectExchange ? RecorderCloud.json("code", 500)
                                   : RecorderCloud.json("code", 0, "data",
                                       RecorderCloud.json("accessToken", exchangeToken, "tokenExpireTime", exchangeTtl, "accountId", exchangeUserId, "signParam",
-                                          RecorderCloud.json("r2", "AQID", "r3", "AQID")));
+                                          RecorderCloud.json("r2", exchangeR2, "r3", exchangeR3)));
         }
         if (path.endsWith("/list")) {
             listReads++;
@@ -156,6 +157,42 @@ public class VehicleRecorderTest {
                 "old", "refreshToken", "initial"),
             "car", RecorderCloud.json("accessToken", "old", "expiresAt", expiry, "hkdfKeyHex", "010203"));
     }
+    @Test
+    public void renewalAcceptsStandardBase64ParametersWithUrlSafeToken() throws Exception {
+        Context c = testContext();
+        seed(c, session(false));
+        exchangeToken = "a.b.-___";
+        exchangeR2 = "+//A";
+        exchangeR3 = "/+7d";
+        try {
+            JSONObject renewed = RecorderCloud.session(c, "account", "device", "old", false, "");
+            assertEquals("ffeee2", renewed.getJSONObject("car").getString("hkdfKeyHex"));
+        } finally {
+            exchangeToken = "a.b.AQID";
+            exchangeR2 = exchangeR3 = "AQID";
+        }
+    }
+
+    @Test
+    public void malformedCredentialReportsDecodingStageAndPreservesExistingToken() throws Exception {
+        Context c = testContext();
+        seed(c, session(false));
+        exchangeR2 = "!!!";
+        try {
+            RecorderCloud.session(c, "account", "device", "old", false, "");
+            fail("expected credential format failure");
+        } catch (RecorderCloud.Failure expected) {
+            assertEquals("response", expected.kind);
+            assertEquals("exchange", expected.renewalStage);
+            assertEquals("decode-credential", expected.nativeStep);
+            assertEquals("credential-r2-format", expected.nativeReason);
+            JSONObject saved = new JSONObject(LeapVaultPlugin.stored(c, "leapmotor-session"));
+            assertEquals("old", saved.getJSONObject("car").getString("accessToken"));
+        } finally {
+            exchangeR2 = "AQID";
+        }
+    }
+
     @Test
     public void renewalKeepsOnlyTheBoundSessionsLastVehicleUserId() throws Exception {
         Context c = testContext();

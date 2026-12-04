@@ -140,7 +140,7 @@ extension AppIntent {
             if #available(iOS 18.2, *) {
                 return .result(opensIntent: ReviewQuickVehicleIntent(action: action.rawValue, target: targetID), dialog: "请验证车辆操作密码")
             }
-            message = "请在 App 内验证操作密码，或为此车保存操作密码后重试"
+            message = "请在 App 内控车，或在「桌面卡片与快捷方式」开启快捷方式免密码控车后重试"
         }
         LeapWidgetStorage.defaults?.set(["target": targetID, "message": message, "at": Date.now], forKey: QuickControlFeedback.key(action))
         if #available(iOS 18.0, *) { ControlCenter.shared.reloadControls(ofKind: "com.leapmore." + action.rawValue) }

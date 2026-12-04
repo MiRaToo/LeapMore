@@ -102,14 +102,20 @@ export function QuickControlSettings() {
   const [bindings, setBindings] = useState(() => readSetting<Bindings>(bindingKey, {}));
   const [notice, setNotice] = useState('');
   const ios = Capacitor.getPlatform() === 'ios';
+  const back = params.get('from') === 'widgets' ? '/widgets' + (params.get('entry') === 'mine' ? '?from=mine' : '') : '/mine';
   const availableCars = validSlot(editing) ? cars.filter(car => supportsSlot(editing, car.car)) : cars;
+  function editSlot(slot?: Slot) {
+    const next = new URLSearchParams(params);
+    if (slot) next.set('slot', slot); else next.delete('slot');
+    setParams(next, { replace: !slot });
+  }
   function bind(slot: Slot, id: string) {
     const next = { ...readSetting<Bindings>(bindingKey, {}), [slot]: id };
     saveSetting(bindingKey, next);
     setBindings(next);
     window.dispatchEvent(new Event(changed));
   }
-  return <><AppBar title="快捷控制" back="/mine" /><div className="page no-nav">
+  return <><AppBar title="快捷方式" back={back} /><div className="page no-nav">
     {ios && <Section><Row icon="spark" title="打开快捷指令" sub="iOS 16 起，添加动作时搜索 LeapMore，选择车辆或备车预设。"
       onClick={() => { void widgetBridge.openShortcuts().catch(() => setNotice('请先安装 Apple 的「快捷指令」App。')); }} /></Section>}
     {groups.map(group => <Section key={group.title} title={group.title}>{group.slots.filter(slot => !ios || slot !== 'prepare-2').map(slot => {
@@ -118,12 +124,12 @@ export function QuickControlSettings() {
       const preset = car?.presets.find(p => p.id === bindings[slot]);
       return <Row key={slot} title={slots[slot]} sub={ios ? undefined : car ? [car.title, preset?.title].filter(Boolean).join(' · ') : '选择绑定车辆'}
         icon={prepareSlot(slot) ? 'spark' : slot === 'find' ? 'carHorn' : slot === 'lock-only' ? 'doorLock' : slot.startsWith('window-') ? 'sideWindowOpen' : quickClimatePreset(slot)?.[1] ?? 'climateFan'}
-        onClick={ios ? undefined : () => { setNotice(''); setParams({ slot }); }} />;
+        onClick={ios ? undefined : () => { setNotice(''); editSlot(slot); }} />;
     })}</Section>)}
     {ios && supportsManualTrips() && <Section title="手机记录"><Row icon="route" title="开始记录行程和充电" /><Row icon="route" title="结束记录行程和充电" /></Section>}
-    <p className="tiny muted">{ios ? '快捷指令和控制中心使用绑定车辆的控车设置。' : '磁贴按绑定车辆的控车设置执行。'}选择「发送前不确认」并保存操作密码后，点击即发送。</p>
+    <p className="tiny muted">{ios ? '快捷指令和控制中心' : '系统快捷设置磁贴'}使用绑定车辆的密码设置。可在「桌面卡片与快捷方式」为车辆开启「快捷方式免密码控车」。</p>
     {notice && <p role="status">{notice}</p>}
-    {!ios && validSlot(editing) && <Sheet title={slots[editing]} close={() => setParams({}, { replace: true })} showClose>
+    {!ios && validSlot(editing) && <Sheet title={slots[editing]} close={() => editSlot()} showClose>
       {availableCars.length === 0 && <p>{cars.length ? '当前车辆没有车窗控制权限。' : '请先登录并添加车辆。'}</p>}
       {availableCars.map(car => prepareSlot(editing) ? <Section key={car.id} title={car.title}>
         {car.presets.length === 0 && <p>请先为这辆车创建备车预设。</p>}
@@ -131,7 +137,7 @@ export function QuickControlSettings() {
       </Section> : <Row key={car.id} icon="car" title={car.title} right={bindings[editing] === car.id ? '已绑定' : undefined} onClick={() => bind(editing, car.id)} />)}
       {(editing.startsWith('window-') ? availableCars.some(car => car.id === bindings[editing]) : bindings[editing]) && <button className="btn secondary" onClick={async () => {
         try { setNotice(await widgetBridge.addTile(editing)); } catch { setNotice('可在系统快捷设置的编辑面板添加磁贴。'); }
-        setParams({}, { replace: true });
+        editSlot();
       }}>添加到快捷设置</button>}
     </Sheet>}
   </div></>;
@@ -162,7 +168,7 @@ export function QuickAction() {
       if (note) m.setToast(note);
       navigate('/home', { replace: true });
     }
-    if (!validSlot(slot) || !car) { finish('绑定的车辆或预设已不可用，请重新配置快捷控制。'); return; }
+    if (!validSlot(slot) || !car) { finish('绑定的车辆或预设已不可用，请重新配置快捷方式。'); return; }
     if (c.command || c.step) { finish('请先完成当前控车操作。'); return; }
     if (m.vehicleId !== car.car.id) { m.setVehicleId(car.car.id); return; }
     if (m.mode === 'cloud' && !m.controlStateReady && m.scenario !== 'offline') return;

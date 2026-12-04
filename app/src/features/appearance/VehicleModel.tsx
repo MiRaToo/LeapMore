@@ -2,11 +2,11 @@ import { marketFamily, vehiclePicture } from '../../data/vehiclePicture';
 import type { PictureSource } from '../../data/vehiclePicture';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { readDataset, readSetting, updateDataset } from '../../data/localDatabase';
 import { useSetting } from '../../data/preferences';
 import { failureFacts } from '../../data/serviceFailure';
-import { CarPictureOnly } from '../../data/cloud/LiveClient';
+import { CarModelNotProvided, CarPictureOnly } from '../../data/cloud/LiveClient';
 import { startModelTrace, viewerDiagnosticStep } from '../../data/modelDiagnostics';
 import { asset, hasLocalCarAssets } from '../../ui/components';
 import { Icon } from '../../ui/Icon';
@@ -100,7 +100,8 @@ export function useVehicleVisual(paused = false, visible = true, diagnostic = fa
   const manifestKey = ['cloud', 'picture-manifest', m.cloudKey, m.vehicle?.vin] as const;
   const modelName = m.vehicle?.model ?? '零跑';
   const queryKey = ['cloud', '3d', m.cloudKey] as const;
-  const cloud = useQuery({ queryKey, enabled: visible && mode === '3d' && !!m.client && !!m.vehicleId && !paused && !m.expired,
+  const read3D = visible && mode === '3d' && !!m.client && !!m.vehicleId && !paused && !m.expired;
+  const cloud = useQuery({ queryKey, enabled: read3D,
     queryFn: async ({ signal }) => {
       const trace = startModelTrace(m.cloudKey);
       try {
@@ -113,14 +114,22 @@ export function useVehicleVisual(paused = false, visible = true, diagnostic = fa
         return { ...result, trace };
       } catch (error) {
         if (signal.aborted) trace('cancelled');
-        else {
-          if (error instanceof CarPictureOnly) qc.setQueryData(manifestKey, error.picture);
-          trace('failed', failureFacts(error));
-        }
+        else if (error instanceof CarPictureOnly) qc.setQueryData(manifestKey, error.picture);
+        else if (!(error instanceof CarModelNotProvided)) trace('failed', failureFacts(error));
         throw error;
       }
     }, retry: false, staleTime: Infinity });
   const autoPicture = !paused && !diagnostic && mode === '3d' && !cloud.data && cloud.error instanceof CarPictureOnly;
+  const noModel = mode === '3d' && !cloud.data && cloud.error instanceof CarModelNotProvided;
+  const modelRetry = useMutation({ mutationFn: async (retry: { key: typeof queryKey; vehicleId: string; discardCache: boolean }) => {
+    if (retry.discardCache) {
+      await qc.cancelQueries({ queryKey: retry.key, exact: true });
+      const { dropCloud3D } = await import('../../data/cloud/cloud3d');
+      await dropCloud3D(retry.vehicleId);
+    }
+    await qc.resetQueries({ queryKey: retry.key, exact: true });
+  } });
+  const matchingRetry = modelRetry.variables?.key[2] === m.cloudKey;
   const readOfficial = visible && (mode === '2d' || autoPicture) && source === 'auto' && !!m.client && !!m.vehicle?.vin && !m.expired;
   const manifest = useQuery({ queryKey: manifestKey, enabled: readOfficial,
     queryFn: () => m.client!.getPictureManifest(m.vehicleId), retry: false, staleTime: 600_000 });
@@ -165,11 +174,14 @@ export function useVehicleVisual(paused = false, visible = true, diagnostic = fa
   return { mode, setMode, background, scene, colorScheme: m.colorScheme, setBackground, quality, setQuality, wrap, setWrap, market, modelName, queryKey, source, setSource, manifestKey,
     setMarket: (next: MarketSelection) => setMarketByVehicle(previous => ({ ...previous, [pictureKey]: next })),
     paint, colors, picture, failPicture, retryPicture, pictureNote, canRetryPicture: !fetchingPhoto && (readOfficial || source === 'market' && !!market?.image), cloud, visible, autoPicture, fetchingPhoto,
+    noModel, retryingModel: matchingRetry && modelRetry.isPending, canRetryModel: read3D && !diagnostic,
+    retryModel: () => modelRetry.mutate({ key: queryKey, vehicleId: m.vehicleId, discardCache: !!cloud.data }),
+    modelRetryFailed: matchingRetry && modelRetry.isError,
     paintOverride: m.hasCustomPaint || m.simulated ? m.paint.hex : '',
     viewer: mode === '3d' && !paused ? cloud.data?.url ?? localViewer : '' };
 }
 
-export type ModelStatus = 'loading' | 'full' | 'unavailable' | '2d';
+export type ModelStatus = 'loading' | 'full' | 'missing' | 'unavailable' | '2d';
 
 type OrbitMessage = { t: 'orbit'; azimuth: number; pitch: number; zoom: number } |
   { t: 'orbit-release'; azimuth: number; pitch: number } | { t: 'orbit-stop' } | { t: 'orbit-reset'; animate: boolean };
@@ -275,14 +287,18 @@ export function VehicleModel({ visual, home = false, editingWrap = false, onStat
 }) {
   const frame = useRef<HTMLIFrameElement>(null);
   const [phase, setPhase] = useState<'loading' | 'full' | 'unavailable'>('loading');
-  const { viewer, scene: background, colorScheme, paintOverride, quality, wrap, cloud, visible } = visual;
+  const { scene: background, colorScheme, paintOverride, quality, wrap, cloud, visible } = visual;
+  const viewer = visual.retryingModel ? '' : visual.viewer;
   const cloudAsset = cloud.data;
   const trace = cloudAsset?.trace;
   const isolated = !!cloudAsset?.webId;
   const image = visual.picture?.[1];
-  let status: ModelStatus = viewer ? phase : cloud.isFetching ? 'loading' : 'unavailable';
+  let status: ModelStatus = 'unavailable';
   if (visual.mode === '2d') status = '2d';
+  else if (visual.retryingModel || cloud.isFetching && !viewer) status = 'loading';
   else if (visual.autoPicture) status = '2d';
+  else if (visual.noModel) status = 'missing';
+  else if (viewer) status = phase;
   const wrapPayload = useMemo(() => {
     if (!viewer || !visible) return 'null';
     const faces = Object.fromEntries(Object.entries(wrap).map(([side, items]) => [side,
@@ -365,8 +381,13 @@ export function VehicleModel({ visual, home = false, editingWrap = false, onStat
             if (frame.current?.contentWindow === target) { trace?.('transferError'); setPhase('unavailable'); }
           });
         }} />}
-    {(status === 'loading' || status === 'unavailable') && <div className="c3d-loader" role="status"
-      aria-label={status === 'loading' ? '加载 3D 车模' : '3D 车模暂不可用'} data-unavailable={status === 'unavailable' || undefined} />}
+    {status === 'loading' && <div className="c3d-loader" role="status" aria-label="加载 3D 车模" />}
+    {(status === 'missing' || status === 'unavailable') && <div className="car-image-missing">
+      <Icon name="car" size={48} />
+      <span className="tiny" role="status">{visual.modelRetryFailed ? '无法重新加载车模' :
+        status === 'missing' ? '零跑云暂未提供车模素材' : '3D 车模暂不可用'}</span>
+      {visual.canRetryModel && <button className="link" onClick={visual.retryModel}>重新加载车模</button>}
+    </div>}
     {visible && status === 'full' && <OrbitSurface key={String(home)} home={home} send={sendOrbit} />}
     {status === '2d' && <>
       {image ? <img className="static3d contain" src={image} alt="车辆外观" referrerPolicy="no-referrer" onError={() => visual.failPicture(image)} /> :

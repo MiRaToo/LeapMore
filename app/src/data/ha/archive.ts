@@ -22,7 +22,7 @@ export interface Archive {
   events: Record<string, Capture>;
   membership: Record<string, Membership>;
 }
-class ArchiveError extends Error {
+export class ArchiveError extends Error {
   constructor(readonly code: string) {
     super(code === 'unauthorized' ? '零跑档案需要 HA 管理员授权。' :
       code === 'unknown_command' ? '服务器未提供零跑原始档案接口。' : '零跑档案暂不可用或返回的档案范围不一致。');
@@ -124,7 +124,7 @@ export async function entityRegistry(config: HAConfig, signal?: AbortSignal) {
 }
 
 export async function vehicleLedger<T extends { vin?: string }>(config: HAConfig, vin: string,
-  command: 'trips/list' | 'trips/track' | 'charging/history' | 'energy/daily',
+  command: 'trips/list' | 'trips/track' | 'charging/history' | 'energy/daily' | 'energy/lastweek',
   parameters: Record<string, unknown>, signal?: AbortSignal): Promise<T> {
   return usingSocket(config, async socket => {
     const data = await socket.command<T>('leapmotor/' + command, { ...parameters, vin });

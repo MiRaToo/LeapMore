@@ -46,6 +46,11 @@ import type { VehicleEnergySettings } from '../data/vehicleEnergy';
 export type Mode = 'demo' | 'cloud' | 'ha';
 export type Scenario = 'normal' | 'stale' | 'offline' | 'pending';
 export type ChargeState = CarState['charging'];
+
+function sameCloudCredentials(a: LiveVehicles, b: LiveVehicles) {
+  return a.car.accessToken === b.car.accessToken && a.car.hkdfKeyHex === b.car.hkdfKeyHex &&
+    a.car.userId === b.car.userId && a.car.expiresAt === b.car.expiresAt && a.account.token === b.account.token;
+}
 type Demobar = { scenario: Scenario; driving: boolean; charging: ChargeState; chargeStopped?: boolean; chargeUnlocked?: boolean;
   powertrain: Powertrain; account: 'normal' | 'expired' | 'empty'; grants: Record<Grant, boolean> };
 const normalDemo: Demobar = { scenario: 'normal', charging: 'unplugged', driving: false, powertrain: 'bev', account: 'normal', grants: allGrants };
@@ -230,8 +235,7 @@ function useModel(widgetControl: boolean) {
       const next = await loadCloudSession(force, undefined, active.car.accessToken, session);
       signal.throwIfAborted();
       if (!next) throw new CloudSessionExpired();
-      if (next.car.accessToken !== active.car.accessToken || next.car.hkdfKeyHex !== active.car.hkdfKeyHex ||
-          next.car.userId !== active.car.userId || next.car.expiresAt !== active.car.expiresAt || next.account.token !== active.account.token) {
+      if (!sameCloudCredentials(next, active)) {
         const previous = active;
         active = next;
         setCloud(current => current === previous || current === session ? next : current);
@@ -250,9 +254,10 @@ function useModel(widgetControl: boolean) {
     }
   }
   async function controlClient(force = false) {
-    const session = await loadCloudSession(force);
-    if (!session || !cloud || session.account.userId !== cloud.account.userId || session.deviceId !== cloud.deviceId) throw new CloudSessionExpired();
-    if (session.car.accessToken === cloud.car.accessToken && client) return client;
+    if (!cloud) throw new CloudSessionExpired();
+    const session = await loadCloudSession(force, undefined, cloud.car.accessToken, cloud);
+    if (!session) throw new CloudSessionExpired();
+    if (client && sameCloudCredentials(session, cloud)) return client;
     setCloud(current => current === cloud ? session : current);
     return cloudClient(session);
   }
@@ -707,7 +712,7 @@ function useModel(widgetControl: boolean) {
     },
     controlStateReady: cloudState.isSuccess,
     tireRange, tireAlerts, setTireRange: (range: typeof tireRange) => setTireRanges(all => ({ ...all, [tireRangeKey]: range })),
-    controlClient, showControlState, showConfirmedControl, refreshChargePlan, expireCloud: () => setCloudExpired(true),
+    readCloudVehicle, controlClient, showControlState, showConfirmedControl, refreshChargePlan, expireCloud: () => setCloudExpired(true),
     refreshVehicles, vehiclesLoading: cloudVehicles.isFetching, vehiclesError: cloudVehicles.isError, clearLocal, chooseMode, logout,
     rename: (model: Vehicle, name: string) => {
       const key = preferenceKeyFor(model);
