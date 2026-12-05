@@ -158,7 +158,8 @@ export function AboutSheet({ close }: { close: () => void }) {
   const status = result.status === 'unavailable' ? '暂时无法查询发布版本，可按访问检测结果选择下载入口。' : result.status !== 'ready' ? '' :
     !latest ? '发布源暂无 ' + packageFormats[platform] + ' 安装包。' :
     isNew(latest) ? '发现新版本 ' + latest.tag + (latest.prerelease ? ' · 预发布' : '') : '当前已是最新版本。';
-  return <Sheet className="about-sheet" title="关于 LeapMore" sub={'当前版本 v' + __LEAPMORE_VERSION__} close={close} showClose>
+  const versionLabel = '当前版本 v' + __LEAPMORE_VERSION__ + (__LEAPMORE_COMMIT__ ? ' · ' + __LEAPMORE_COMMIT__ : '');
+  return <Sheet className="about-sheet" title="关于 LeapMore" sub={versionLabel} close={close} showClose>
     <div className="about-update-actions"><button className="btn secondary" onClick={() => void check()} disabled={checking}>{checking ? '正在检查…' : '检查更新'}</button>
       {installer && <UpdateLink link={installer} open={open} status={access[installer.url]} />}</div>
     {status && <p role="status">{status}</p>}
