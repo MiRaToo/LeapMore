@@ -6,6 +6,8 @@ import { App as NativeApp } from '@capacitor/app';
 import { Capacitor, type PluginListenerHandle } from '@capacitor/core';
 import { Link } from 'react-router-dom';
 import { nativeSettings } from '../platform/settings';
+import { visibleBackLink } from './useSwipeBack';
+import { useSheetSwipe } from './useSheetSwipe';
 import { Icon } from './Icon';
 import type { IconName } from './Icon';
 
@@ -24,21 +26,13 @@ export function BackLink({ to, className = 'iconbtn', size = 18 }: { to: string;
 export function useIosEdgeBack() {
   useEffect(() => {
     if (Capacitor.getPlatform() !== 'ios') return;
-    const backLink = () => {
-      if (document.hidden || document.querySelector('dialog[open]')) return;
-      const links = Array.from(document.querySelectorAll<HTMLAnchorElement>('a[data-page-back]')).filter(link =>
-        !link.closest('[hidden], [inert], [aria-hidden="true"]') && link.getClientRects().length > 0
-        && getComputedStyle(link).visibility === 'visible');
-      return links.length === 1 ? links[0] : undefined;
-    };
     let enabled: boolean | undefined;
     const sync = () => {
-      const next = !!backLink();
+      const next = !!visibleBackLink();
       if (enabled === next) return;
       enabled = next;
       void nativeSettings.setEdgeBackEnabled({ enabled: next }).catch(() => {});
     };
-    const back = () => backLink()?.click();
     const observer = new MutationObserver(sync);
     observer.observe(document.body, {
       subtree: true, childList: true, attributes: true,
@@ -46,13 +40,11 @@ export function useIosEdgeBack() {
     });
     document.addEventListener('visibilitychange', sync);
     window.addEventListener('resize', sync);
-    window.addEventListener('leapmore:edgeback', back);
     sync();
     return () => {
       observer.disconnect();
       document.removeEventListener('visibilitychange', sync);
       window.removeEventListener('resize', sync);
-      window.removeEventListener('leapmore:edgeback', back);
       if (enabled) void nativeSettings.setEdgeBackEnabled({ enabled: false }).catch(() => {});
     };
   }, []);
@@ -111,12 +103,15 @@ function handleAndroidDialogBack(node: HTMLDialogElement) {
   };
 }
 
-export function Sheet({ title, sub, children, close, showClose, className = '', decorated = true, dismissOnBackdrop = true, state }: {
+export function Sheet({ title, sub, children, close, showClose, className = '', decorated = true, dismissOnBackdrop = true, swipeToClose = true, state }: {
   title: string; sub?: string; children: ReactNode; close?: () => void; showClose?: boolean; className?: string;
-  decorated?: boolean; dismissOnBackdrop?: boolean; state?: string;
+  decorated?: boolean; dismissOnBackdrop?: boolean; swipeToClose?: boolean; state?: string;
 }) {
   const id = useId();
   const dialog = useRef<HTMLDialogElement>(null);
+  const panel = useRef<HTMLElement>(null);
+  const canSwipe = swipeToClose && !!close;
+  const swipe = useSheetSwipe(panel, canSwipe ? close : undefined);
   const pressedBackdrop = useRef(false);
   useLayoutEffect(() => {
     const node = dialog.current!;
@@ -134,8 +129,8 @@ export function Sheet({ title, sub, children, close, showClose, className = '', 
       if (dismissOnBackdrop && e.target === e.currentTarget && (pressedBackdrop.current || e.detail === 0)) close?.();
       pressedBackdrop.current = false;
     }}>
-    <section className={'sheet ' + className} data-step={state}>
-      {decorated && <div className="grabber" />}
+    <section ref={panel} className={'sheet ' + className} data-step={state}>
+      {canSwipe ? <div className="sheet-swipe-handle" aria-hidden="true" {...swipe}><div className="grabber" /></div> : decorated && <div className="grabber" />}
       {showClose && close ? <header className="sheet-heading"><div>
         <h2 id={id}>{title}</h2>{sub && <div className="sub">{sub}</div>}
       </div><button type="button" className="iconbtn" aria-label="关闭" onClick={close}><Icon name="x" size={20} /></button></header> : <>
