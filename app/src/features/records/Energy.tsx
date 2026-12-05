@@ -368,7 +368,7 @@ export function EnergyPage({ active }: { active: boolean }) {
         {displayedWeek && displayedWeek.from !== range.from && <p className="composition-note">{displayedWeek.from} – {displayedWeek.through}</p>}
         {weekNote && <p className="composition-note" role="status">{weekNote}</p>}</div>;
   }
-  return <div className="energy-screen" hidden={!active}><AppBar title="统计" back="/home" action={mileage ? <>
+  return <div className="energy-screen" hidden={!active}><AppBar title="统计" action={mileage ? <>
     {!m.simulated && (useCloud || m.ha.connected) && <button className="appbar-action icon-action" aria-label="刷新统计"
       title="刷新统计" aria-busy={refreshingStats} disabled={refreshingStats} onClick={() => void refreshStats()}><Icon name="refresh" size={18} /></button>}
     <button className="appbar-action icon-action" aria-label={editing ? '完成' : '编辑'}
@@ -390,7 +390,7 @@ export function EnergyPage({ active }: { active: boolean }) {
           <Icon name={installed ? 'check' : 'plus'} size={14} /></button>;
       })}</div>
       </section>}
-      <div className="energy-grid">{cards.map((key, i) => <article key={key} data-energy-card={key}
+      <div className="energy-grid" data-no-tab-swipe={editing || undefined}>{cards.map((key, i) => <article key={key} data-energy-card={key}
         className={'energy-card' + (energyCards[key].size === 'small' ? ' compact-metric' : '') + (editing ? ' editing' : '')}>
         {editing && <><button className="card-del" aria-label={'删除' + editLabel(key)} onClick={() => setCards(cards.filter(item => item !== key))}>×</button>
           <button className="sr-only" disabled={i === 0} onClick={() => move(key, cards[i - 1])}>向上移动{editLabel(key)}</button>

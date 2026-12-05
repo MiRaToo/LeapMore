@@ -32,7 +32,6 @@ import { DetailMetrics, MoreTripMetrics } from './DetailMetrics';
 import { useRecordTemperatures } from './useRecordTemperature';
 import { TripThumbnail } from './TripThumbnail';
 import { ChargeThumbnail } from './ChargeThumbnail';
-import { useRecordSwipe } from './useRecordSwipe';
 import { ExportRecords } from './ExportRecords';
 
 const types = { ac: '交流 · 慢充', dc: '直流 · 快充', mixed: '多种类型', unknown: '类型未知' };
@@ -224,7 +223,6 @@ export function RecordsPage() {
   const kind = tab ? 'charges' : 'trips';
   const tripView = views[kind];
   const selectTab = (i: number) => update({ tab: i === 1 ? 'charges' : 'trips' }, { replace: true });
-  const swipe = useRecordSwipe(tab, selectTab);
   const demoDriving = m.simulated && m.current.driving;
   const demoCharging = m.simulated && m.current.charging === 'charging';
   const { soc, power, range } = m.current;
@@ -284,7 +282,7 @@ export function RecordsPage() {
   if (search.get('tab') === 'cost') return <Navigate to="/energy?section=cost" replace />;
   return <><AppBar title={permitted ?
     <SlidingSelector label="记录类型" options={['行程', '充电']} selected={tab} change={selectTab} /> : '记录'}
-    back="/home" className="records-appbar"
+    className="records-appbar"
     action={<div className="records-actions" role="group" aria-label="记录视图与设置">
       {permitted && <RecordRange kind={tab ? '充电' : '行程'} period={period} select={m.setRecordPeriod} />}
       {permitted && !recent && <button type="button" className="appbar-action icon-action" aria-label={tab ? '充电显示' : '行程显示'}
@@ -293,14 +291,14 @@ export function RecordsPage() {
       </button>}
       <Link className="appbar-action icon-action" to="/records-source" aria-label="记录设置" title="记录设置"><Icon name="climatePresets" size={16} /></Link>
     </div>} />
-    {selectedTrip && <Sheet title="删除行程" dismissOnBackdrop={false} close={() => { if (!deleting) setPendingDelete(undefined); }}>
+    {selectedTrip && <Sheet title="删除行程" dismissOnBackdrop={false} swipeToClose={!deleting} close={() => { if (!deleting) setPendingDelete(undefined); }}>
       <p>{stamp(selectedTrip.startedAt)} · {liveReading(selectedTrip.distanceKm, 'km')}</p>
       <p className="muted">仅从本机的行程列表和导出中移除。Home Assistant 上的行程和轨迹会保留。</p>
       {deleteIssue && <Hint kind="err">{deleteIssue}</Hint>}
       <SheetButtons cancel={() => { if (!deleting) setPendingDelete(undefined); }} action={() => void confirmDelete()}
         label={deleting ? '正在删除…' : '确认删除'} disabled={deleting} danger />
     </Sheet>}
-    <div className="page records-page" {...(permitted ? swipe : {})}>
+    <div className="page records-page">
     {!permitted ? <MileageNotice /> : <>
       {m.source === 'ha' && m.ha.error && <Hint kind="warn">{m.ha.error} <Link to="/ha" className="link">查看连接</Link></Hint>}
       {m.source === 'ha' && !m.ha.vin && <Hint>{m.ha.identifying ? '正在识别 HA 车辆…' : '需要连接 HA 并识别到车辆。'} <Link className="link" to="/ha">设置 HA</Link></Hint>}

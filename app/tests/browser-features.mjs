@@ -306,6 +306,25 @@ try {
   await click('删除', 'dialog button');
   assert.ok(!(await b.run('document.body.innerText')).includes('模拟车位 A'));
   await click('完成');
+  // Favorite address buttons can start a return swipe without activating their action.
+  for (const selector of ['.location-favorites button.row', '.favorite-add']) {
+    const contact = await b.run(`(() => {
+      const button = document.querySelector(${JSON.stringify(selector)});
+      button.scrollIntoView({ block: 'center' });
+      const { left, top, height } = button.getBoundingClientRect();
+      return { x: Math.round(left + 48), y: Math.round(top + height / 2) };
+    })()`);
+    await b.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [contact] });
+    for (const dx of [24, 64, 128]) {
+      await b.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ ...contact, x: contact.x + dx }] });
+    }
+    await b.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await wait(220);
+    assert.equal(await b.run('location.hash'), '#/home', `Favorite address swipe returns to home from ${selector}`);
+    assert.equal(await b.run('!!document.querySelector("dialog[open]")'), false, 'Favorite address swipe does not activate the button');
+    await route('/location');
+    await match(/常用地址/);
+  }
   await route('/records-source');
   await b.click('.source-opt:first-of-type');
   await route('/trips/demo-trip-0');

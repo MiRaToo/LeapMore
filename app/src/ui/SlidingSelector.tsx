@@ -1,9 +1,13 @@
 import { Fragment, useRef, useState } from 'react';
 import type { CSSProperties, PointerEvent, ReactNode } from 'react';
+import { useIosGlassNavigation } from './useIosGlassNavigation';
 
-export function SlidingSelector({ options, optionLabels, selected, change, label, nav, concealed = false }: {
-  options: ReactNode[]; optionLabels?: readonly string[]; selected: number; change: (index: number) => void; label: string; nav?: boolean; concealed?: boolean;
+export function SlidingSelector({ options, optionLabels, selected, change, label, nav, glass, concealed = false, dark = false }: {
+  options: ReactNode[]; optionLabels?: readonly string[]; selected: number; change: (index: number) => void; label: string; nav?: boolean; glass?: boolean; concealed?: boolean;
+  dark?: boolean;
 }) {
+  const rail = useRef<HTMLDivElement>(null);
+  useIosGlassNavigation(rail, !!nav && !!glass && !concealed, dark);
   const pointer = useRef<{ id: number; x: number; y: number; left: number; width: number; dragging: boolean } | null>(null);
   const [preview, setPreview] = useState<number | null>(null);
   const suppress = useRef(false);
@@ -26,7 +30,7 @@ export function SlidingSelector({ options, optionLabels, selected, change, label
     }
     setPreview(clamp((event.clientX - press.left) / press.width - .5));
   }
-  return <div className={(nav ? 'tabbar' : 'record-tabs') + ' sliding-selector' + (concealed ? ' nav-concealed' : '')}
+  return <div ref={rail} className={(nav ? 'tabbar' : 'record-tabs') + ' sliding-selector' + (glass ? ' nav-glass' : '') + (concealed ? ' nav-concealed' : '')}
     role={nav ? 'navigation' : 'tablist'} aria-label={label} aria-hidden={concealed || undefined} data-dragging={preview !== null || undefined}
     style={{ '--selection-count': options.length } as CSSProperties}
     onPointerDown={event => {
@@ -54,7 +58,7 @@ export function SlidingSelector({ options, optionLabels, selected, change, label
       change(index);
       event.currentTarget.querySelectorAll('button')[index]?.focus({ preventScroll: true });
     }}>
-    {nav && <span className="tab-indicator" aria-hidden style={{ transform: 'translateX(' + visual * 100 + '%)' }} />}
+    {nav && <span className="tab-indicator" aria-hidden style={{ transform: `translateX(${preview === null ? `var(--nav-swipe-position, ${visual * 100}%)` : `${visual * 100}%`})` }} />}
     {options.map((text, i) => <Fragment key={i}>
       {!nav && i > 0 && <span className="record-tab-divider" aria-hidden="true">｜</span>}
       <button type="button" className={nav ? 'tab' : undefined} role={nav ? undefined : 'tab'}

@@ -36,7 +36,7 @@ export function ExportRecords({ trips, charges, close, saved }: {
       setIssue('无法保存 CSV，请重试或选择其他保存位置。');
     } finally { setBusy(false); }
   }
-  return <Sheet title="导出记录" close={dismiss} className="record-export-sheet">
+  return <Sheet title="导出记录" close={dismiss} swipeToClose={!busy} className="record-export-sheet">
     <Seg label="导出范围" current={mode} choose={setMode} options={[['all', '全部记录'], ['range', '日期范围']]} disabled={busy} />
     {mode === 'range' && <div className="record-export-dates">
       <label className="tiny muted">开始日期<DatePicker aria-label="开始日期" value={start} max={end || undefined} disabled={busy} onValue={setStart} /></label>

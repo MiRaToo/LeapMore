@@ -21,14 +21,18 @@ import { ControlsProvider } from './features/vehicle/controls';
 import { useModelContext } from './features/context';
 import { SlidingSelector } from './ui/SlidingSelector';
 import { usePageScroll } from './ui/usePageScroll';
+import { useSwipeBack } from './ui/useSwipeBack';
+import { tabSwipeRouteKey, useTabSwipe } from './ui/useTabSwipe';
 import { Icon } from './ui/Icon';
 import { Sheet, SheetButtons, useIosEdgeBack } from './ui/components';
 import { widgetBridge } from './platform/widgets';
 import type { WidgetControlRequest } from './platform/widgets';
 
 const tabs = [
-  ['/home', '车辆', 'navCar'], ['/records', '记录', 'route'], ['/energy', '统计', 'chart'], ['/mine', '我的', 'user'],
+  ['/home', '车辆', 'navCar'], ['/records', '记录', 'route'],
+  ['/energy', '统计', 'chart'], ['/mine', '我的', 'user'],
 ] as const;
+const tabLabels = tabs.map(([, label]) => label);
 const mineRoutes = ['/mine', '/mine/appearance', '/mine/experiments'];
 const watchSize = (callback: () => void) => {
   const list = matchMedia('(max-width: 340px)');
@@ -121,6 +125,7 @@ function Screen() {
   const location = useLocation();
   const navigate = useNavigate();
   const path = location.pathname;
+  const screen = useRef<HTMLDivElement>(null);
   const body = useRef<HTMLDivElement>(null);
   const scrollingPage = path === '/records' ? path + location.search : path;
   const atHome = path === '/home';
@@ -135,6 +140,23 @@ function Screen() {
   const atAppearance = path === '/appearance';
   const diagnosticViewer = path === '/states' && new URLSearchParams(location.search).get('check') === '3d';
   const homeKey = m.booted && !m.expired && m.mode && m.vehicle ? JSON.stringify([m.mode, m.cloudKey, m.vehicle.id]) : '';
+  const hasRecordTabs = m.canSee('mileage');
+  const onCharges = new URLSearchParams(location.search).get('tab') === 'charges';
+  const neighbor = (direction: -1 | 1) => {
+    if (!main) return;
+    if (path === '/records' && hasRecordTabs && (direction === 1 ? !onCharges : onCharges)) {
+      return '/records?tab=' + (direction === 1 ? 'charges' : 'trips');
+    }
+    const next = tabs[tab + direction]?.[0];
+    return next === '/records' && direction === -1 && hasRecordTabs ? '/records?tab=charges' : next;
+  };
+  const tabRoute = tabSwipeRouteKey(path + location.search);
+  const previousPage = neighbor(-1), nextPage = neighbor(1);
+  const navIndex = (route: string | undefined) => tabs.findIndex(([path]) => path === route?.split('?')[0]);
+  const tabSwipe = useTabSwipe(body, tabRoute, JSON.stringify([homeKey, m.theme, m.themeAccent, hasRecordTabs]),
+    [previousPage, nextPage], next => navigate(next, { replace: true }), [tab, navIndex(previousPage), navIndex(nextPage)]);
+  const swipeBack = !main;
+  useSwipeBack(screen, body, path + location.search, JSON.stringify([homeKey, m.theme]), swipeBack);
   const expiredAccount = m.expired ? 'cloud' :
     m.ha.connected && m.ha.expired && (m.mode === 'ha' || m.mode === 'cloud' && m.usesHA) ? 'ha' : null;
   const energyKey = homeKey && (m.mode === 'ha' ? JSON.stringify([homeKey, m.ha.config?.url, m.ha.vin]) : homeKey);
@@ -166,8 +188,8 @@ function Screen() {
     else if (vehicleView || !homeKey) setOpenedVehicle(homeKey);
   }, [vehicleView, homeKey, diagnosticViewer]);
 
-  return <div className={'screen app-screen' + (compact ? ' compact' : '') + (path === '/home' ? ' home-screen bg-sky' : '') + (main ? ' with-nav' : '')}>
-    <div className="view app-view" ref={body} tabIndex={-1} onScroll={atEnergy ? event => {
+  return <div ref={screen} className={'screen app-screen' + (compact ? ' compact' : '') + (path === '/home' ? ' home-screen bg-sky' : '') + (main ? ' with-nav' : '') + (swipeBack ? ' swipe-back-enabled' : '')}>
+    <div className="view app-view" ref={body} tabIndex={-1} {...tabSwipe} onScroll={atEnergy ? event => {
       energyScroll.current = { key: energyKey, top: event.currentTarget.scrollTop };
     } : undefined}>
       <div className={'app-scroll-content' + (atAppearance ? ' appearance-scroll-content' : path === '/climate' ? ' climate-scroll-content' : '')}>
@@ -202,7 +224,7 @@ function Screen() {
         <Route path="/energy" element={null} />
         <Route path="/ha" element={<HAConnect />} />
         <Route path="/ha-mapping" element={<Navigate to="/ha" replace />} />
-        <Route path="/mine" element={<Mine />} />
+        <Route path="/mine" element={<Mine showBack={!main} />} />
         <Route path="/mine/experiments" element={<Experiments />} />
         <Route path="/mine/appearance" element={<AppAppearance />} />
         <Route path="/vehicle-manage" element={<VehicleList manage />} />
@@ -220,8 +242,8 @@ function Screen() {
       {energyKey && (atEnergy || openedEnergy === energyKey) && <EnergyPage key={energyKey} active={atEnergy} />}
       </div>
     </div>
-    {main && <SlidingSelector nav concealed={navigationHidden} label="主导航" selected={tab} change={index => { if (index !== tab) navigate(tabs[index][0]); }}
-      optionLabels={tabs.map(([, label]) => label)} options={tabs.map(([, , icon]) => <Icon name={icon} size={23} />)} />}
+    {main && <SlidingSelector nav glass={Capacitor.getPlatform() === 'ios' && Capacitor.isPluginAvailable('LeapGlassNavigation')} concealed={navigationHidden} label="主导航" selected={tab} change={index => { if (index !== tab) navigate(tabs[index][0], { replace: true }); }}
+      dark={m.colorScheme === 'dark'} optionLabels={tabLabels} options={tabs.map(([, , icon]) => <Icon name={icon} size={23} />)} />}
     {toast && <div className="toast app-toast" role="status">{toast}</div>}
     {m.booted && expiredAccount && <SessionExpiredPrompt key={expiredAccount === 'ha' ? 'ha:' + m.ha.config?.url : 'cloud:' + m.profileScope} account={expiredAccount} />}
   </div>;

@@ -134,7 +134,7 @@ function SurfaceControlSettings({ scope, surface, shortcutsTo }: { scope: string
         disabled={busy || !canEnable} action={() => { setNote(''); if (enabled) void change(false); else setEditing(true); }} />} />
     {shortcutsTo && <Row icon="gear" title="配置快捷方式" to={shortcutsTo} />}
     {!editing && note && <p className="tiny muted" role="status">{note}</p>}
-    {editing && <Sheet title={'开启' + label} close={() => {
+    {editing && <Sheet title={'开启' + label} swipeToClose={!busy} close={() => {
       if (!busy) { setEditing(false); setPin(''); setNote(''); }
     }} showClose>
       <form onSubmit={event => { event.preventDefault(); if (validOperationPin(pin)) void change(true); }}>

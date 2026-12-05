@@ -6,12 +6,15 @@ import react from '@vitejs/plugin-react';
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '');
   const { version, buildNumber } = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8'));
+  const sha = process.env.GITHUB_SHA ?? '';
+  const commit = env.LEAPMORE_SHOW_BUILD_COMMIT === '1' && /^[0-9a-f]{40}$/i.test(sha) ? sha.slice(0, 7) : '';
   const target = env.VITE_HA_DEV_PROXY_ORIGIN?.replace(/\/+$/, '');
   return {
     base: './',
     define: {
       __LEAPMORE_VERSION__: JSON.stringify(version),
       __LEAPMORE_BUILD__: JSON.stringify(String(buildNumber)),
+      __LEAPMORE_COMMIT__: JSON.stringify(commit),
       __LEAPMORE_LOCAL_ASSETS__: JSON.stringify(env.LEAPMORE_LOCAL_CAR_ASSETS === '1'),
       __LEAPMORE_LOCAL_3D__: JSON.stringify(env.LEAPMORE_LOCAL_3D_DEMO === '1'),
     },

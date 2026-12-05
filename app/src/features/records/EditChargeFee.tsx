@@ -29,7 +29,7 @@ export function EditChargeFee({ charge, estimated }: { charge: Charge; estimated
     setError('');
     setDraft(manual?.toFixed(2) ?? '');
   }}><Icon name="edit" size={14} />修改本次电费</button>
-    {draft !== null && <Sheet title="修改本次电费" sub={estimated == null ? '本次暂无自动估算金额' : '自动估算 ¥' + estimated.toFixed(2)} close={close} showClose>
+    {draft !== null && <Sheet title="修改本次电费" sub={estimated == null ? '本次暂无自动估算金额' : '自动估算 ¥' + estimated.toFixed(2)} close={close} swipeToClose={!saving} showClose>
       <form className="charge-fee-form" onSubmit={event => { event.preventDefault(); if (valid) void save(amount); }}>
         <label>本次实付金额<div className="field"><input inputMode="decimal" value={draft} placeholder="0.00"
           aria-label="本次实付金额" aria-invalid={!!normalized && !valid} aria-describedby="charge-fee-hint"
