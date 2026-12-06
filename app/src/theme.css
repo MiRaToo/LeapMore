@@ -177,7 +177,7 @@ html[data-theme="dark"] .iconbtn.glass { background: rgba(255, 255, 255, 0.08); 
 .page.top { padding-top: 6px; }
 
 /* =============== home: sky hero =============== */
-.home { padding-bottom: 108px; }
+.home { padding-bottom: 14px; }
 .hero {
   position: relative; height: 460px; padding: 46px 20px 0; overflow: hidden;
   background: #b9cde8;

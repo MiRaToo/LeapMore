@@ -20,6 +20,7 @@ import { PublishQuickControls, QuickAction, QuickControlSettings } from './featu
 import { VehicleControl } from './features/vehicle/VehicleControl';
 import { ControlsProvider } from './features/vehicle/controls';
 import { useModelContext } from './features/context';
+import { useSetting } from './data/preferences';
 import { SlidingSelector } from './ui/SlidingSelector';
 import { usePageScroll } from './ui/usePageScroll';
 import { useSwipeBack } from './ui/useSwipeBack';
@@ -121,6 +122,7 @@ function SessionExpiredPrompt({ account }: { account: 'cloud' | 'ha' }) {
 function Screen() {
   useIosEdgeBack();
   const m = useModelContext();
+  const [liquidGlass, setLiquidGlass] = useSetting('experimentalLiquidGlass', false);
   const { lockPending } = useCommands();
   const toast = m.toast || (lockPending ? '车门指令已发送，车辆待确认' : '');
   const location = useLocation();
@@ -196,7 +198,8 @@ function Screen() {
     else if (vehicleView || !homeKey) setOpenedVehicle(homeKey);
   }, [vehicleView, homeKey, diagnosticViewer]);
 
-  return <div ref={screen} className={'screen app-screen' + (compact ? ' compact' : '') + (path === '/home' ? ' home-screen bg-sky' : '') + (main ? ' with-nav' : '') + (swipeBack ? ' swipe-back-enabled' : '')}>
+  return <div ref={screen} data-nav-concealed={navigationHidden || undefined}
+    className={'screen app-screen' + (compact ? ' compact' : '') + (path === '/home' ? ' home-screen bg-sky' : '') + (main ? ' with-nav' : '') + (swipeBack ? ' swipe-back-enabled' : '')}>
     <div className="view app-view" ref={body} tabIndex={-1} {...tabSwipe} onScroll={atEnergy ? event => {
       energyScroll.current = { key: energyKey, top: event.currentTarget.scrollTop };
     } : undefined}>
@@ -233,7 +236,7 @@ function Screen() {
         <Route path="/ha" element={<HAConnect />} />
         <Route path="/ha-mapping" element={<Navigate to="/ha" replace />} />
         <Route path="/mine" element={<Mine showBack={!main} />} />
-        <Route path="/mine/experiments" element={<Experiments />} />
+        <Route path="/mine/experiments" element={<Experiments liquidGlass={liquidGlass} setLiquidGlass={setLiquidGlass} />} />
         <Route path="/mine/appearance" element={<AppAppearance />} />
         <Route path="/vehicle-manage" element={<VehicleList manage />} />
         <Route path="/operation-pin" element={<OperationPin />} />
@@ -251,7 +254,7 @@ function Screen() {
       </div>
     </div>
     {recordPreview && createPortal(<RecordsPage previewTab={recordPreview.tab} />, recordPreview.container)}
-    {main && <SlidingSelector nav glass={Capacitor.getPlatform() === 'ios' && Capacitor.isPluginAvailable('LeapGlassNavigation')} concealed={navigationHidden} label="主导航" selected={tab} change={index => { if (index !== tab) navigate(tabs[index][0], { replace: true }); }}
+    {main && <SlidingSelector nav experimentalGlass={liquidGlass} concealed={navigationHidden} label="主导航" selected={tab} change={index => { if (index !== tab) navigate(tabs[index][0], { replace: true }); }}
       dark={m.colorScheme === 'dark'} optionLabels={tabLabels} options={tabs.map(([, , icon]) => <Icon name={icon} size={23} />)} />}
     {toast && <div className="toast app-toast" role="status">{toast}</div>}
     {m.booted && expiredAccount && <SessionExpiredPrompt key={expiredAccount === 'ha' ? 'ha:' + m.ha.config?.url : 'cloud:' + m.profileScope} account={expiredAccount} />}

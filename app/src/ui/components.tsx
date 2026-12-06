@@ -129,8 +129,8 @@ export function Sheet({ title, sub, children, close, showClose, className = '', 
       if (dismissOnBackdrop && e.target === e.currentTarget && (pressedBackdrop.current || e.detail === 0)) close?.();
       pressedBackdrop.current = false;
     }}>
-    <section ref={panel} className={'sheet ' + className} data-step={state}>
-      {canSwipe ? <div className="sheet-swipe-handle" aria-hidden="true" {...swipe}><div className="grabber" /></div> : decorated && <div className="grabber" />}
+    <section ref={panel} className={'sheet ' + className} data-step={state} {...swipe}>
+      {canSwipe ? <div className="sheet-swipe-handle" aria-hidden="true"><div className="grabber" /></div> : decorated && <div className="grabber" />}
       {showClose && close ? <header className="sheet-heading"><div>
         <h2 id={id}>{title}</h2>{sub && <div className="sub">{sub}</div>}
       </div><button type="button" className="iconbtn" aria-label="关闭" onClick={close}><Icon name="x" size={20} /></button></header> : <>

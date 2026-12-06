@@ -9,14 +9,34 @@ final class LeapGlassNavigationPlugin: CAPPlugin, CAPBridgedPlugin {
     let jsName = "LeapGlassNavigation"
     let pluginMethods: [CAPPluginMethod] = [CAPPluginMethod(name: "update", returnType: CAPPluginReturnPromise)]
     private var navigation: GlassNavigationView?
+    private var systemTabBar: SystemGlassTabBar?
 
     @objc func update(_ call: CAPPluginCall) {
         DispatchQueue.main.async {
             guard call.getBool("visible") == true else {
                 self.navigation?.hide()
+                self.systemTabBar?.overlay.isHidden = true
                 call.resolve()
                 return
             }
+            if call.getBool("systemTabBar") == true {
+                self.navigation?.hide()
+                guard let webView = self.bridge?.webView, webView.traitCollection.userInterfaceIdiom == .phone,
+                      let parent = self.bridge?.viewController,
+                      let selected = call.getInt("selected"), (0..<4).contains(selected) else {
+                    self.systemTabBar?.overlay.isHidden = true
+                    call.resolve(["system": false])
+                    return
+                }
+                let tabBar = self.systemTabBar ?? SystemGlassTabBar(parent: parent, webView: webView) { [weak self] index in
+                    self?.notifyListeners("systemTabSelected", data: ["index": index])
+                }
+                self.systemTabBar = tabBar
+                tabBar.update(selected: selected, dark: call.getBool("dark") == true)
+                call.resolve(["system": true])
+                return
+            }
+            self.systemTabBar?.overlay.isHidden = true
             guard let webView = self.bridge?.webView, webView.bounds.width > 0,
                   let x = call.getDouble("x"), let y = call.getDouble("y"),
                   let width = call.getDouble("width"), let height = call.getDouble("height"),
@@ -65,6 +85,62 @@ final class LeapGlassNavigationPlugin: CAPPlugin, CAPBridgedPlugin {
             self.navigation = navigation
             call.resolve()
         }
+    }
+}
+
+@available(iOS 26.0, *)
+@MainActor
+private final class SystemGlassTabBar: NSObject, UITabBarControllerDelegate {
+    let overlay = TabBarOverlay()
+    private let controller = UITabBarController()
+    private let onSelect: (Int) -> Void
+
+    init(parent: UIViewController, webView: WKWebView, onSelect: @escaping (Int) -> Void) {
+        self.onSelect = onSelect
+        super.init()
+        controller.viewControllers = [
+            ("车辆", "car"), ("记录", "list.bullet.rectangle"),
+            ("统计", "chart.bar"), ("我的", "person.crop.circle"),
+        ].map { title, symbol in
+            let page = UIViewController()
+            page.view.backgroundColor = .clear
+            page.tabBarItem = UITabBarItem(title: title, image: UIImage(systemName: symbol), selectedImage: nil)
+            return page
+        }
+        controller.delegate = self
+        parent.addChild(controller)
+        overlay.frame = webView.bounds
+        overlay.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        overlay.tabBar = controller.tabBar
+        controller.view.backgroundColor = .clear
+        controller.view.frame = overlay.bounds
+        controller.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        overlay.addSubview(controller.view)
+        webView.addSubview(overlay)
+        controller.didMove(toParent: parent)
+    }
+
+    func update(selected: Int, dark: Bool) {
+        controller.overrideUserInterfaceStyle = dark ? .dark : .light
+        if controller.selectedIndex != selected {
+            controller.selectedIndex = selected
+        }
+        overlay.isHidden = false
+    }
+
+    func tabBarController(_ tabBarController: UITabBarController, didSelect viewController: UIViewController) {
+        onSelect(tabBarController.selectedIndex)
+    }
+}
+
+private final class TabBarOverlay: UIView {
+    weak var tabBar: UITabBar?
+
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        guard let tabBar, !tabBar.isHidden, tabBar.point(inside: tabBar.convert(point, from: self), with: event) else {
+            return nil
+        }
+        return super.hitTest(point, with: event)
     }
 }
 

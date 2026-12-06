@@ -51,7 +51,7 @@ function AppIconSettings() {
   </Section>;
 }
 
-export function Experiments() {
+export function Experiments({ liquidGlass, setLiquidGlass }: { liquidGlass: boolean; setLiquidGlass: (enabled: boolean) => void }) {
   const { autoCheckIn, mode, expired } = useModelContext();
   const note = mode === 'ha' ? '登录零跑账号后可使用自动签到。' : expired ? '请重新登录零跑账号。'
     : !autoCheckIn.available ? '请在手机 App 中使用自动签到。' : mode === 'demo' ? '演示账号模拟每日签到。'
@@ -60,6 +60,9 @@ export function Experiments() {
     <div className="list-card"><Row list icon="calendar" title="自动签到" right={<Switch label="自动签到" checked={autoCheckIn.enabled}
       disabled={!autoCheckIn.enabled && (!autoCheckIn.available || expired)} action={autoCheckIn.toggle} />} /></div>
     <p className="tiny muted" role="status">{autoCheckIn.status ? (mode === 'demo' ? '演示 · ' : '') + autoCheckIn.status : note}</p>
+    <div className="list-card"><Row list icon="spark" title="液态玻璃底栏" right={<Switch label="液态玻璃底栏" checked={liquidGlass}
+      action={() => setLiquidGlass(!liquidGlass)} />} /></div>
+    <p className="tiny muted">iOS 26 iPhone 使用系统透镜；支持背景折射的浏览内核使用跟手折射，否则使用模糊动效。</p>
   </div></>;
 }
 

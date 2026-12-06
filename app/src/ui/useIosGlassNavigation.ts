@@ -1,5 +1,6 @@
 import { Capacitor, registerPlugin } from '@capacitor/core';
-import { useLayoutEffect } from 'react';
+import type { PluginListenerHandle } from '@capacitor/core';
+import { useLayoutEffect, useRef } from 'react';
 import type { RefObject } from 'react';
 
 const name = 'LeapGlassNavigation';
@@ -8,7 +9,9 @@ const bridge = registerPlugin<{
     visible: true; x: number; y: number; width: number; height: number; viewportWidth: number;
     dark: boolean; iconMasks?: string[]; iconFrames: number[]; lensFrame: number[]; focusFrame?: number[];
     selected: number; highlighted: number; moving: boolean; reduceMotion: boolean;
-  }): Promise<void>;
+    systemTabBar: boolean;
+  }): Promise<{ system?: boolean }>;
+  addListener(event: 'systemTabSelected', listener: (data: { index: number }) => void): Promise<PluginListenerHandle>;
 }>(name);
 
 const iconMasks = new Map<string, Promise<string>>();
@@ -38,7 +41,9 @@ function iconMask(svg: SVGSVGElement) {
   return mask;
 }
 
-export function useIosGlassNavigation(navigation: RefObject<HTMLDivElement>, enabled: boolean, dark: boolean) {
+export function useIosGlassNavigation(navigation: RefObject<HTMLDivElement>, enabled: boolean, dark: boolean, change: (index: number) => void, systemTabBar: boolean) {
+  const onChange = useRef(change);
+  useLayoutEffect(() => { onChange.current = change; }, [change]);
   useLayoutEffect(() => {
     const bar = navigation.current;
     const indicator = bar?.querySelector('.tab-indicator');
@@ -58,18 +63,22 @@ export function useIosGlassNavigation(navigation: RefObject<HTMLDivElement>, ena
     let frame = 0, revision = 0;
     let previous = '';
     let active = true, pending = false, visible = false, pageHidden = false;
+    let listener: PluginListenerHandle | undefined;
+    let systemActive = false;
     let masks: string[] | undefined, masksSent = false;
     const hide = () => {
       if (!visible) return;
       visible = false;
+      systemActive = false;
       previous = '';
       revision++;
+      bar.inert = false;
       bar.removeAttribute('data-native-glass');
       void bridge.update({ visible: false }).catch(error => console.warn('无法隐藏 iOS 原生导航栏', error));
     };
     const paint = () => {
       frame = 0;
-      if (!active || !masks) return;
+      if (!active || (systemTabBar ? !listener : !masks)) return;
       if (pageHidden || document.hidden || document.querySelector('dialog[open], ._dialog_overlay')
         || media.some(list => list.matches) || (viewport && viewport.scale !== 1)) {
         hide();
@@ -84,6 +93,9 @@ export function useIosGlassNavigation(navigation: RefObject<HTMLDivElement>, ena
         return;
       }
       if (pending) return;
+      const selected = buttons.findIndex(button => button.getAttribute('aria-current') === 'page');
+      const systemKey = JSON.stringify([selected, dark]);
+      if (systemActive && previous === systemKey) return;
       const relativeFrame = (element: Element) => {
         const bounds = element.getBoundingClientRect();
         return [bounds.left - rect.left, bounds.top - rect.top, bounds.width, bounds.height];
@@ -94,20 +106,31 @@ export function useIosGlassNavigation(navigation: RefObject<HTMLDivElement>, ena
         visible: true as const, x: rect.left - (viewport?.offsetLeft ?? 0), y: top,
         width: rect.width, height: rect.height, viewportWidth: viewport?.width ?? window.innerWidth,
         lensFrame: relativeFrame(indicator), iconFrames: icons.flatMap(relativeFrame),
-        selected: buttons.findIndex(button => button.getAttribute('aria-current') === 'page'),
+        selected,
         highlighted: buttons.findIndex(button => button.dataset.highlighted === 'true'),
         moving: bar.hasAttribute('data-dragging') || screen.classList.contains('tab-swipe-dragging') || lensTraveling,
         reduceMotion: reduceMotion.matches,
-        focusFrame: focused && relativeFrame(focused), dark,
+        focusFrame: focused && relativeFrame(focused), dark, systemTabBar,
       };
-      const key = JSON.stringify(options);
+      const key = systemActive ? systemKey : JSON.stringify(options);
       if (key !== previous) {
         previous = key;
         visible = pending = true;
         const version = revision;
-        void bridge.update({ ...options, iconMasks: masksSent ? undefined : masks }).then(() => {
-          masksSent = true;
-          if (active && version === revision) bar.setAttribute('data-native-glass', '');
+        void bridge.update({ ...options, iconMasks: masksSent ? undefined : masks }).then(result => {
+          if (systemTabBar && result?.system !== true) {
+            active = false;
+            hide();
+            return;
+          }
+          const usingSystem = result?.system === true;
+          if (!usingSystem) masksSent = true;
+          if (active && version === revision) {
+            systemActive = usingSystem;
+            if (usingSystem) previous = systemKey;
+            bar.inert = usingSystem;
+            bar.setAttribute('data-native-glass', '');
+          }
         }).catch(error => {
           console.warn('无法显示 iOS 原生导航栏，保留网页样式', error);
           active = false;
@@ -141,10 +164,20 @@ export function useIosGlassNavigation(navigation: RefObject<HTMLDivElement>, ena
     viewport?.addEventListener('scroll', schedule);
     media.forEach(list => list.addEventListener('change', schedule));
     reduceMotion.addEventListener('change', schedule);
-    void Promise.all(icons.map(iconMask)).then(result => {
-      masks = result;
-      schedule();
-    }).catch(error => console.warn('无法绘制 iOS 原生导航图标，保留网页样式', error));
+    if (systemTabBar) {
+      void bridge.addListener('systemTabSelected', ({ index }) => {
+        if (systemActive && Number.isInteger(index) && index >= 0 && index < buttons.length) onChange.current(index);
+      }).then(handle => {
+        if (!active) return handle.remove();
+        listener = handle;
+        schedule();
+      }).catch(error => console.warn('无法连接系统标签栏，保留网页导航样式', error));
+    } else {
+      void Promise.all(icons.map(iconMask)).then(result => {
+        masks = result;
+        schedule();
+      }).catch(error => console.warn('无法绘制 iOS 原生导航图标，保留网页样式', error));
+    }
     return () => {
       active = false;
       cancelAnimationFrame(frame);
@@ -160,7 +193,8 @@ export function useIosGlassNavigation(navigation: RefObject<HTMLDivElement>, ena
       viewport?.removeEventListener('scroll', schedule);
       media.forEach(list => list.removeEventListener('change', schedule));
       reduceMotion.removeEventListener('change', schedule);
+      void listener?.remove().catch(error => console.warn('无法移除系统标签栏监听', error));
       hide();
     };
-  }, [navigation, enabled, dark]);
+  }, [navigation, enabled, dark, systemTabBar]);
 }
