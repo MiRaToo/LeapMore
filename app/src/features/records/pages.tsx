@@ -209,7 +209,7 @@ function TripListLink({ trip, view, mapStyle, onDelete }: { trip: Trip; view: Tr
   </Link>;
 }
 
-export function RecordsPage() {
+export function RecordsPage({ previewTab }: { previewTab?: 0 | 1 }) {
   const m = useModelContext();
   const [search, update] = useSearchParams();
   const [legacyView] = useState(() => readSetting<TripView>('tripListView', 'thumbnail'));
@@ -219,7 +219,7 @@ export function RecordsPage() {
   const [pendingDelete, setPendingDelete] = useState<{ scope: string; trip: Trip }>();
   const [deleteIssue, setDeleteIssue] = useState('');
   const [deleting, setDeleting] = useState(false);
-  const tab = search.get('tab') === 'charges' ? 1 : 0;
+  const tab = previewTab ?? (search.get('tab') === 'charges' ? 1 : 0);
   const kind = tab ? 'charges' : 'trips';
   const tripView = views[kind];
   const selectTab = (i: number) => update({ tab: i === 1 ? 'charges' : 'trips' }, { replace: true });
@@ -279,7 +279,7 @@ export function RecordsPage() {
       setDeleting(false);
     }
   }
-  if (search.get('tab') === 'cost') return <Navigate to="/energy?section=cost" replace />;
+  if (previewTab === undefined && search.get('tab') === 'cost') return <Navigate to="/energy?section=cost" replace />;
   return <><AppBar title={permitted ?
     <SlidingSelector label="记录类型" options={['行程', '充电']} selected={tab} change={selectTab} /> : '记录'}
     className="records-appbar"

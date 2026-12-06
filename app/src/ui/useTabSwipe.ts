@@ -12,7 +12,8 @@ function swipeDirection(dx: number, dy: number) {
 }
 
 export function useTabSwipe(view: RefObject<HTMLDivElement>, route: string, scope: string, neighbors: readonly [string | undefined, string | undefined], select: (route: string) => void,
-  [selectedTab, previousTab, nextTab]: readonly [number, number, number]) {
+  [selectedTab, previousTab, nextTab]: readonly [number, number, number],
+  mountPreview?: (route: string, container: HTMLElement) => (() => void) | undefined) {
   const start = useRef<{ id: number; x: number; y: number; route: string } | null>(null);
   const suppress = useRef(false);
   const cache = useRef(new Map<string, ReturnType<typeof capturePage>>());
@@ -35,20 +36,26 @@ export function useTabSwipe(view: RefObject<HTMLDivElement>, route: string, scop
       { duration: 180, easing: 'cubic-bezier(.23, 1, .32, 1)', fill: 'forwards' });
     let tracking: { id: number; x: number; y: number; horizontal: boolean } | undefined;
     let preview: HTMLElement | undefined;
+    let livePreview: { route: string; unmount: () => void } | undefined;
     let displacement = 0, previewOffset = 0;
     let animations: Animation[] = [];
     let settling = false;
     let timeout: number | undefined;
     const entry = arrival.current;
     arrival.current = undefined;
+    function removePreview() {
+      livePreview?.unmount();
+      livePreview = undefined;
+      preview?.remove();
+      preview = undefined;
+    }
     function reset() {
       tracking = undefined;
       settling = false;
       window.clearTimeout(timeout);
       animations.forEach(animation => animation.cancel());
       animations = [];
-      preview?.remove();
-      preview = undefined;
+      removePreview();
       displacement = 0;
       viewport.style.removeProperty('translate');
       root!.style.removeProperty('--nav-swipe-position');
@@ -73,15 +80,32 @@ export function useTabSwipe(view: RefObject<HTMLDivElement>, route: string, scop
       const direction = delta < 0 ? 1 : -1, width = viewport.clientWidth;
       const destination = target(direction);
       const saved = destination && cache.current.get(tabSwipeRouteKey(destination));
-      if (preview !== (saved ? saved.page : undefined)) {
-        preview?.remove();
-        preview = saved ? saved.page : undefined;
-        if (preview && saved) {
+      if (!(saved && preview === saved.page) && !(livePreview && livePreview.route === destination)) {
+        removePreview();
+        if (saved) {
+          preview = saved.page;
           root!.append(preview);
           preview.querySelector('.app-view')?.scrollTo(0, saved.scrollTop);
+        } else if (destination && mountPreview) {
+          const content = document.createElement('div');
+          const unmount = mountPreview(destination, content);
+          if (unmount) {
+            const page = root!.cloneNode() as HTMLElement;
+            const scroll = viewport.cloneNode() as HTMLElement;
+            content.className = 'app-scroll-content';
+            scroll.style.removeProperty('translate');
+            scroll.append(content);
+            page.append(scroll);
+            page.inert = true;
+            page.setAttribute('aria-hidden', 'true');
+            page.classList.add('tab-swipe-snapshot');
+            livePreview = { route: destination, unmount };
+            preview = page;
+            root!.append(page);
+          }
         }
       }
-      displacement = saved ? Math.max(-width, Math.min(width, delta)) : Math.sign(delta) * Math.min(56, Math.abs(delta) * .27);
+      displacement = preview ? Math.max(-width, Math.min(width, delta)) : Math.sign(delta) * Math.min(56, Math.abs(delta) * .27);
       viewport.style.translate = `${displacement}px`;
       if (preview) {
         previewOffset = displacement + direction * width;
@@ -195,7 +219,7 @@ export function useTabSwipe(view: RefObject<HTMLDivElement>, route: string, scop
       viewport.removeEventListener('touchend', end);
       viewport.removeEventListener('touchcancel', cancel);
     };
-  }, [view, route, enabled, previous, next, scope, selectedTab, previousTab, nextTab]);
+  }, [view, route, enabled, previous, next, scope, selectedTab, previousTab, nextTab, mountPreview]);
 
   return {
     onPointerDown(event: PointerEvent<HTMLDivElement>) {

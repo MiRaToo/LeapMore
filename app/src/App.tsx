@@ -1,4 +1,5 @@
-import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { createPortal } from 'react-dom';
 import { App as NativeApp } from '@capacitor/app';
 import { Capacitor } from '@capacitor/core';
 import { focusManager } from '@tanstack/react-query';
@@ -153,8 +154,15 @@ function Screen() {
   const tabRoute = tabSwipeRouteKey(path + location.search);
   const previousPage = neighbor(-1), nextPage = neighbor(1);
   const navIndex = (route: string | undefined) => tabs.findIndex(([path]) => path === route?.split('?')[0]);
+  const [recordPreview, setRecordPreview] = useState<{ container: HTMLElement; tab: 0 | 1 }>();
+  const mountRecordPreview = useCallback((route: string, container: HTMLElement) => {
+    if (route !== '/records?tab=trips' && route !== '/records?tab=charges') return;
+    setRecordPreview({ container, tab: route === '/records?tab=charges' ? 1 : 0 });
+    return () => setRecordPreview(current => current?.container === container ? undefined : current);
+  }, []);
   const tabSwipe = useTabSwipe(body, tabRoute, JSON.stringify([homeKey, m.theme, m.themeAccent, hasRecordTabs]),
-    [previousPage, nextPage], next => navigate(next, { replace: true }), [tab, navIndex(previousPage), navIndex(nextPage)]);
+    [previousPage, nextPage], next => navigate(next, { replace: true }), [tab, navIndex(previousPage), navIndex(nextPage)],
+    path === '/records' && hasRecordTabs ? mountRecordPreview : undefined);
   const swipeBack = !main;
   useSwipeBack(screen, body, path + location.search, JSON.stringify([homeKey, m.theme]), swipeBack);
   const expiredAccount = m.expired ? 'cloud' :
@@ -242,6 +250,7 @@ function Screen() {
       {energyKey && (atEnergy || openedEnergy === energyKey) && <EnergyPage key={energyKey} active={atEnergy} />}
       </div>
     </div>
+    {recordPreview && createPortal(<RecordsPage previewTab={recordPreview.tab} />, recordPreview.container)}
     {main && <SlidingSelector nav glass={Capacitor.getPlatform() === 'ios' && Capacitor.isPluginAvailable('LeapGlassNavigation')} concealed={navigationHidden} label="主导航" selected={tab} change={index => { if (index !== tab) navigate(tabs[index][0], { replace: true }); }}
       dark={m.colorScheme === 'dark'} optionLabels={tabLabels} options={tabs.map(([, , icon]) => <Icon name={icon} size={23} />)} />}
     {toast && <div className="toast app-toast" role="status">{toast}</div>}

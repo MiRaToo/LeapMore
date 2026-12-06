@@ -37,6 +37,31 @@ try {
     await wait(250);
     assert.equal(await b.run('location.hash'), '#' + expected, `Root swipe chain: ${direction} to ${expected}`);
   };
+  for (const [source, direction, destination, panel] of [
+    ['charges', 'right', 'trips', 0],
+    ['trips', 'left', 'charges', 1],
+  ]) {
+    await route('/records?tab=' + source);
+    await b.reload();
+    await tabDrag(direction, '/records?tab=' + destination, async () => {
+      assert.equal(await b.run('location.hash'), '#/records?tab=' + source);
+      const [current, preview, selection] = await b.run(`(() => {
+        const root = document.querySelector('.app-screen');
+        const preview = root.querySelector('.tab-swipe-snapshot');
+        return [
+          parseFloat(root.querySelector(':scope > .app-view').style.translate),
+          preview ? parseFloat(preview.style.translate) : null,
+          preview?.querySelector('.record-panel')?.getAttribute('aria-labelledby'),
+        ];
+      })()`);
+      assert.equal(selection, 'record-tab-' + panel, `First ${source}-to-${destination} swipe reveals the destination before release`);
+      assert.equal(current, direction === 'right' ? 206 : -206, 'The current records page travels the full drag distance');
+      assert.equal(Math.abs(current - preview), 390, 'Both pages move together one viewport apart');
+    });
+    assert.equal(await b.run('!!document.querySelector(".tab-swipe-snapshot")'), false, 'A committed records swipe removes the preview');
+  }
+  await b.reload();
+  await route('/home');
   const beforeTabSwipes = await b.run('history.length');
   await tabDrag('right', '/home');
   await tabDrag('left', '/records', async () => {
