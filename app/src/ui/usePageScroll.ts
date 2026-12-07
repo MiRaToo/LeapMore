@@ -21,8 +21,12 @@ export function usePageScroll(ref: RefObject<HTMLDivElement>, page: string, { hi
     function scroll() {
       const top = Math.max(0, viewport!.scrollTop);
       const delta = top - last;
+      const bottom = Math.max(0, viewport!.scrollHeight - viewport!.clientHeight);
+      const clampedToBottom = last > bottom + 1 && top >= bottom - 1;
       last = top;
       if (top < 12) { run = 0; setHidden(false); return; }
+      // Reclaiming the dock space can clamp the scroll position without an upward gesture.
+      if (clampedToBottom) { run = 0; return; }
       if (!delta) return;
       run = Math.sign(run) === Math.sign(delta) ? run + delta : delta;
       if (run > 35 && top > 60) { setHidden(true); run = 0; }

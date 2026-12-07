@@ -33,6 +33,10 @@ cd android
 
 执行 `pnpm package:ios` 生成一个真机侧载包 `ios/build/LeapMore-v<版本>-ios.ipa`。该文件带有临时签名，保留主应用与桌面小组件共享车况所需的 App Group。GitHub Actions 的「iOS IPA」工作流在版本标签或手动运行时提供同一份产物。
 
+iOS、Android、鸿蒙与网页默认使用同一套底部导航样式和图标，不启用平台玻璃效果。
+
+「我的 → 实验功能 → 液态玻璃底栏」默认关闭，开关在当前设备保存，无需重启。开启后，各平台沿用 LeapMore 图标。支持的 iPhone 使用 UIKit 原生透镜。支持 SVG 背景滤镜的 Chromium 内核（含兼容的 Android WebView）会在按压时放大透镜，拖动时随速度拉伸，并折射背景、加入轻微色散。不支持时退回网页模糊效果。内容区横滑在切页确认后同步 iPhone 系统底栏选中项。「行程」和「充电」继续共用「记录」。
+
 使用 SideStore 导入 IPA 时选择「Keep App Extensions」，让主应用和小组件一起重签。安装后打开 LeapMore 同步一次车况，再添加小组件。使用 LiveContainer 可导入同一文件运行主应用，容器内的小组件无法注册到系统桌面。[LiveContainer 官方说明](https://github.com/LiveContainer/livecontainer.github.io/blob/main/docs/faq.md)
 
 ## 鸿蒙

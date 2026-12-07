@@ -1,9 +1,14 @@
 import { Fragment, useRef, useState } from 'react';
 import type { CSSProperties, PointerEvent, ReactNode } from 'react';
+import { useIosGlassNavigation } from './useIosGlassNavigation';
+import { WebGlassRefraction } from './WebGlassRefraction';
 
-export function SlidingSelector({ options, optionLabels, selected, change, label, nav, concealed = false }: {
+export function SlidingSelector({ options, optionLabels, selected, change, label, nav, experimentalGlass = false, concealed = false, dark = false }: {
   options: ReactNode[]; optionLabels?: readonly string[]; selected: number; change: (index: number) => void; label: string; nav?: boolean; concealed?: boolean;
+  dark?: boolean; experimentalGlass?: boolean;
 }) {
+  const rail = useRef<HTMLDivElement>(null);
+  useIosGlassNavigation(rail, !!nav && experimentalGlass && !concealed, dark, change, experimentalGlass);
   const pointer = useRef<{ id: number; x: number; y: number; left: number; width: number; dragging: boolean } | null>(null);
   const [preview, setPreview] = useState<number | null>(null);
   const suppress = useRef(false);
@@ -26,7 +31,7 @@ export function SlidingSelector({ options, optionLabels, selected, change, label
     }
     setPreview(clamp((event.clientX - press.left) / press.width - .5));
   }
-  return <div className={(nav ? 'tabbar' : 'record-tabs') + ' sliding-selector' + (concealed ? ' nav-concealed' : '')}
+  return <div ref={rail} className={(nav ? 'tabbar' : 'record-tabs') + ' sliding-selector' + (experimentalGlass ? ' nav-glass nav-glass-experimental' : '') + (concealed ? ' nav-concealed' : '')}
     role={nav ? 'navigation' : 'tablist'} aria-label={label} aria-hidden={concealed || undefined} data-dragging={preview !== null || undefined}
     style={{ '--selection-count': options.length } as CSSProperties}
     onPointerDown={event => {
@@ -54,7 +59,8 @@ export function SlidingSelector({ options, optionLabels, selected, change, label
       change(index);
       event.currentTarget.querySelectorAll('button')[index]?.focus({ preventScroll: true });
     }}>
-    {nav && <span className="tab-indicator" aria-hidden style={{ transform: 'translateX(' + visual * 100 + '%)' }} />}
+    {nav && experimentalGlass && <WebGlassRefraction bar={rail} dark={dark} />}
+    {nav && <span className="tab-indicator" aria-hidden style={{ transform: `translateX(${preview === null ? `var(--nav-swipe-position, ${visual * 100}%)` : `${visual * 100}%`})` }} />}
     {options.map((text, i) => <Fragment key={i}>
       {!nav && i > 0 && <span className="record-tab-divider" aria-hidden="true">｜</span>}
       <button type="button" className={nav ? 'tab' : undefined} role={nav ? undefined : 'tab'}
@@ -65,6 +71,6 @@ export function SlidingSelector({ options, optionLabels, selected, change, label
       tabIndex={!concealed && (nav || selected === i) ? 0 : -1} onClick={event => {
         if (!suppress.current || event.detail === 0) change(i);
         suppress.current = false;
-      }}>{text}</button></Fragment>)}
+      }}>{text}{experimentalGlass && <span aria-hidden="true">{optionLabels?.[i]}</span>}</button></Fragment>)}
   </div>;
 }

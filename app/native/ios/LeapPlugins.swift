@@ -13,6 +13,9 @@ final class LeapBridgeViewController: CAPBridgeViewController, UIGestureRecogniz
     @available(iOS 26.0, *)
     override var prefersInterfaceOrientationLocked: Bool { true }
 
+    private enum EdgeBackPhase: String { case began, moved, committed, cancelled }
+    private var lastEdgeBackUpdate: TimeInterval = 0
+
     private lazy var edgeBack: UIScreenEdgePanGestureRecognizer = {
         let recognizer = UIScreenEdgePanGestureRecognizer(target: self, action: #selector(handleEdgeBack(_:)))
         recognizer.edges = .left
@@ -31,7 +34,10 @@ final class LeapBridgeViewController: CAPBridgeViewController, UIGestureRecogniz
         bridge?.registerPluginInstance(LeapSettingsPlugin())
         bridge?.registerPluginInstance(LeapCheckInPlugin())
         bridge?.registerPluginInstance(LeapRecorderPlugin())
-        if #available(iOS 26.0, *) { bridge?.registerPluginInstance(LeapTripPlugin()) }
+        if #available(iOS 26.0, *) {
+            bridge?.registerPluginInstance(LeapTripPlugin())
+            bridge?.registerPluginInstance(LeapGlassNavigationPlugin())
+        }
 
         webView?.addGestureRecognizer(edgeBack)
     }
@@ -47,10 +53,34 @@ final class LeapBridgeViewController: CAPBridgeViewController, UIGestureRecogniz
     }
 
     @objc private func handleEdgeBack(_ gesture: UIScreenEdgePanGestureRecognizer) {
-        guard gesture.state == .ended, presentedViewController == nil else { return }
         let translation = gesture.translation(in: gesture.view)
-        guard translation.x >= 72, translation.x > abs(translation.y) else { return }
-        bridge?.triggerWindowJSEvent(eventName: "leapmore:edgeback")
+        let phase: EdgeBackPhase
+        switch gesture.state {
+        case .began:
+            lastEdgeBackUpdate = 0
+            phase = presentedViewController == nil ? .began : .cancelled
+        case .changed:
+            if presentedViewController != nil {
+                phase = .cancelled
+            } else {
+                let now = ProcessInfo.processInfo.systemUptime
+                guard now - lastEdgeBackUpdate >= 1.0 / 60 else { return }
+                lastEdgeBackUpdate = now
+                phase = .moved
+            }
+        case .ended:
+            phase = presentedViewController == nil && translation.x >= 72 && translation.x > abs(translation.y) ? .committed : .cancelled
+        case .cancelled, .failed:
+            phase = .cancelled
+        default:
+            return
+        }
+        let distance = Int(max(0, translation.x).rounded())
+        guard let view = gesture.view, view.bounds.width > 0, view.bounds.height > 0 else { return }
+        let location = gesture.location(in: view)
+        let originX = (location.x - translation.x - view.bounds.minX) / view.bounds.width
+        let originY = (location.y - translation.y - view.bounds.minY) / view.bounds.height
+        bridge?.triggerWindowJSEvent(eventName: "leapmore:edgeback", data: "{\"edgePhase\":\"\(phase.rawValue)\",\"distance\":\(distance),\"originX\":\(originX),\"originY\":\(originY)}")
     }
 }
 

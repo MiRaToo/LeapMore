@@ -27,6 +27,15 @@ button:disabled { cursor: default; }
 .app-screen { --sw: min(100vw, 460px); --sh: var(--app-height); border-radius: 0; width: var(--sw); height: var(--sh); }
 .app-view { outline: none; overscroll-behavior: none; padding-bottom: var(--safe-bottom); }
 .with-nav .app-view { padding-bottom: calc(73px + var(--safe-bottom)); }
+.with-nav[data-nav-concealed] > .app-view { padding-bottom: var(--safe-bottom); }
+.with-nav > .app-view > .app-scroll-content { touch-action: pan-y; touch-action: pan-y pinch-zoom; }
+.swipe-back-snapshot { position: absolute; inset: 0; z-index: 0; pointer-events: none; }
+.swipe-back-previewing > .app-view { position: relative; z-index: 1; background: var(--bg); box-shadow: -6px 0 24px #0003; }
+.tab-swipe-snapshot { position: absolute; inset: 0; z-index: 0; pointer-events: none; }
+.tab-swipe-active > .app-view { position: relative; z-index: 1; }
+.tab-swipe-active:not(.home-screen) > .app-view { background: var(--bg); }
+.sheet-swipe-handle { display: grid; place-items: center; height: 30px; margin: -10px 0 0; touch-action: none; cursor: grab; }
+.sheet-swipe-handle > .grabber { margin: 0; }
 .app-scroll-content {
   --page-rebound: translate 240ms var(--ease-out);
 }
@@ -53,9 +62,81 @@ button:disabled { cursor: default; }
 .app-screen .tabbar { bottom: calc(12px + var(--safe-bottom)); min-height: 56px;
   transition: transform 200ms var(--ease-out), opacity 160ms var(--ease-out); }
 .app-screen .tabbar.nav-concealed { transform: translateY(calc(100% + 16px + var(--safe-bottom))); opacity: 0; pointer-events: none; }
+.app-screen .tabbar[data-native-glass] { opacity: 0; transition-property: transform; }
 @media (prefers-reduced-motion: reduce) { .app-scroll-content { --page-rebound: none; } .app-screen .tabbar { transition: none; } }
 .sliding-selector { touch-action: pan-y; }
 .screen .tab-indicator { transition-timing-function: var(--ease-drawer); }
+.tab-swipe-dragging > .tabbar .tab-indicator { transition: none; }
+.glass-filter-defs, .glass-refraction { position: absolute; pointer-events: none; }
+@media (prefers-reduced-transparency: no-preference) and (prefers-contrast: no-preference) and (forced-colors: none) {
+  .app-screen .tabbar.nav-glass-experimental[data-refracting] {
+    background: none;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+  .tabbar.nav-glass-experimental[data-refracting] {
+    --nav-lens: #ffffff46;
+  }
+  html[data-theme="dark"] .tabbar.nav-glass-experimental[data-refracting] {
+    --nav-lens: #8cabc244;
+  }
+  .tabbar.nav-glass-experimental[data-glass-lifted] .tab-indicator {
+    background: none;
+    box-shadow: none;
+  }
+  /* Scale the lens face without scaling the slot's horizontal translation. */
+  .tabbar.nav-glass-experimental[data-glass-lifted] .tab-indicator::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    scale: var(--glass-scale-x, 1) var(--glass-scale-y, 1);
+    background: #f6fbff22;
+    box-shadow: inset 0 1px 1px #ffffffe0, inset 0 -1px 1px #e1f3ff94, 0 5px 14px #152b4840;
+  }
+  html[data-theme="dark"] .tabbar.nav-glass-experimental[data-glass-lifted] .tab-indicator::before {
+    background: #8cabc21c;
+    box-shadow: inset 0 1px 1px #d6f0ff91, inset 0 -1px 1px #a4d9ff50, 0 5px 14px #0006;
+  }
+}
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more), (forced-colors: active) {
+  .glass-refraction { display: none; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .app-screen .tabbar.nav-glass-experimental:not([data-refracting]) .tab-indicator {
+    transition: transform 240ms var(--ease-drawer), scale 160ms var(--ease-out);
+  }
+  .app-screen .tabbar.nav-glass-experimental:not([data-refracting]):is([data-dragging], :active) .tab-indicator,
+  .app-screen.tab-swipe-dragging > .tabbar.nav-glass-experimental:not([data-refracting]) .tab-indicator {
+    scale: 1.1;
+    transition: scale 120ms var(--ease-out);
+  }
+}
+@supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .tabbar.nav-glass {
+    --nav-glass: linear-gradient(165deg, #ffffffad, #e5edf35e);
+    --nav-lens: linear-gradient(160deg, #fffffff0, #f6fbff70);
+    -webkit-backdrop-filter: blur(18px) saturate(165%);
+    backdrop-filter: blur(18px) saturate(165%);
+    box-shadow: inset 0 1px 1px #fffe, inset 0 -1px 1px #61809a40, 0 6px 22px #152b4830;
+  }
+  html[data-theme="dark"] .tabbar.nav-glass {
+    --nav-glass: linear-gradient(165deg, #354653bf, #11192388);
+    --nav-lens: linear-gradient(160deg, #859caf9e, #62748b48);
+    box-shadow: inset 0 1px 1px #fff5, inset 0 -1px 1px #a8caff33, 0 6px 22px #0006;
+  }
+  .tabbar.nav-glass .tab-indicator {
+    box-shadow: inset 0 1px 1px var(--nav-rim), inset 0 -1px 1px #6684a54d, 0 2px 6px #142b4430;
+  }
+  @media (prefers-reduced-transparency: reduce), (prefers-contrast: more), (forced-colors: active) {
+    .tabbar.nav-glass, html[data-theme] .tabbar.nav-glass {
+      --nav-lens: var(--card-2);
+      background: var(--card);
+      -webkit-backdrop-filter: none;
+      backdrop-filter: none;
+    }
+  }
+}
 .tabbar .tab, .hero-actions .circ { -webkit-tap-highlight-color: transparent; }
 .app-dialog.scrim { position: fixed; inset: 0; margin: 0 auto; border: 0; padding: 0; width: min(100vw, 460px); max-width: none; height: var(--app-height); max-height: none; background: transparent; color: var(--text); }
 .app-dialog:not([open]) { display: none; }
@@ -225,6 +306,7 @@ button.vcard { appearance: none; font: inherit; text-align: left; color: inherit
 .location-summary p { margin: 4px 0 0; }
 .loc-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .location-summary .pill, .location-favorites .row .v { flex: none; white-space: nowrap; }
+.location-favorites { touch-action: pan-y; touch-action: pan-y pinch-zoom; }
 .location-favorites .row .t { overflow-wrap: anywhere; }
 .location-page .hint .link { margin-inline-start: 4px; }
 .favorite-edit-row { min-width: 0; }
@@ -761,7 +843,7 @@ html[data-theme="dark"] { color-scheme: dark; }
 .hold-controls button { flex-direction: column; min-height: 78px; gap: 7px; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
 .prep-add { margin-top: 12px; }
 .app-dialog .prep-editor { display: flex; flex-direction: column; overflow: hidden; }
-.prep-editor > .grabber, .prep-editor > .sheet-heading, .prep-editor > footer { flex: none; }
+.prep-editor > .grabber, .prep-editor > .sheet-swipe-handle, .prep-editor > .sheet-heading, .prep-editor > footer { flex: none; }
 .prep-edit-body { display: grid; gap: 10px; overflow-y: auto; overscroll-behavior: contain; min-height: 0; padding: 1px 1px 6px; }
 .prep-group .cL, .near-page .cL { flex: 1; min-width: 0; color: var(--text); }
 .prep-group .seg button, .near-page .cRow .seg button { min-width: 36px; padding-inline: 6px; }

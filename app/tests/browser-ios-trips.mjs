@@ -41,9 +41,10 @@ function installFixture() {
   }
   const methods = { LeapTrip: ['configure','reading','state','start','stop','batch','ack','clear','pendingShortcut','applyShortcut','addListener','removeListener'], LeapVault: ['get','set','remove'],
     CapacitorHttp: ['request'], LeapWidget: ['configure','update','consumeDemo'], App: ['addListener','removeListener','getLaunchUrl','getInfo'],
-    Browser: ['addListener','removeListener','close'], LeapSettings: ['setEdgeBackEnabled'] };
+    Browser: ['addListener','removeListener','close'], LeapSettings: ['setEdgeBackEnabled'],
+    LeapGlassNavigation: ['update','addListener','removeListener'] };
   window.webkit = { messageHandlers: { bridge: {} } };
-  if (sessionStorage.getItem('older-ios')) delete methods.LeapTrip;
+  if (sessionStorage.getItem('older-ios')) { delete methods.LeapTrip; delete methods.LeapGlassNavigation; }
   const listeners = new Map();
   if (sessionStorage.getItem('android')) {
     window.androidBridge = {};
@@ -54,6 +55,8 @@ function installFixture() {
   const emitNative = (event, payload) => {
     for (const listener of listeners.values()) if (listener.event === event) listener.cb(payload);
   };
+  window.glassNavigationUpdates = [];
+  window.selectSystemTab = index => emitNative('systemTabSelected', { index });
   let shortcut;
   window.requestRecordingShortcut = (index, start) => {
     const car = cars[index];
@@ -85,9 +88,14 @@ function installFixture() {
     PluginHeaders: Object.entries(methods).map(([name, list]) => ({ name, methods: list.map(name => ({ name, rtype: name === 'addListener' ? 'callback' : 'promise' })) })),
     nativeCallback: (plugin, method, opts, cb) => {
       const id = crypto.randomUUID();
-      if (['LeapRecorder','LeapTrip','App'].includes(plugin)) listeners.set(id, { event: opts.eventName, cb });
+      if (['LeapRecorder','LeapTrip','LeapGlassNavigation','App'].includes(plugin)) listeners.set(id, { event: opts.eventName, cb });
       return id;
     }, nativePromise: async (plugin, method, opts) => {
+      if (plugin === 'LeapGlassNavigation') {
+        if (method === 'removeListener') listeners.delete(opts.callbackId);
+        if (method === 'update') window.glassNavigationUpdates.push(opts);
+        return { system: opts.visible && opts.systemTabBar };
+      }
       if (plugin === 'LeapSettings' && method === 'setEdgeBackEnabled') {
         window.edgeBackEnabled = opts.enabled;
         return {};
@@ -217,6 +225,12 @@ async function capture(name) {
   const {data} = await b.send('Page.captureScreenshot',{format:'png',captureBeyondViewport:false});
   await writeFile(join(process.env.LEAP_TRIP_SCREENSHOTS, name+'.png'),Buffer.from(data,'base64'));
 }
+const touch = (type, point) => b.send('Input.dispatchTouchEvent', { type, touchPoints: point ? [point] : [] });
+async function dragFromTitle(distance) {
+  const y = await b.run(`(() => { const title = document.querySelector('.appbar .title').getBoundingClientRect(); return title.top + title.height / 2; })()`);
+  await touch('touchStart', { x: 132, y });
+  for (const fraction of [.25, .5, .75, 1]) await touch('touchMove', { x: 132 + distance * fraction, y });
+}
 try {
   await b.send('Page.addScriptToEvaluateOnNewDocument',{source:'('+ installFixture.toString() +')()'});
   await b.navigate(url+'#/records');
@@ -226,10 +240,92 @@ try {
   await capture('trip-idle');
   const route = async path => { await b.run('location.hash=' + JSON.stringify(path)); };
   await route('/home'); await until(`!!document.querySelector('.hero-tools button[aria-label="刷新"]:not(:disabled)')`);
-  const edgeBack = () => b.run(`window.dispatchEvent(new Event('leapmore:edgeback'))`);
+  assert.equal(await b.run('!!document.querySelector(".tabbar.nav-glass")'), false, 'The iOS native shell uses the shared navigation by default');
+  assert.deepEqual(await b.run('window.glassNavigationUpdates'), [], 'The default navigation does not call the native glass plugin');
+  assert.equal(await b.run('!!document.querySelector("[data-gesture-diagnostics]")'), false, 'The temporary gesture overlay is no longer installed');
+  await route('/mine/experiments');
+  await b.click('[aria-label="液态玻璃底栏"]');
+  await route('/home');
+  await until('!!document.querySelector(".tabbar[data-native-glass]")');
+  const nativeIcons = await b.run('window.glassNavigationUpdates.find(update => update.visible && update.systemTabBar)?.iconMasks');
+  assert.equal(new Set(nativeIcons).size, 4, 'The system tab bar receives a distinct original icon for each tab');
+  assert.ok(nativeIcons.every(icon => icon.startsWith('iVBORw0KGgo')), 'The original icons are encoded as PNG masks');
+  await b.run('window.selectSystemTab(1)');
+  await until('location.hash === "#/records"');
+  await b.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-transparency', value: 'reduce' }] });
+  await until('!!document.querySelector(".tabbar:not([data-native-glass])") && window.glassNavigationUpdates.at(-1)?.visible === false');
+  assert.equal(await b.run('getComputedStyle(document.querySelector(".tabbar")).backdropFilter'), 'none', 'Reduced transparency disables the glass blur');
+  await route('/mine/experiments');
+  await b.click('[aria-label="液态玻璃底栏"]');
+  await b.send('Emulation.setEmulatedMedia', { features: [] });
+  await route('/home');
+  const edge = (edgePhase, distance = 0) => b.run(`window.dispatchEvent(Object.assign(new Event('leapmore:edgeback'), ${JSON.stringify({ edgePhase, distance })}))`);
+  const edgeBack = async () => { await edge('began'); await edge('committed', 145); };
   await until('window.edgeBackEnabled === false');
   await edgeBack();
   assert.equal(await b.run('location.hash'), '#/home', 'Edge back ignores hidden return links');
+  for (const tab of ['/records', '/energy', '/mine']) {
+    await b.click(`.tabbar [aria-label="${{ '/records': '记录', '/energy': '统计', '/mine': '我的' }[tab]}"]`);
+    await until(`location.hash === ${JSON.stringify('#' + tab)}`);
+    await until('window.edgeBackEnabled === false');
+    assert.equal(await b.run(`Array.from(document.querySelectorAll('a[aria-label="返回"]')).some(a => a.getClientRects().length > 0)`), false, 'Root tabs have no page back button');
+  }
+  await until(`!!document.querySelector('a[href="#/mine/appearance"]')`);
+  await b.click('a[href="#/mine/appearance"]');
+  await until('!!document.querySelector(".swipe-back-enabled") && location.hash === "#/mine/appearance"');
+  await dragFromTitle(60);
+  await until(`document.querySelector('.swipe-back-snapshot .appbar .title')?.textContent === '我的'`);
+  assert.match(await b.run(`document.querySelector('.swipe-back-previewing > .app-view').style.transform`), /translateX\([1-9]/, 'Appearance preview follows the finger before navigation');
+  await touch('touchEnd');
+  await until('!document.querySelector(".swipe-back-snapshot")');
+  assert.equal(await b.run('location.hash'), '#/mine/appearance', 'Short swipe rolls back without navigation');
+  await dragFromTitle(145);
+  await touch('touchCancel');
+  await until('!document.querySelector(".swipe-back-snapshot")');
+  assert.equal(await b.run('location.hash'), '#/mine/appearance', 'Cancelled touch never navigates');
+  await dragFromTitle(145);
+  assert.equal(await b.run('location.hash'), '#/mine/appearance');
+  await touch('touchEnd');
+  await until('location.hash === "#/mine" && !document.querySelector(".swipe-back-snapshot")');
+  await until(`!!document.querySelector('a[href="#/mine/experiments"]')`);
+  await b.click('a[href="#/mine/experiments"]');
+  await until('location.hash === "#/mine/experiments" && document.querySelector(".appbar .title")?.textContent === "实验功能"');
+  await dragFromTitle(145);
+  assert.equal(await b.run('!!document.querySelector(".swipe-back-snapshot .settings-page")'), true, 'A secondary page outside the pilot previews its actual back destination');
+  await touch('touchEnd');
+  await until('location.hash === "#/mine" && !document.querySelector(".swipe-back-snapshot")');
+  await b.click('a[href="#/mine/experiments"]');
+  await until('document.querySelector(".appbar .title")?.textContent === "实验功能" && window.edgeBackEnabled === true');
+  await edge('began', 12);
+  await edge('moved', 96);
+  assert.equal(await b.run(`document.querySelector('.swipe-back-previewing > .app-view')?.style.transform`), 'translateX(96px)', 'Native left-edge progress drives the same preview without changing route');
+  assert.equal(await b.run('location.hash'), '#/mine/experiments');
+  await edge('cancelled', 96);
+  await until('!document.querySelector(".swipe-back-snapshot")');
+  assert.equal(await b.run('location.hash'), '#/mine/experiments', 'Native left-edge cancellation rolls back');
+  await edge('began', 12);
+  await edge('moved', 120);
+  await b.run(`window.previewDialog = document.body.appendChild(document.createElement('dialog')); previewDialog.showModal()`);
+  await until('!document.querySelector(".swipe-back-snapshot") && window.edgeBackEnabled === false');
+  await edge('committed', 145);
+  assert.equal(await b.run('location.hash'), '#/mine/experiments', 'A dialog opening during native preview prevents navigation');
+  await b.run('previewDialog.remove()');
+  await until('window.edgeBackEnabled === true');
+  await edgeBack();
+  await until('location.hash === "#/mine" && !document.querySelector(".swipe-back-snapshot")');
+  await route('/home');
+  await until(`!!document.querySelector('.home a[href="#/appearance"]')`);
+  await b.click('.home a[href="#/appearance"]');
+  await until(`!!document.querySelector('.appearance-route:not([hidden]) .appearance-controls h2')`);
+  const settingsY = await b.run(`(() => {
+    const r = document.querySelector('.appearance-controls h2').getBoundingClientRect();
+    return r.top + r.height / 2;
+  })()`);
+  await touch('touchStart', { x: 60, y: settingsY });
+  for (const x of [95, 130, 165, 205]) await touch('touchMove', { x, y: settingsY });
+  assert.equal(await b.run('!!document.querySelector(".swipe-back-snapshot .home")'), true, 'The vehicle appearance settings heading can start an interactive return');
+  await touch('touchEnd');
+  await until('location.hash === "#/home" && !document.querySelector(".swipe-back-snapshot")');
   const detailRoute = '/charges/edge-back-fixture';
   const chargeBack = '.appbar a[aria-label="返回"][href="#/records?tab=charges"]';
   await route(detailRoute); await until(`!!document.querySelector('${chargeBack}')`);
@@ -241,6 +337,9 @@ try {
   await until('window.edgeBackEnabled === true');
   await b.run('const edgeBackDialog = document.body.appendChild(document.createElement("dialog")); edgeBackDialog.showModal()');
   await until('window.edgeBackEnabled === false');
+  await dragFromTitle(145);
+  await touch('touchEnd');
+  assert.equal(await b.run('location.hash'), '#' + detailRoute, 'Content swipe leaves an open modal in place');
   await edgeBack();
   assert.equal(await b.run('location.hash'), '#' + detailRoute, 'Edge back leaves an open modal in place');
   assert.equal(await b.run('edgeBackDialog.open'), true);
@@ -251,6 +350,12 @@ try {
   await b.run('edgeBackDialog.remove()');
   await until('window.edgeBackEnabled === true');
   await edgeBack();
+  await until('location.hash === ' + JSON.stringify(buttonDestination));
+  await route(detailRoute);
+  await until(`!!document.querySelector('${chargeBack}')`);
+  await dragFromTitle(145);
+  assert.equal(await b.run('!!document.querySelector(".swipe-back-snapshot")'), false, 'Cold entry does not preview a different page');
+  await touch('touchEnd');
   await until('location.hash === ' + JSON.stringify(buttonDestination));
   await route('/home'); await until(`!!document.querySelector('.hero-tools button[aria-label="刷新"]:not(:disabled)')`);
   await b.run('window.holdTripQuery = true'); await b.click('.hero-tools [aria-label="刷新"]');
@@ -268,6 +373,15 @@ try {
   await route('/records?tab=charges'); await phase('recording');
   await until('document.body.innerText.includes("7.2 kW")');
   await capture('charging-history-recording');
+  const chargeEntry = 'a.trip-row[href^="#/charges/"]';
+  await until(`!!document.querySelector('${chargeEntry}')`);
+  await b.click(chargeEntry);
+  await until('location.hash.startsWith("#/charges/") && !!document.querySelector(".swipe-back-enabled")');
+  await dragFromTitle(145);
+  await until('!!document.querySelector(".swipe-back-snapshot .records-page")');
+  assert.equal(await b.run('location.hash.startsWith("#/charges/")'), true, 'Charge details stay mounted during the charge-list preview');
+  await touch('touchEnd');
+  await until('location.hash === "#/records?tab=charges" && !document.querySelector(".swipe-back-snapshot")');
   await b.run('publishChargeFixture()');
   await until('document.querySelector(".manual-trip-metrics")?.innerText.includes("74.0%")');
   await route('/charging'); await until('document.querySelector(".charging-status")?.innerText.includes("74%")');
@@ -436,5 +550,5 @@ try {
   await b.click('.trip-row'); await until('document.querySelector(".trip-info")?.innerText.includes("14.0")');
   assert.equal(await b.run('location.hash'), detailHash);
   assert.deepEqual(b.errors,[]);
-  console.log('通过：行程与充电同步、在途交接、同车零额外车况请求、换车隔离、停止恢复、中断续录及平台隔离');
+  console.log('通过：一级标签页无返回、内容区与 iOS 左缘跟手和取消、车模设置页普通区域返回、直接打开降级、弹层阻止返回，以及行程和充电回归');
 } finally { await b.close(); }

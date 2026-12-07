@@ -76,7 +76,17 @@ try{
    await page(path);
    if (surfaceRoutes[path]) await sameSurfaces(lightSurface, surfaceRoutes[path]);
  }
- await page('/mine/appearance'); await click('深色'); await page('/records-source');
+ await page('/mine/appearance'); await click('深色'); await page('/home');
+ const mapOverlays = await b.run(`Array.from(document.querySelectorAll('.home .map-card :is(.map-time, .map-pill)'), overlay => {
+   const { backgroundColor, color } = getComputedStyle(overlay);
+   return { label: overlay.textContent, backgroundColor, color };
+ })`);
+ const [mapTime, ...mapButtons] = mapOverlays;
+ assert.deepEqual(mapButtons.map(button => button.label), ['驻车照片', '鸣笛寻车']);
+ for (const { label, ...colors } of mapButtons) {
+   assert.deepEqual(colors, { backgroundColor: mapTime.backgroundColor, color: mapTime.color }, `Dark map button matches the map overlay: ${label}`);
+ }
+ await page('/records-source');
  const [darkSurface] = await cardSurfaces('.sec');
  for (const [path, selector] of Object.entries(surfaceRoutes)) { await page(path); await sameSurfaces(darkSurface, selector); }
  await page('/mine/appearance'); await click('浅色');
