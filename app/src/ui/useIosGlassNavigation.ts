@@ -78,7 +78,7 @@ export function useIosGlassNavigation(navigation: RefObject<HTMLDivElement>, ena
     };
     const paint = () => {
       frame = 0;
-      if (!active || (systemTabBar ? !listener : !masks)) return;
+      if (!active || !masks || (systemTabBar && !listener)) return;
       if (pageHidden || document.hidden || document.querySelector('dialog[open], ._dialog_overlay')
         || media.some(list => list.matches) || (viewport && viewport.scale !== 1)) {
         hide();
@@ -124,7 +124,7 @@ export function useIosGlassNavigation(navigation: RefObject<HTMLDivElement>, ena
             return;
           }
           const usingSystem = result?.system === true;
-          if (!usingSystem) masksSent = true;
+          masksSent = true;
           if (active && version === revision) {
             systemActive = usingSystem;
             if (usingSystem) previous = systemKey;
@@ -172,12 +172,11 @@ export function useIosGlassNavigation(navigation: RefObject<HTMLDivElement>, ena
         listener = handle;
         schedule();
       }).catch(error => console.warn('无法连接系统标签栏，保留网页导航样式', error));
-    } else {
-      void Promise.all(icons.map(iconMask)).then(result => {
-        masks = result;
-        schedule();
-      }).catch(error => console.warn('无法绘制 iOS 原生导航图标，保留网页样式', error));
     }
+    void Promise.all(icons.map(iconMask)).then(result => {
+      masks = result;
+      schedule();
+    }).catch(error => console.warn('无法绘制 iOS 原生导航图标，保留网页样式', error));
     return () => {
       active = false;
       cancelAnimationFrame(frame);

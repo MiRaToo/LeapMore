@@ -144,6 +144,8 @@ function Screen() {
   const diagnosticViewer = path === '/states' && new URLSearchParams(location.search).get('check') === '3d';
   const homeKey = m.booted && !m.expired && m.mode && m.vehicle ? JSON.stringify([m.mode, m.cloudKey, m.vehicle.id]) : '';
   const hasRecordTabs = m.canSee('mileage');
+  const snapshotScope = JSON.stringify([homeKey, m.profileScope, m.theme, m.themeAccent,
+    m.canSee('control'), m.canSee('location'), hasRecordTabs, m.tripScope]);
   const onCharges = new URLSearchParams(location.search).get('tab') === 'charges';
   const neighbor = (direction: -1 | 1) => {
     if (!main) return;
@@ -162,11 +164,11 @@ function Screen() {
     setRecordPreview({ container, tab: route === '/records?tab=charges' ? 1 : 0 });
     return () => setRecordPreview(current => current?.container === container ? undefined : current);
   }, []);
-  const tabSwipe = useTabSwipe(body, tabRoute, JSON.stringify([homeKey, m.theme, m.themeAccent, hasRecordTabs]),
+  const tabSwipe = useTabSwipe(body, tabRoute, snapshotScope,
     [previousPage, nextPage], next => navigate(next, { replace: true }), [tab, navIndex(previousPage), navIndex(nextPage)],
     path === '/records' && hasRecordTabs ? mountRecordPreview : undefined);
   const swipeBack = !main;
-  useSwipeBack(screen, body, path + location.search, JSON.stringify([homeKey, m.theme]), swipeBack);
+  useSwipeBack(screen, body, path + location.search, snapshotScope, swipeBack);
   const expiredAccount = m.expired ? 'cloud' :
     m.ha.connected && m.ha.expired && (m.mode === 'ha' || m.mode === 'cloud' && m.usesHA) ? 'ha' : null;
   const energyKey = homeKey && (m.mode === 'ha' ? JSON.stringify([homeKey, m.ha.config?.url, m.ha.vin]) : homeKey);

@@ -41,7 +41,8 @@ function installFixture() {
   }
   const methods = { LeapTrip: ['configure','reading','state','start','stop','batch','ack','clear','pendingShortcut','applyShortcut','addListener','removeListener'], LeapVault: ['get','set','remove'],
     CapacitorHttp: ['request'], LeapWidget: ['configure','update','consumeDemo'], App: ['addListener','removeListener','getLaunchUrl','getInfo'],
-    Browser: ['addListener','removeListener','close'], LeapSettings: ['setEdgeBackEnabled'], LeapGlassNavigation: ['update'] };
+    Browser: ['addListener','removeListener','close'], LeapSettings: ['setEdgeBackEnabled'],
+    LeapGlassNavigation: ['update','addListener','removeListener'] };
   window.webkit = { messageHandlers: { bridge: {} } };
   if (sessionStorage.getItem('older-ios')) { delete methods.LeapTrip; delete methods.LeapGlassNavigation; }
   const listeners = new Map();
@@ -54,6 +55,8 @@ function installFixture() {
   const emitNative = (event, payload) => {
     for (const listener of listeners.values()) if (listener.event === event) listener.cb(payload);
   };
+  window.glassNavigationUpdates = [];
+  window.selectSystemTab = index => emitNative('systemTabSelected', { index });
   let shortcut;
   window.requestRecordingShortcut = (index, start) => {
     const car = cars[index];
@@ -85,9 +88,14 @@ function installFixture() {
     PluginHeaders: Object.entries(methods).map(([name, list]) => ({ name, methods: list.map(name => ({ name, rtype: name === 'addListener' ? 'callback' : 'promise' })) })),
     nativeCallback: (plugin, method, opts, cb) => {
       const id = crypto.randomUUID();
-      if (['LeapRecorder','LeapTrip','App'].includes(plugin)) listeners.set(id, { event: opts.eventName, cb });
+      if (['LeapRecorder','LeapTrip','LeapGlassNavigation','App'].includes(plugin)) listeners.set(id, { event: opts.eventName, cb });
       return id;
     }, nativePromise: async (plugin, method, opts) => {
+      if (plugin === 'LeapGlassNavigation') {
+        if (method === 'removeListener') listeners.delete(opts.callbackId);
+        if (method === 'update') window.glassNavigationUpdates.push(opts);
+        return { system: opts.visible && opts.systemTabBar };
+      }
       if (plugin === 'LeapSettings' && method === 'setEdgeBackEnabled') {
         window.edgeBackEnabled = opts.enabled;
         return {};
@@ -232,14 +240,25 @@ try {
   await capture('trip-idle');
   const route = async path => { await b.run('location.hash=' + JSON.stringify(path)); };
   await route('/home'); await until(`!!document.querySelector('.hero-tools button[aria-label="刷新"]:not(:disabled)')`);
-  assert.equal(await b.run('!!document.querySelector(".tabbar.nav-glass")'), true, 'The iOS native shell enables the glass navigation theme');
+  assert.equal(await b.run('!!document.querySelector(".tabbar.nav-glass")'), false, 'The iOS native shell uses the shared navigation by default');
+  assert.deepEqual(await b.run('window.glassNavigationUpdates'), [], 'The default navigation does not call the native glass plugin');
   assert.equal(await b.run('!!document.querySelector("[data-gesture-diagnostics]")'), false, 'The temporary gesture overlay is no longer installed');
-  const navBackdrop = () => b.run('getComputedStyle(document.querySelector(".tabbar")).backdropFilter');
-  await b.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-contrast', value: 'less' }] });
-  assert.match(await navBackdrop(), /blur\(/, 'Glass is applied unless the user requests less transparency or high contrast');
+  await route('/mine/experiments');
+  await b.click('[aria-label="液态玻璃底栏"]');
+  await route('/home');
+  await until('!!document.querySelector(".tabbar[data-native-glass]")');
+  const nativeIcons = await b.run('window.glassNavigationUpdates.find(update => update.visible && update.systemTabBar)?.iconMasks');
+  assert.equal(new Set(nativeIcons).size, 4, 'The system tab bar receives a distinct original icon for each tab');
+  assert.ok(nativeIcons.every(icon => icon.startsWith('iVBORw0KGgo')), 'The original icons are encoded as PNG masks');
+  await b.run('window.selectSystemTab(1)');
+  await until('location.hash === "#/records"');
   await b.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-transparency', value: 'reduce' }] });
-  assert.equal(await navBackdrop(), 'none', 'Reduced transparency disables the glass blur');
+  await until('!!document.querySelector(".tabbar:not([data-native-glass])") && window.glassNavigationUpdates.at(-1)?.visible === false');
+  assert.equal(await b.run('getComputedStyle(document.querySelector(".tabbar")).backdropFilter'), 'none', 'Reduced transparency disables the glass blur');
+  await route('/mine/experiments');
+  await b.click('[aria-label="液态玻璃底栏"]');
   await b.send('Emulation.setEmulatedMedia', { features: [] });
+  await route('/home');
   const edge = (edgePhase, distance = 0) => b.run(`window.dispatchEvent(Object.assign(new Event('leapmore:edgeback'), ${JSON.stringify({ edgePhase, distance })}))`);
   const edgeBack = async () => { await edge('began'); await edge('committed', 145); };
   await until('window.edgeBackEnabled === false');

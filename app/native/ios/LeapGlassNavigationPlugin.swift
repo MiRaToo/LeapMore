@@ -28,10 +28,19 @@ final class LeapGlassNavigationPlugin: CAPPlugin, CAPBridgedPlugin {
                     call.resolve(["system": false])
                     return
                 }
-                let tabBar = self.systemTabBar ?? SystemGlassTabBar(parent: parent, webView: webView) { [weak self] index in
-                    self?.notifyListeners("systemTabSelected", data: ["index": index])
+                let tabBar: SystemGlassTabBar
+                if let existing = self.systemTabBar {
+                    tabBar = existing
+                } else {
+                    guard let icons = self.decodedIcons(from: call) else {
+                        call.resolve(["system": false])
+                        return
+                    }
+                    tabBar = SystemGlassTabBar(parent: parent, webView: webView, icons: icons) { [weak self] index in
+                        self?.notifyListeners("systemTabSelected", data: ["index": index])
+                    }
+                    self.systemTabBar = tabBar
                 }
-                self.systemTabBar = tabBar
                 tabBar.update(selected: selected, dark: call.getBool("dark") == true)
                 call.resolve(["system": true])
                 return
@@ -52,9 +61,8 @@ final class LeapGlassNavigationPlugin: CAPPlugin, CAPBridgedPlugin {
                 return
             }
             let navigation = self.navigation ?? GlassNavigationView(glassEffect: UIGlassEffect(style: .regular))
-            if let masks = call.getArray("iconMasks", String.self) {
-                let images = masks.compactMap { mask in Data(base64Encoded: mask).flatMap { UIImage(data: $0) } }
-                guard masks.count == 4, images.count == 4 else {
+            if call.getArray("iconMasks", String.self) != nil {
+                guard let images = self.decodedIcons(from: call) else {
                     self.navigation?.hide()
                     call.reject("无法读取导航图标")
                     return
@@ -86,6 +94,15 @@ final class LeapGlassNavigationPlugin: CAPPlugin, CAPBridgedPlugin {
             call.resolve()
         }
     }
+
+    private func decodedIcons(from call: CAPPluginCall) -> [UIImage]? {
+        guard let masks = call.getArray("iconMasks", String.self), masks.count == 4 else { return nil }
+        let icons = masks.compactMap { mask -> UIImage? in
+            guard let data = Data(base64Encoded: mask), let image = UIImage(data: data, scale: 4) else { return nil }
+            return image.withRenderingMode(.alwaysTemplate)
+        }
+        return icons.count == masks.count ? icons : nil
+    }
 }
 
 @available(iOS 26.0, *)
@@ -95,16 +112,13 @@ private final class SystemGlassTabBar: NSObject, UITabBarControllerDelegate {
     private let controller = UITabBarController()
     private let onSelect: (Int) -> Void
 
-    init(parent: UIViewController, webView: WKWebView, onSelect: @escaping (Int) -> Void) {
+    init(parent: UIViewController, webView: WKWebView, icons: [UIImage], onSelect: @escaping (Int) -> Void) {
         self.onSelect = onSelect
         super.init()
-        controller.viewControllers = [
-            ("车辆", "car"), ("记录", "list.bullet.rectangle"),
-            ("统计", "chart.bar"), ("我的", "person.crop.circle"),
-        ].map { title, symbol in
+        controller.viewControllers = zip(["车辆", "记录", "统计", "我的"], icons).map { title, icon in
             let page = UIViewController()
             page.view.backgroundColor = .clear
-            page.tabBarItem = UITabBarItem(title: title, image: UIImage(systemName: symbol), selectedImage: nil)
+            page.tabBarItem = UITabBarItem(title: title, image: icon, selectedImage: icon)
             return page
         }
         controller.delegate = self
