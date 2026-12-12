@@ -1,49 +1,63 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-view="app">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#f4f6f8" media="(prefers-color-scheme: light)">
-  <meta name="theme-color" content="#0e1114" media="(prefers-color-scheme: dark)">
-  <meta name="description" content="LeapMore 是面向中国大陆零跑车主的开源车辆助手。查看车况、远程控车、记录行程与充电，并同步 Home Assistant 历史记录。">
-  <meta property="og:title" content="LeapMore · 零跑车主的开源助手">
-  <meta property="og:description" content="一个开源免费的第三方零跑车辆助手。探索真实界面，下载 Android、iOS / iPadOS 和鸿蒙安装包。">
-  <meta property="og:image" content="https://miratoo.github.io/LeapMore/assets/app-overview.webp">
-  <title>LeapMore · 零跑车主的开源车辆助手</title>
+  <meta name="theme-color" content="#07080a">
+  <meta name="description" content="探索 LeapMore 开源控车 App 和零跑汽车 Home Assistant 集成。远程控车，记录行程、充电与能耗，体验车辆和家中灯光、空调、音箱的自动联动。">
+  <meta property="og:image:alt" content="LeapMore 开源控车 App 开发版的行程轨迹与充电管理截图">
+  <meta property="og:title" content="LeapMore App 与零跑 HA · 开源控车 App">
+  <meta property="og:description" content="用手机查看车况，让 Home Assistant 串联车辆与智能家居。">
+  <meta property="og:image" content="https://leapmore.mirato66.cloud/assets/leapmore-cover.jpg?v=39ce6ad35a92">
+  <meta property="og:image:width" content="1320">
+  <meta property="og:image:height" content="630">
+  <title>LeapMore App 与零跑 HA · 开源控车 App</title>
   <link rel="icon" type="image/png" href="./assets/app-icon.png">
-  <link rel="stylesheet" href="./style.css?v=header-1">
-  <script src="./app.js?v=downloads-2" defer></script>
+  <link rel="stylesheet" href="./style.css?v=39ce6ad35a92">
+  <script src="./app.js?v=39ce6ad35a92" defer></script>
 </head>
 <body>
   <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
     <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></symbol>
     <symbol id="i-cloud" viewBox="0 0 24 24"><path d="M7 18a4.5 4.5 0 0 1-.4-9A6 6 0 0 1 18 9.5 4 4 0 0 1 17.5 18H7Z"/></symbol>
-    <symbol id="i-play" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m10 8 6 4-6 4z"/></symbol>
     <symbol id="i-github" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M12 .9a11.1 11.1 0 0 0-3.51 21.63c.55.1.76-.24.76-.53v-2.07c-3.09.67-3.74-1.31-3.74-1.31-.51-1.29-1.23-1.63-1.23-1.63-1.01-.69.08-.68.08-.68 1.11.08 1.7 1.14 1.7 1.14.99 1.7 2.6 1.21 3.24.92.1-.72.39-1.21.7-1.49-2.47-.28-5.07-1.24-5.07-5.5 0-1.22.44-2.21 1.15-2.99-.11-.28-.51-1.42.11-2.95 0 0 .94-.3 3.05 1.14a10.6 10.6 0 0 1 5.55 0c2.11-1.44 3.04-1.14 3.04-1.14.62 1.53.22 2.67.11 2.95.72.78 1.15 1.77 1.15 2.99 0 4.27-2.6 5.21-5.09 5.49.41.35.76 1.02.76 2.05V22c0 .3.2.64.77.53A11.1 11.1 0 0 0 12 .9z"/></symbol>
-    <symbol id="i-battery" viewBox="0 0 24 24"><rect x="3" y="8" width="16" height="9" rx="2.5"/><path d="M21 11.5v2"/><path d="M6 11h6"/></symbol>
-    <symbol id="i-temp" viewBox="0 0 24 24"><path d="M9 14.5V5a3 3 0 0 1 6 0v9.5a5 5 0 1 1-6 0Z"/><path d="M12 8v9"/><circle cx="12" cy="18" r="1"/></symbol>
-    <symbol id="i-lock" viewBox="0 0 24 24"><rect x="4.5" y="10.5" width="15" height="10" rx="2.8"/><path d="M7.5 10.5V8a4.5 4.5 0 1 1 9 0v2.5M12 14v3"/></symbol>
-    <symbol id="i-car" viewBox="0 0 24 24"><path d="M4 17h16l-1.4-6.2L16.4 6H7.6L5.4 10.8 4 17Z"/><circle cx="7.5" cy="17.6" r="1.7"/><circle cx="16.5" cy="17.6" r="1.7"/><path d="M5.4 10.8h13.2"/></symbol>
-    <symbol id="i-route" viewBox="0 0 24 24"><circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="18" r="2.5"/><path d="M8.5 6H14a4 4 0 0 1 0 8H9a4 4 0 0 0 0 8h6.5"/></symbol>
-    <symbol id="i-charge" viewBox="0 0 24 24"><path d="M9 3v5M15 3v5M7 8h10v3a5 5 0 0 1-10 0V8ZM12 16v5"/></symbol>
-    <symbol id="i-chart" viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></symbol>
     <symbol id="i-phone" viewBox="0 0 24 24"><rect x="6" y="2" width="12" height="20" rx="3"/><path d="M10 5h4M11 18.5h2"/></symbol>
     <symbol id="i-home" viewBox="0 0 24 24"><path d="m4 11 8-7 8 7"/><path d="M6 10v10h12V10"/></symbol>
-    <symbol id="i-layers" viewBox="0 0 24 24"><path d="m2 8 10-5 10 5-10 5zM3 12l9 5 9-5M3 16l9 5 9-5"/></symbol>
-    <symbol id="i-expand" viewBox="0 0 24 24"><path d="M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5"/></symbol>
     <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
     <symbol id="i-menu" viewBox="0 0 24 24"><path d="M3 7h18M3 16h18"/></symbol>
     <symbol id="i-heart" viewBox="0 0 24 24"><path d="M20.2 4.9a5 5 0 0 0-7.1 0L12 6l-1.1-1.1a5 5 0 0 0-7.1 7.1L12 20l8.2-8a5 5 0 0 0 0-7.1Z"/></symbol>
+    <symbol id="i-play" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.5"/><path d="m10 8.5 5.5 3.5-5.5 3.5z" fill="currentColor" stroke-width="1"/></symbol>
+    <symbol id="i-ha" viewBox="0 0 24 24"><path d="m2.5 11 8-8a2 2 0 0 1 3 0l8 8v9a1 1 0 0 1-1 1h-17a1 1 0 0 1-1-1Z"/><path d="M12 21v-9m-4 2 4 4 4-4"/><circle cx="12" cy="10.5" r="1.2"/><circle cx="7" cy="13" r="1"/><circle cx="17" cy="13" r="1"/></symbol>
+    <symbol id="i-layers" viewBox="0 0 24 24"><path d="m2 8 10-5 10 5-10 5zM3 12l9 5 9-5M3 16l9 5 9-5"/></symbol>
+    <symbol id="i-next" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></symbol>
+    <symbol id="i-out" viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13"/></symbol>
+    <symbol id="i-fan" viewBox="0 0 24 24"><circle cx="12" cy="12" r="2.2"/><path d="M10.1 10.9C5 5 11.8.5 15 2.8c2.5 1.9-1.6 3.9-1.9 7.3m0 0C19 5 23.5 11.8 21.2 15c-1.9 2.5-3.9-1.6-7.3-1.9m0 0C19 19 12.2 23.5 9 21.2c-2.5-1.9 1.6-3.9 1.9-7.3m0 0C5 19 .5 12.2 2.8 9c1.9-2.5 3.9 1.6 7.3 1.9"/></symbol>
+    <symbol id="i-bolt" viewBox="0 0 24 24"><path d="m14 2-11 12h8l-1 8 11-13h-8z"/></symbol>
+    <symbol id="i-light" viewBox="0 0 24 24"><path d="M9 17c0-2.6-4-4.2-4-8a7 7 0 0 1 14 0c0 3.8-4 5.4-4 8zm1 4h4"/></symbol>
+    <symbol id="i-voice" viewBox="0 0 24 24"><path d="M3 10v4m4-8v12m5-15v18m5-15v12m4-8v4"/></symbol>
+    <symbol id="i-replay" viewBox="0 0 24 24"><path d="M3.5 4v6h6M4 10a8.5 8.5 0 1 1 0 5"/></symbol>
+    <symbol id="i-swap" viewBox="0 0 24 24"><path d="M3 8h17l-4-4M21 16H4l4 4"/></symbol>
+    <symbol id="i-route" viewBox="0 0 24 24"><circle cx="6" cy="6" r="3"/><circle cx="18" cy="18" r="3"/><path d="M9 6h8a3 3 0 1 1 0 6H7a3 3 0 1 0 0 6h8"/></symbol>
+    <symbol id="i-bars" viewBox="0 0 24 24"><rect x="3" y="12" width="4" height="9" rx="1.3"/><rect x="10" y="3" width="4" height="18" rx="1.3"/><rect x="17" y="8" width="4" height="13" rx="1.3"/></symbol>
+    <symbol id="i-remote" viewBox="0 0 24 24"><path d="M6 4h12a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3V7a3 3 0 0 1 3-3Z"/><path d="M8 8v4m0 3v1M16 8v1m0 3v4"/><circle cx="8" cy="13" r="1.5"/><circle cx="16" cy="10.5" r="1.5"/></symbol>
+    <symbol id="i-grid" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><path d="M14 17.5h7M17.5 14v7"/></symbol>
+    <symbol id="i-back" viewBox="0 0 24 24"><path d="m14 5-7 7 7 7"/></symbol>
+    <symbol id="i-expand" viewBox="0 0 24 24"><path d="M9 4H4v5m11-5h5v5M9 20H4v-5m11 5h5v-5"/></symbol>
+    <symbol id="i-more" viewBox="0 0 24 24"><path d="M5 12h.1m6.9 0h.1m6.9 0h.1" stroke-width="3.3"/></symbol>
   </svg>
   <a class="skip" href="#main">跳至正文</a>
   <header class="site-head">
     <div class="wrap head-inner">
-      <a class="brand" href="#top" aria-label="LeapMore 首页"><img src="./assets/app-icon.png" width="33" height="33" alt="">LeapMore</a>
-      <nav class="wide-nav" aria-label="主导航"><a href="#features">功能体验</a><a href="#sync">数据同步</a><a href="#download">下载安装</a></nav>
-      <div class="head-actions"><a class="source-link" href="https://github.com/MiRaToo/LeapMore"><svg class="icon"><use href="#i-github"/></svg>GitHub</a>
-        <a class="source-link" href="https://gitcode.com/MiraRato/LeapMore/releases" aria-label="GitCode 镜像发布页"><svg class="icon" aria-hidden="true"><use href="#i-layers"/></svg>GitCode</a>
+      <a class="brand" href="#top" aria-label="LeapMore 首页"><svg viewBox="0 0 36 34" fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="5" aria-hidden="true"><path d="M11 3 3.6 26Q2.5 31 7 31H28"/><path d="M26 3v14m-7-7h14" stroke="var(--accent)"/></svg><span>LeapMore</span></a>
+      <div class="products segmented header-switch" role="group" aria-label="切换产品">
+          <button type="button" data-product="app" aria-pressed="true"><svg class="icon" aria-hidden="true"><use href="#i-phone"/></svg>LeapMore App</button>
+          <button type="button" data-product="ha" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="#i-ha"/></svg>零跑 HA</button>
+        </div>
+      <nav class="wide-nav" aria-label="主导航"><a href="#features">产品功能</a><a href="#automation">车家联动</a><a href="#sync">数据同步</a><a href="#download">下载安装</a></nav>
+      <div class="head-actions">
+        <a class="source-link" data-source href="https://github.com/MiRaToo/LeapMore"><svg class="icon" aria-hidden="true"><use href="#i-github"/></svg>GitHub<svg class="icon" aria-hidden="true"><use href="#i-out"/></svg></a>
         <details class="support-menu">
-          <summary><svg class="icon" aria-hidden="true"><use href="#i-heart"/></svg>赞赏作者</summary>
+          <summary aria-label="赞赏作者"><svg class="icon" aria-hidden="true"><use href="#i-heart"/></svg><span>赞赏作者</span></summary>
           <div class="support-card">
             <figure>
               <img src="./assets/wechat-reward.png" alt="LeapMore 作者的微信赞赏码" width="504" height="504" loading="lazy">
@@ -52,89 +66,134 @@
             <a class="button secondary" href="https://afdian.com/a/mirato">在爱发电支持作者</a>
           </div>
         </details>
-        <a class="head-cta" href="#download">获取 App</a>
-        <details class="mobile-menu"><summary aria-label="导航菜单"><svg class="icon"><use href="#i-menu"/></svg></summary>
+        <details class="mobile-menu">
+          <summary aria-label="导航菜单"><svg class="icon" aria-hidden="true"><use href="#i-menu"/></svg></summary>
           <nav aria-label="移动导航">
-            <a href="#features">功能体验</a>
-            <a href="#sync">数据同步</a>
-            <a href="#download">下载安装</a>
-            <a href="https://github.com/MiRaToo/LeapMore">GitHub</a>
-            <a href="https://gitcode.com/MiraRato/LeapMore/releases">GitCode 镜像发布页</a>
+            <a href="#features">产品功能</a><a href="#automation">车家联动</a><a href="#sync">数据同步</a><a href="#download">下载安装</a>
+            <a class="source-link" data-source href="https://github.com/MiRaToo/LeapMore"><svg class="icon" aria-hidden="true"><use href="#i-github"/></svg>GitHub<svg class="icon" aria-hidden="true"><use href="#i-out"/></svg></a>
+            <a data-mirror href="https://gitcode.com/MiraRato/LeapMore/releases">GitCode 镜像</a>
           </nav>
         </details>
       </div>
     </div>
   </header>
+
   <main id="main">
-    <section class="hero" id="top" aria-labelledby="hero-title">
-      <div class="hero-body wrap">
-        <div class="hero-copy">
-          <h1 id="hero-title">LeapMore</h1>
-          <p class="hero-title">零跑车主的开源助手</p>
-          <p class="hero-description">出发前查看车况，回家后回顾能耗。<br>把每一次行程和充电，记在自己的手机里。</p>
-          <div class="hero-actions">
-            <a class="button primary" href="#download"><svg class="icon"><use href="#i-download"/></svg>下载安装包</a>
-            <a class="button secondary" href="#features"><svg class="icon"><use href="#i-play"/></svg>探索功能</a>
-          </div>
+    <section class="hero" id="top" aria-label="产品介绍">
+      <svg class="aurora" aria-hidden="true" viewBox="0 0 1600 760" preserveAspectRatio="none">
+        <defs>
+          <linearGradient id="silk" gradientUnits="userSpaceOnUse" x1="0" x2="1600">
+            <stop stop-color="var(--tint)"/><stop offset=".18" stop-color="var(--tint)" stop-opacity=".24"/>
+            <stop offset=".46" stop-color="var(--accent)"/><stop offset=".8" stop-color="var(--accent)"/>
+            <stop offset="1" stop-color="var(--tint)"/>
+          </linearGradient>
+        </defs>
+        <g class="strands"></g>
+      </svg>
+      <div class="wrap hero-inner">
+        <div class="hero-copy for-app">
           <!-- release:version -->
           <a class="version" href="https://github.com/MiRaToo/LeapMore/releases/tag/v0.1.11">v0.1.11 正式版 · 版本说明</a>
           <!-- /release:version -->
-        </div>
-        <div class="vehicle-preview" role="group" aria-label="交互式车况演示">
-          <div class="vehicle-head"><strong>我的 C10</strong><span>已驻车</span></div>
-          <div class="vehicle-meta">车况预览 · 演示数据</div>
-          <div class="battery-line" aria-label="剩余电量 42%"><svg class="icon" aria-hidden="true"><use href="#i-battery"/></svg>42%<span aria-hidden="true"></span></div>
-          <div class="callout" data-reading="range" aria-live="polite" aria-atomic="true">
-            <div class="readout"><b id="read-value">195</b><span id="read-unit">km</span></div>
-            <span id="read-label">纯电续航</span>
+          <h1>LeapMore<span>开源控车 App</span></h1>
+          <p>远程控制你的零跑，记录每段行程与充电。<br>接入 Home Assistant，让车和家自动联动。</p>
+          <div class="hero-actions">
+            <a class="button primary" href="#download"><svg class="icon" aria-hidden="true"><use href="#i-download"/></svg>下载 App</a>
+            <a class="button secondary" href="#automation"><svg class="icon" aria-hidden="true"><use href="#i-play"/></svg>体验车家联动</a>
           </div>
-          <picture class="vehicle-scene">
-            <source media="(prefers-color-scheme: dark)" srcset="./assets/c10-night.webp">
-            <img src="./assets/c10-scene.webp" width="1080" height="470" alt="LeapMore 车况演示中的 C10 车模" fetchpriority="high">
-          </picture>
-          <div class="reading-buttons" role="group" aria-label="选择车况演示">
-            <button type="button" data-sensor="range" aria-pressed="true"><span><svg class="icon"><use href="#i-battery"/></svg></span>续航</button>
-            <button type="button" data-sensor="cabin" aria-pressed="false"><span><svg class="icon"><use href="#i-temp"/></svg></span>座舱</button>
-            <button type="button" data-sensor="lock" aria-pressed="false"><span><svg class="icon"><use href="#i-lock"/></svg></span>门锁</button>
+          <div class="platform-note">Android <i></i> iOS / iPadOS <i></i> 鸿蒙</div>
+        </div>
+        <div class="hero-copy for-ha">
+          <a class="version" href="https://github.com/MiRaToo/ha-leapmotor-cn/releases/tag/v0.3.11">v0.3.11 正式版 · 版本说明</a>
+          <h1>零跑 HA<span>Home Assistant 集成</span></h1>
+          <p>用车辆位置、充电状态触发家里的自动化。<br>到家开灯，离家关空调，充好电让音箱提醒你。</p>
+          <div class="hero-actions">
+            <a class="button primary" href="#download"><svg class="icon" aria-hidden="true"><use href="#i-ha"/></svg>安装集成</a>
+            <a class="button secondary" href="#automation"><svg class="icon" aria-hidden="true"><use href="#i-play"/></svg>体验车家联动</a>
+          </div>
+          <div class="platform-note">Marketplace <i></i> HACS <i></i> 手动安装</div>
+        </div>
+
+        <div class="stage">
+          <div class="phones for-app" role="group" aria-label="LeapMore 开发版截图，点按查看功能">
+            <button class="handset trip" data-screen="trips" aria-label="查看行程轨迹与车速曲线" aria-haspopup="dialog">
+              <span class="phone-ui">
+                <img src="./assets/trips.webp?v=39ce6ad35a92" width="780" height="1688" alt="" fetchpriority="high">
+                <video muted playsinline preload="none" aria-hidden="true" data-clip="./assets/trip-replay.mp4"></video>
+              </span>
+            </button>
+            <button class="handset power" data-screen="charging" aria-label="查看充电管理" aria-haspopup="dialog">
+              <span class="phone-ui">
+                <img src="./assets/charging.webp?v=39ce6ad35a92" width="780" height="1688" alt="" fetchpriority="high">
+                <video muted playsinline preload="none" aria-hidden="true" data-clip="./assets/charging-live.mp4"></video>
+              </span>
+            </button>
+          </div>
+          <div class="tablet for-ha" role="group" aria-label="Home Assistant 自动化演示，选择设备查看联动">
+            <div class="tablet-ui">
+              <div class="dash-title"><svg class="icon" aria-hidden="true"><use href="#i-ha"/></svg>Home Assistant<svg class="icon" aria-hidden="true"><use href="#i-more"/></svg></div>
+              <div class="home-hero"><span>我的家</span><small>室内 24°C　·　湿度 56%</small></div>
+              <div class="tiles">
+                <a data-example="arrive" href="#automation"><svg class="icon" aria-hidden="true"><use href="#i-light"/></svg>玄关灯<small>到家开启</small><svg class="icon" aria-hidden="true"><use href="#i-next"/></svg></a>
+                <a data-example="leave" href="#automation"><svg class="icon" aria-hidden="true"><use href="#i-fan"/></svg>客厅空调<small>离家关闭</small><svg class="icon" aria-hidden="true"><use href="#i-next"/></svg></a>
+                <a data-example="charge" href="#automation"><svg class="icon" aria-hidden="true"><use href="#i-voice"/></svg>智能音箱<small>充电完成提醒</small><svg class="icon" aria-hidden="true"><use href="#i-next"/></svg></a>
+              </div>
+            </div>
           </div>
         </div>
       </div>
     </section>
 
-    <section class="section wrap" id="features" aria-labelledby="features-title">
+    <section id="features" class="wrap" aria-label="功能体验">
+      <div class="feature-list" role="group" aria-label="查看功能详情"></div>
+      <noscript><p>在手机上查看车况、行程和充电，或通过<a href="https://github.com/MiRaToo/ha-leapmotor-cn">零跑 HA 集成</a>接入智能家居。请启用 JavaScript 体验交互演示。</p></noscript>
+    </section>
+
+    <section id="automation" class="section wrap" aria-labelledby="automation-title">
       <div class="section-heading">
-        <h2 id="features-title">功能体验</h2>
-        <p>点选下方功能，查看 App 实拍界面。</p>
+        <h2 id="automation-title">车家联动</h2>
+        <a class="text-link" href="https://github.com/MiRaToo/ha-leapmotor-cn/blob/main/docs/geofence.md">自动化配置指南<svg class="icon" aria-hidden="true"><use href="#i-out"/></svg></a>
       </div>
-      <div class="feature-tabs" role="group" aria-label="选择应用功能">
-        <button type="button" data-feature="vehicle" aria-pressed="true"><svg class="icon"><use href="#i-car"/></svg><span class="tab-full">车况与远控</span><span class="tab-short">车况</span></button>
-        <button type="button" data-feature="trips" aria-pressed="false"><svg class="icon"><use href="#i-route"/></svg><span class="tab-full">行程记录</span><span class="tab-short">行程</span></button>
-        <button type="button" data-feature="charges" aria-pressed="false"><svg class="icon"><use href="#i-charge"/></svg><span class="tab-full">充电记录</span><span class="tab-short">充电</span></button>
-        <button type="button" data-feature="statistics" aria-pressed="false"><svg class="icon"><use href="#i-chart"/></svg><span class="tab-full">能耗统计</span><span class="tab-short">能耗</span></button>
-      </div>
-      <div class="feature-stage">
-        <div class="feature-description">
-          <div class="feature-icon" aria-hidden="true"><svg class="icon"><use href="#i-car"/></svg></div>
-          <h3 id="feature-title">出发前，先看一眼车。</h3>
-          <p id="feature-text">电量、续航、胎压和门锁状态集中在首页。驻车时，可按车型和账号权限远程操作车锁、车窗和空调。</p>
-          <div class="screen-options" role="group" aria-label="选择实拍界面"><button type="button" aria-pressed="true" data-screen="vehicle">车况首页</button><button type="button" aria-pressed="false" data-screen="controls">车辆控制</button><button type="button" aria-pressed="false" data-screen="climate">空调与加热</button><button type="button" aria-pressed="false" data-screen="widgets">桌面卡片</button></div>
+      <div class="simulation">
+        <div class="home-image">
+          <img src="./assets/home-off.webp" width="1536" height="1024" loading="lazy" alt="玄关灯、客厅空调、智能音箱与窗外的零跑汽车">
+          <img class="lit" src="./assets/home-on.webp" width="1536" height="1024" loading="lazy" alt="">
+          <span class="device lamp"><svg class="icon" aria-hidden="true"><use href="#i-light"/></svg><span>玄关灯已开</span></span>
+          <span class="device air"><svg class="icon" aria-hidden="true"><use href="#i-fan"/></svg><span>空调已关</span></span>
+          <span class="device speaker"><svg class="icon" aria-hidden="true"><use href="#i-voice"/></svg><span>充电完成</span></span>
         </div>
-        <div class="phone-area">
-          <button class="phone-preview" type="button" aria-label="放大查看车况首页实拍"><img id="phone-image" src="./assets/vehicle.webp" alt="车况首页的 Android 实拍界面" width="720" height="1600" loading="lazy"></button>
-          <button class="zoom" type="button" aria-label="放大当前界面"><svg class="icon"><use href="#i-expand"/></svg></button>
+        <div class="rules">
+          <div class="scenarios segmented" role="group" aria-label="选择自动化示例">
+            <button data-scene="arrive" aria-pressed="true">到家</button>
+            <button data-scene="leave" aria-pressed="false">离家</button>
+            <button data-scene="charge" aria-pressed="false">充电完成</button>
+          </div>
+          <h3 id="scene-title">车刚到家，玄关就亮了</h3>
+          <ol class="steps">
+            <li><span>触发</span><b>车辆进入家的范围</b></li>
+            <li><span>条件</span><button class="condition" aria-pressed="true" title="切换条件，查看联动结果"><b>已经日落</b><svg class="icon" aria-hidden="true"><use href="#i-swap"/></svg></button></li>
+            <li><span>执行</span><b>打开玄关灯</b></li>
+          </ol>
+          <button class="button replay"><svg class="icon" aria-hidden="true"><use href="#i-replay"/></svg>重播联动</button>
+          <span class="visually-hidden" id="scene-status" role="status"></span>
         </div>
       </div>
-      <p class="caption">Android 界面实拍，使用演示数据。可点按手机放大查看。</p>
+      <p class="caption">以上为模拟场景。请先将车辆和家居设备接入 Home Assistant，再创建自动化规则。触发时间取决于车辆上报和云端轮询。</p>
     </section>
 
-    <section class="sync-section" id="sync" aria-labelledby="sync-title">
+    <section class="sync-section section" id="sync" aria-labelledby="sync-title">
       <div class="wrap sync-layout">
-        <div class="sync-intro"><h2 id="sync-title">同步行车日志</h2>
-          <p>手机记录零跑云上报的行程和充电，Home Assistant 补上家里的历史。同一辆车的重叠记录会自动去重，还能按日期导出 CSV。</p>
-          <a class="text-link" href="https://github.com/MiRaToo/ha-leapmotor-cn"><svg class="icon"><use href="#i-home"/></svg>了解 LeapToHA 集成</a>
+        <div class="sync-intro">
+          <div class="pair"><svg class="icon" aria-hidden="true"><use href="#i-phone"/></svg>LeapMore App <span>+</span> <svg class="icon" aria-hidden="true"><use href="#i-ha"/></svg>零跑 HA</div>
+          <h2 id="sync-title">两端记录，一份行车日志</h2>
+          <p>手机暂停采样时，家里持续运行的 HA 仍能记录行程和充电。打开 LeapMore，选择「手机记录 + HA 同步」，就能把同一辆车的历史合在一起，重叠里程只算一次。</p>
+          <details class="setup"><summary>如何连接两端<svg class="icon" aria-hidden="true"><use href="#i-next"/></svg></summary>
+            <p>先在 HA 添加零跑汽车集成，启用历史记录。在 LeapMore「记录」页点右上角的齿轮，选择「HA 同步」或「手机记录 + HA 同步」。填入 HA 服务器地址，登录并授权，返回后 App 会识别车辆并同步记录。</p>
+            <button type="button" class="text-link" data-screen="data-sources" aria-haspopup="dialog">查看设置截图<svg class="icon" aria-hidden="true"><use href="#i-out"/></svg></button>
+          </details>
         </div>
         <div class="sync-demo">
-          <div class="sync-head"><b>记录合并演示</b><span>示例行程</span></div>
+          <div class="sync-head"><b>同一辆车的行程</b><span>合并演示</span></div>
           <div class="sync-options" role="group" aria-label="选择数据源"><button type="button" data-sync="phone" aria-pressed="false">手机</button><button type="button" data-sync="ha" aria-pressed="false">HA</button><button type="button" data-sync="both" aria-pressed="true">手机 + HA</button></div>
           <div class="flow" data-mode="both" aria-hidden="true"><span class="flow-source phone-source"><svg class="icon"><use href="#i-phone"/></svg>手机记录</span><span class="flow-source ha-source"><svg class="icon"><use href="#i-home"/></svg>HA 历史</span>
             <svg class="flow-wires" viewBox="0 0 120 88" preserveAspectRatio="none"><path class="phone-wire" d="M0 18H36C58 18 48 44 70 44H120"/><path class="ha-wire" d="M0 70H36C58 70 48 44 70 44H120"/></svg>
@@ -145,8 +204,20 @@
     </section>
 
     <section class="section wrap install-section" id="download" aria-labelledby="download-title">
-      <div class="install-intro"><h2 id="download-title">下载 LeapMore</h2><p>开源免费，登录自己的零跑账号即可选车。<br>想先逛逛？在 App 登录页选择演示账号。</p><a class="text-link" href="https://github.com/MiRaToo/LeapMore/releases">查看全部发布版本</a></div>
-      <div class="install-box">
+      <div class="install-intro">
+        <h2 id="download-title">下载与安装</h2>
+        <p class="for-app">LeapMore 免费开源。登录零跑账号选车，或点「使用演示账号」先体验。页面截图来自开发版，实际功能以安装版本、车型和账号权限为准。</p>
+        <p class="for-ha">安装零跑汽车 Home Assistant 集成后，建议使用单独的零跑子账号登录，避免影响官方 App 的登录状态。</p>
+        <div class="install-links">
+          <a class="text-link" data-releases href="https://github.com/MiRaToo/LeapMore/releases">全部版本<svg class="icon" aria-hidden="true"><use href="#i-out"/></svg></a>
+          <a class="text-link" data-mirror href="https://gitcode.com/MiraRato/LeapMore/releases">GitCode 镜像<svg class="icon" aria-hidden="true"><use href="#i-out"/></svg></a>
+        </div>
+        <div class="products segmented install-switch" role="group" aria-label="切换产品">
+          <button type="button" data-product="app" aria-pressed="true"><svg class="icon" aria-hidden="true"><use href="#i-phone"/></svg>LeapMore App</button>
+          <button type="button" data-product="ha" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="#i-ha"/></svg>零跑 HA</button>
+        </div>
+      </div>
+      <div class="install-box for-app">
         <div class="platforms" role="group" aria-label="选择安装平台" hidden>
           <button type="button" data-platform="android" aria-controls="download-android" aria-pressed="true">Android</button>
           <button type="button" data-platform="ios" aria-controls="download-ios" aria-pressed="false">iOS / iPadOS</button>
@@ -175,9 +246,58 @@
         <a class="button secondary mirror-download" href="https://pan.quark.cn/s/9e6168a73f21"><svg class="icon" aria-hidden="true"><use href="#i-cloud"/></svg>夸克网盘下载</a>
         <!-- /release:downloads -->
       </div>
+      <div class="install-box for-ha">
+        <h3>安装零跑 HA</h3>
+        <ol>
+          <li>在 Home Assistant 2026.11 及以上版本打开「设置 → Marketplace」，较早版本打开 HACS。</li>
+          <li>搜索 <code>ha-leapmotor-cn</code> 并安装。使用 HACS 时，下载后重启 Home Assistant。</li>
+          <li>进入「设置 → 设备与服务 → 添加集成」，搜索「零跑汽车」，按提示登录。</li>
+        </ol>
+        <a class="button primary" href="https://github.com/MiRaToo/ha-leapmotor-cn/blob/main/docs/SETUP.md">查看接入指南<svg class="icon" aria-hidden="true"><use href="#i-out"/></svg></a>
+        <a class="build-guide" href="https://github.com/MiRaToo/ha-leapmotor-cn#手动安装">手动安装说明</a>
+      </div>
     </section>
   </main>
-  <footer><div class="wrap footer-inner"><div><a class="brand" href="#top"><img src="./assets/app-icon.png" width="29" height="29" alt="">LeapMore</a><p>独立第三方车辆助手，与零跑汽车无隶属关系。</p></div><div class="foot-links"><a href="https://github.com/MiRaToo/LeapMore">GitHub</a><a href="https://github.com/MiRaToo/LeapMore/issues">问题反馈</a><a href="https://github.com/MiRaToo/LeapMore/blob/main/LICENSE">GPL-3.0</a></div></div></footer>
-  <dialog id="viewer" aria-labelledby="viewer-title"><div class="viewer-head"><h2 id="viewer-title">车况首页</h2><button type="button" aria-label="关闭实拍预览" autofocus><svg class="icon"><use href="#i-close"/></svg></button></div><img id="viewer-image" alt="" width="720" height="1600"></dialog>
+  <footer>
+    <div class="wrap footer-inner">
+      <div><a class="brand" href="#top" aria-label="LeapMore 首页"><svg viewBox="0 0 36 34" fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="5" aria-hidden="true"><path d="M11 3 3.6 26Q2.5 31 7 31H28"/><path d="M26 3v14m-7-7h14" stroke="var(--accent)"/></svg><span>LeapMore</span></a><p>第三方开源项目，与零跑汽车无隶属关系。</p></div>
+      <div class="foot-links">
+        <a href="https://github.com/MiRaToo/LeapMore">LeapMore</a><a href="https://github.com/MiRaToo/ha-leapmotor-cn">零跑 HA</a>
+        <a data-issues href="https://github.com/MiRaToo/LeapMore/issues">问题反馈</a>
+        <a data-license href="https://github.com/MiRaToo/LeapMore/blob/main/LICENSE">GPL-3.0</a>
+      </div>
+    </div>
+  </footer>
+
+  <dialog id="viewer" aria-labelledby="viewer-title" aria-describedby="feature-text">
+    <button type="button" class="circle close" aria-label="关闭功能详情" autofocus><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button>
+    <div class="viewer-body">
+      <div class="viewer-copy">
+        <span class="product-name"></span>
+        <h2 id="viewer-title"></h2>
+        <p id="feature-text" aria-live="polite" aria-atomic="true"></p>
+        <div class="screen-options" role="group" aria-label="选择功能截图"></div>
+        <a class="text-link feature-guide">查看文档<svg class="icon" aria-hidden="true"><use href="#i-out"/></svg></a>
+      </div>
+      <figure class="phone-area">
+        <div class="screen-frame" id="screen-frame">
+          <img id="viewer-image" width="780" height="1688" alt="" draggable="false">
+        </div>
+        <figcaption>
+          <button type="button" class="circle" data-step="-1" aria-label="上一张截图"><svg class="icon" aria-hidden="true"><use href="#i-back"/></svg></button>
+          <span class="screen-count"></span>
+          <button type="button" class="circle" data-step="1" aria-label="下一张截图"><svg class="icon" aria-hidden="true"><use href="#i-next"/></svg></button>
+          <button type="button" class="zoom" aria-controls="screen-frame" aria-expanded="false"><svg class="icon" aria-hidden="true"><use href="#i-expand"/></svg><span>放大</span></button>
+          <a class="original" target="_blank" rel="noopener" aria-label="在新标签页查看原图"><span>原图</span><svg class="icon" aria-hidden="true"><use href="#i-out"/></svg></a>
+        </figcaption>
+      </figure>
+      <div class="entity-area">
+        <strong>Home Assistant</strong>
+        <dl></dl>
+        <p>功能示意 · 演示数据</p>
+      </div>
+    </div>
+  </dialog>
+  <div class="visually-hidden" id="feedback" role="status"></div>
 </body>
 </html>
