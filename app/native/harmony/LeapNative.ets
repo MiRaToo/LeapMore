@@ -1,5 +1,5 @@
 import { CapacitorPlugin, PluginCall } from 'harmony-capacitor';
-import { bundleManager, common, ConfigurationConstant } from '@kit.AbilityKit';
+import { abilityAccessCtrl, bundleManager, common, ConfigurationConstant, Permissions } from '@kit.AbilityKit';
 import { util, url } from '@kit.ArkTS';
 import { BusinessError, deviceInfo } from '@kit.BasicServicesKit';
 import { asset } from '@kit.AssetStoreKit';
@@ -9,6 +9,7 @@ import { formBindingData, formProvider } from '@kit.FormKit';
 import { fileIo, picker } from '@kit.CoreFileKit';
 import { userAuth } from '@kit.UserAuthenticationKit';
 import { cryptoFramework } from '@kit.CryptoArchitectureKit';
+import { access } from '@kit.ConnectivityKit';
 
 function reject(call: PluginCall, message: string): void { call.rejectMessage('LEAPMORE', message); }
 const utf8 = new util.TextEncoder();
@@ -19,6 +20,7 @@ interface DiagnosticEnvironment {
   vpn?: boolean; validated?: boolean; networkInfoError?: number;
 }
 interface AppIconStatus { icon: string; canChange: boolean; }
+interface BluetoothStatus { state: string }
 
 export class LeapSettings extends CapacitorPlugin {
   private readonly context: common.UIAbilityContext;
@@ -26,6 +28,7 @@ export class LeapSettings extends CapacitorPlugin {
     super();
     this.context = context;
     this.registerMethod('diagnosticEnvironment', call => { this.diagnosticEnvironment(call); });
+    this.registerMethod('checkBluetooth', call => { this.checkBluetooth(call); });
     this.registerMethod('saveCsv', call => { this.saveText(call); });
     this.registerMethod('saveText', call => { this.saveText(call); });
     this.registerMethod('saveRewardImage', call => {
@@ -46,6 +49,32 @@ export class LeapSettings extends CapacitorPlugin {
     });
     this.registerMethod('getAppIcon', call => { this.getAppIcon(call); });
     this.registerMethod('setAppIcon', call => { this.setAppIcon(call); });
+  }
+
+  private async checkBluetooth(call: PluginCall): Promise<void> {
+    const status: BluetoothStatus = { state: 'unavailable' };
+    try {
+      const permission: Permissions = 'ohos.permission.ACCESS_BLUETOOTH';
+      const manager = abilityAccessCtrl.createAtManager();
+      const app = bundleManager.getBundleInfoForSelfSync(bundleManager.BundleFlag.GET_BUNDLE_INFO_WITH_APPLICATION).appInfo;
+      const granted = abilityAccessCtrl.GrantStatus.PERMISSION_GRANTED;
+      if (manager.checkAccessTokenSync(app.accessTokenId, permission) !== granted) {
+        const result = await manager.requestPermissionsFromUser(this.context, [permission]);
+        if (result.authResults[0] !== granted) {
+          status.state = 'unauthorized';
+          call.resolve(status);
+          return;
+        }
+      }
+      const state = access.getState();
+      if (state === access.BluetoothState.STATE_ON || state === access.BluetoothState.STATE_BLE_ON) status.state = 'ready';
+      else if (state === access.BluetoothState.STATE_OFF) status.state = 'off';
+    } catch (error) {
+      const code = (error as BusinessError).code;
+      if (code === 201) status.state = 'unauthorized';
+      else if (code === 801) status.state = 'unsupported';
+    }
+    call.resolve(status);
   }
 
   private async diagnosticEnvironment(call: PluginCall): Promise<void> {

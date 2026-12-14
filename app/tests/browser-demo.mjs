@@ -26,7 +26,7 @@ const slide=async(selector, maxHeight)=>{
  const box=await b.run(`(() => {const r=document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();return {x:r.left+24,y:r.top+r.height/2,height:r.height};})()`);
  if(maxHeight) assert.ok(box.height<=maxHeight, '记录切换控件高度 '+box.height);
  await b.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:box.x,y:box.y}]});
- await b.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x:box.x+115,y:box.y}]});
+ await b.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x:box.x+(selector.includes('主导航')?70:80),y:box.y}]});
  await b.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
  await wait(240);
 };
@@ -40,18 +40,23 @@ const cardSurfaces = selector => b.run(`Array.from(document.querySelectorAll(${J
 })`);
 const surfaceRoutes = {
   '/control': '.sec', '/charging': '.charging-status', '/location': '.location-card',
-  '/energy': '.energy-card .card', '/records': '.trip-row', '/mine': '.list-card', '/vehicle-manage': '.vcard:not(.selected)',
+  '/energy': '.energy-card .card', '/trips/demo-trip-0': '.record-face', '/charges/demo-charge-0': '.record-face',
 };
 async function sameSurfaces(expected, selector) {
  const surfaces = await cardSurfaces(selector);
  assert.ok(surfaces.length > 0, selector);
- for (const surface of surfaces) assert.deepEqual(surface, expected, selector);
+ for (const surface of surfaces) {
+   assert.deepEqual(surface, expected, selector);
+   assert.equal(surface[2], '0px', selector + ' 应无外框');
+   assert.doesNotMatch(surface[3], / 0px 0px 0px [1-9]/, selector + ' 不应用扩散阴影模拟描边');
+   assert.match(surface[3], / 0px 7px 18px -3px/, selector + ' 应使用原型的微悬浮阴影');
+ }
 }
 try{
  await b.send('Storage.clearDataForOrigin', { origin: new URL(url).origin, storageTypes: 'local_storage,indexeddb' });
  await b.navigate(url);
  await b.send('Page.bringToFront');
- await wait(800);
+ for (let attempt=0; attempt<80 && !(await b.run('document.body.innerText.includes("欢迎使用 LeapMore")')); attempt++) await wait(100);
  assert.match(await b.run('document.body.innerText'),/欢迎使用 LeapMore/);
  await click('我知道了');
  await click('使用演示账号');
@@ -59,16 +64,17 @@ try{
  assert.match(await b.run('document.body.innerText'),/我的 C10/);
  assert.deepEqual(await b.run(`Array.from(document.querySelectorAll('.tabbar .tab'), button =>
    [button.textContent, button.getAttribute('aria-label'), !!button.querySelector('svg'), button.offsetHeight >= 44])`),
- [['', '车辆', true, true], ['', '记录', true, true], ['', '统计', true, true], ['', '我的', true, true]]);
- assert.deepEqual(await b.run(`Array.from(document.querySelectorAll('.home-entries .entry'), card => card.textContent)`),
+ ['车辆', '记录', '统计', '我的'].map(label => [label, label, true, true]));
+ assert.deepEqual(await b.run(`Array.from(document.querySelectorAll('.home-entries.card > .entry'), entry => entry.textContent)`),
  ['充电', '胎压', '控制', '外观']);
- assert.equal(await b.run(`new Set(Array.from(document.querySelectorAll('.home-entries .entry'), card => {
-   const style = getComputedStyle(card);
-   return [card.offsetHeight, style.borderWidth, style.borderRadius, style.backgroundColor, style.boxShadow].join(',');
- })).size`),1);
+ assert.deepEqual(await b.run(`Array.from(document.querySelectorAll('.home-entries > .entry'), entry => {
+   const i = getComputedStyle(entry, '::before');
+   return [entry.offsetHeight >= 44, i.content !== 'none' && i.width === '1px' && parseFloat(i.height) < entry.offsetHeight];
+ })`), Array(4).fill([true,false]));
  const shot=async(name)=>{if (!process.env.LEAPMORE_SCREENSHOT_DIR) return; const s=await b.send('Page.captureScreenshot',{format:'png',fromSurface:true});await writeFile(join(process.env.LEAPMORE_SCREENSHOT_DIR,'leapmore-'+name+'.png'), Buffer.from(s.data,'base64'));};
  await shot('home-320');
- assert.ok((await cardSurfaces('.home-cards > .grid2 > .card, .home-entries > .entry')).every(surface => surface[1] === '12px'));
+ assert.ok((await cardSurfaces('.home-cards > .grid2 > .card')).every(surface => surface[1] === '23px' && surface[2] === '0px' && / 0px 7px 18px -3px/.test(surface[3])));
+ assert.doesNotMatch(await b.run("document.querySelector('.temp-main').textContent + document.querySelector('.temp-target').textContent"), /\.0℃/);
  await page('/records-source');
  const [lightSurface] = await cardSurfaces('.sec');
  await b.click('.source-opt:first-of-type');
@@ -77,24 +83,24 @@ try{
    if (surfaceRoutes[path]) await sameSurfaces(lightSurface, surfaceRoutes[path]);
  }
  await page('/mine/appearance'); await click('深色'); await page('/home');
- const mapOverlays = await b.run(`Array.from(document.querySelectorAll('.home .map-card :is(.map-time, .map-pill)'), overlay => {
-   const { backgroundColor, color } = getComputedStyle(overlay);
-   return { label: overlay.textContent, backgroundColor, color };
+ const mapButtons = await b.run(`Array.from(document.querySelectorAll('.home .map-card .map-pill'), button => {
+   const { backgroundColor, color } = getComputedStyle(button.firstElementChild);
+   return [button.ariaLabel, button.textContent.trim(), backgroundColor, color];
  })`);
- const [mapTime, ...mapButtons] = mapOverlays;
- assert.deepEqual(mapButtons.map(button => button.label), ['驻车照片', '鸣笛寻车']);
- for (const { label, ...colors } of mapButtons) {
-   assert.deepEqual(colors, { backgroundColor: mapTime.backgroundColor, color: mapTime.color }, `Dark map button matches the map overlay: ${label}`);
- }
+ assert.deepEqual(mapButtons.map(button => button.slice(0, 2)), [['驻车照片','照片'],['鸣笛寻车','寻车']]);
+ assert.deepEqual(mapButtons[0].slice(2), mapButtons[1].slice(2));
+ assert.notEqual(mapButtons[0][2], 'rgba(0, 0, 0, 0)');
  await page('/records-source');
  const [darkSurface] = await cardSurfaces('.sec');
  for (const [path, selector] of Object.entries(surfaceRoutes)) { await page(path); await sameSurfaces(darkSurface, selector); }
  await page('/mine/appearance'); await click('浅色');
  await page('/location');
- assert.equal(await b.run('document.querySelector(".location-map").getBoundingClientRect().height'),300);
+ const mapRatio = await b.run('(() => {const box = document.querySelector(".location-map").getBoundingClientRect(); return box.width / box.height})()');
+ assert.ok(Math.abs(mapRatio - 1.58) < .01, '车辆位置地图随屏幕等比缩放');
  assert.equal(await b.run('document.querySelector(".appbar .title").textContent'),'车辆位置');
  const navigationWidths = await b.run('Array.from(document.querySelectorAll(".loc-actions .btn"), el => el.getBoundingClientRect().width)');
- assert.equal(navigationWidths[0],navigationWidths[1]);
+ assert.equal(navigationWidths.length, 3);
+ assert.ok(Math.max(...navigationWidths) - Math.min(...navigationWidths) < 1);
  await b.click('.location-map [aria-label="地图设置"]');
  assert.equal(await b.run('document.querySelector(".location-map .amap-style").textContent.trim()'),'底图跟随');
  for (const label of ['日间', '卫星', '深色', '跟随']) {
@@ -114,37 +120,62 @@ try{
  await b.send('Emulation.setEmulatedMedia',{features:[]});
  await page('/records');
  assert.deepEqual(await b.run('[...document.querySelectorAll(".records-actions button,.records-actions a")].map(el=>el.ariaLabel)'),
-   ['行程时间范围，本月','行程显示','记录设置']);
+   ['刷新记录','行程时间范围，本周','记录设置']);
  assert.ok(await b.run('document.querySelector(".appbar .record-tabs") && [...document.querySelectorAll(".records-actions .icon-action")].every(el=>!el.textContent.trim())'));
  assert.doesNotMatch(await b.run('document.body.innerText'),/记录说明/);
- await page('/charging');
+ const openCharging = async () => {
+   await page('/charging');
+   for (let i = 0; i < 50 && !await b.run('!!document.querySelector(".charging-settings .charge-schedule-edit:enabled")'); i++) await wait(100);
+ };
+ await openCharging();
+ const scheduleSwitch = name => '.charge-options [role=switch][aria-label=启用' + name + ']';
+ const scheduleState = name => b.run(`document.querySelector(${JSON.stringify(scheduleSwitch(name))})?.ariaChecked`);
+ const toggleSchedule = async (name, enabled) => {
+   assert.equal(await scheduleState(name), String(!enabled));
+   await b.click(scheduleSwitch(name));
+   assert.match(await b.run('document.querySelector("dialog[open] .confirm-sheet h2")?.textContent ?? ""'),
+     new RegExp('确认' + (enabled ? '开启' : '关闭') + name));
+   assert.equal(await b.run('!!document.querySelector(".schedule-sheet")'), false);
+   await click('确认发送'); await waitForCommandClose();
+   assert.equal(await scheduleState(name), String(enabled));
+ };
+ await toggleSchedule('预约充电', true);
  await b.click('[aria-label="预约充电"]');
  await b.click('[aria-label="充电重复日期"] [aria-label="周一"]');
- assert.equal(await b.run('!!document.querySelector("dialog[open]")'),false);
- await click('保存预约'); assert.match(await b.run('document.querySelector("dialog[open]").innerText'),/22:00–06:00/);
+ assert.equal(await b.run('!!document.querySelector("dialog[open] .schedule-sheet")'),true);
+ assert.equal(await b.run('!!document.querySelector(".schedule-sheet [role=switch]")'), false);
+ await click('保存预约'); assert.match(await b.run('document.querySelector("dialog[open] .confirm-sheet").innerText'),/22:00–06:00/);
  await click('确认发送'); await waitForCommandClose();
  await page('/home'); assert.ok(await b.run('!!document.querySelector(".entry[data-scheduled]")'));
- await page('/charging');
+ await openCharging(); await b.click('[aria-label="预约充电"]');
  assert.equal(await b.run('document.querySelector(\'[aria-label="充电重复日期"] [aria-label="周一"]\').getAttribute("aria-pressed")'),'false');
- await b.click('[aria-label="预约充电"]'); await click('保存预约'); await click('确认发送'); await waitForCommandClose();
- await b.click('[aria-label="电池预热预约"]'); await wait(120);
+ await b.click('.schedule-sheet [aria-label=关闭]');
+ await toggleSchedule('预约充电', false);
+ assert.equal(await scheduleState('电池预热预约'), 'false');
+ await b.click(scheduleSwitch('电池预热预约')); await wait(120);
+ assert.equal(await b.run('!!document.querySelector(".schedule-sheet [role=switch]")'), false);
  assert.match(await b.run('document.querySelector(".schedule-readonly").innerText'),/结束时间[\s\S]*车辆自动结束/);
  await b.click('[aria-label="周一"]'); await b.click('[aria-label="周三"]');
- await click('保存预热预约'); assert.match(await b.run('document.querySelector("dialog[open]").innerText'),/07:00 · 周一、周三/);
+ await click('保存并开启预热预约'); assert.match(await b.run('document.querySelector("dialog[open] .confirm-sheet").innerText'),/07:00 · 周一、周三/);
  await click('确认发送');
  await wait(2400); assert.match(await b.run('document.querySelector(".cmd-status")?.textContent ?? ""'),/云端预热预约已更新/);
  await wait(900);
  await page('/home'); assert.ok(await b.run('!!document.querySelector(".entry[data-scheduled]")'));
- await page('/charging');
- assert.equal(await b.run('document.querySelector(\'[aria-label="电池预热预约"]\').getAttribute("aria-checked")'),'true');
+ await openCharging(); await b.click('[aria-label="电池预热预约"]');
+ assert.equal(await scheduleState('电池预热预约'), 'true');
  assert.deepEqual(await b.run('[...document.querySelectorAll(".preheat-week [aria-pressed=true]")].map(el=>el.getAttribute("aria-label"))'),['周一','周三']);
- await b.click('[aria-label="电池预热预约"]'); await click('保存预热预约'); assert.match(await b.run('document.querySelector("dialog[open]").innerText'),/关闭电池预热预约/);
- await click('确认发送'); await waitForCommandClose();
- assert.equal(await b.run('document.querySelector(\'[aria-label="电池预热预约"]\').getAttribute("aria-checked")'),'false');
+ await b.click('.schedule-sheet [aria-label=关闭]');
+ await toggleSchedule('电池预热预约', false);
+ assert.equal(await b.run('document.querySelector(\'[aria-label="电池预热预约"] small\').textContent'),'已关闭');
+ await b.click(scheduleSwitch('电池预热预约'));
+ assert.match(await b.run('document.querySelector("dialog[open] .confirm-sheet")?.innerText ?? ""'), /确认开启电池预热预约[\s\S]*07:00 · 周一、周三/);
+ await click('取消');
+ assert.equal(await scheduleState('电池预热预约'), 'false');
  await page('/home');
  assert.equal(await b.run('!!document.querySelector(".entry[data-scheduled]")'),false);
  await page('/mine');
- await b.click('[aria-label="编辑个人资料"]');
+ await b.click('[aria-label="编辑个人资料"]'); await wait(200);
+ assert.equal(await b.run('location.hash'),'#/mine/profile');
  await b.run(`(async () => {
    const input = document.querySelector('[aria-label="昵称"]');
    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,'测试昵称');
@@ -152,7 +183,7 @@ try{
    const canvas = document.createElement('canvas'); canvas.width=canvas.height=16;
    const data = new DataTransfer();
    data.items.add(new File([await new Promise(resolve=>canvas.toBlob(resolve))],'avatar.png',{type:'image/png'}));
-   const photo = document.querySelector('dialog input[type=file]'); photo.files=data.files;
+   const photo = document.querySelector('.settings-detail input[type=file]'); photo.files=data.files;
    photo.dispatchEvent(new Event('change',{bubbles:true}));
  })()`); await wait(200);
  await click('保存资料'); await page('/home'); await page('/mine');
@@ -164,8 +195,9 @@ try{
  assert.ok(Math.abs(await b.run(`(() => {
    const bubble = document.querySelector('.preset-bubble'), opener = document.querySelector('[aria-label="空调预设"]');
    const rect = opener.getBoundingClientRect();
-   return bubble.getBoundingClientRect().left + parseFloat(getComputedStyle(bubble, '::after').left) - (rect.left + rect.width / 2);
+   return bubble.getBoundingClientRect().left + parseFloat(bubble.style.transformOrigin) - (rect.left + rect.width / 2);
  })()`)) < 2);
+ await b.click('dialog.anchored-dialog'); await wait(110);
  await b.click('[aria-label="座椅与加热"]');
  assert.equal(await b.run('!!document.querySelector(".preset-bubble")'),false);
  assert.ok(await b.run(`(() => {
@@ -183,14 +215,24 @@ try{
    return [label.textContent, getComputedStyle(label).fontSize];
  })()`);
  const [rangeCaption, rangeFontSize] = await widgetRangeCaption();
- assert.equal(rangeCaption, '续航');
+ assert.equal(rangeCaption, '剩余续航');
  assert.ok(await b.run("!!document.querySelector('.widget-telemetry .widget-charge-state')"));
- await click('小 · 2×2'); assert.equal(await b.run(`!!${find('寻车')}`),false);
- await click('大 · 4×4'); assert.equal(await b.run(`!!${find('寻车')}`),true); await shot('widget-320');
+ await b.click('.widget-picker button:first-child'); assert.equal(await b.run(`!!${find('寻车')}`),false);
+ await b.click('.widget-picker button:last-child'); assert.equal(await b.run(`!!${find('寻车')}`),true); await shot('widget-320');
 
  async function openDemoSettings() {
    await page('/mine');
    if (!await b.run('!!document.querySelector(".demo-settings-sheet")')) await click('演示情景');
+ }
+ async function revealLatestRecord() {
+   // The latest demo record may start on Sunday just after the week changes.
+   if (await b.run('!!document.querySelector(".record-period-empty")')) {
+     await b.click('.record-range-toggle'); await click('全部', '.range-menu button');
+   }
+   if (await b.run('!!document.querySelector(".record-month")')) {
+     if (!await b.run('!!document.querySelector(".record-day")')) await b.click('.record-month > button');
+     if (!await b.run('document.querySelector(".record-day").open')) await b.click('.record-day summary');
+   }
  }
  const grantSelectors=['.debug-grants label:nth-of-type(2) input','.debug-grants label:nth-of-type(3) input','.debug-grants label:nth-of-type(4) input'];
  for(let mask=0;mask<8;mask++) {
@@ -204,13 +246,45 @@ try{
   assert.equal(await b.run('document.querySelector(".hero-actions [aria-label=解锁车门]").disabled'),false);
   assert.equal(await b.run('document.querySelector(".hero-actions [aria-label=车窗]").disabled'),!(mask&1));
   assert.equal(await b.run('document.body.innerText.includes("车辆定位未授权")'),!(mask&2));
+  if (mask === 0) {
+   // The compact home now fits at 320 x 700. Use a shorter viewport to exercise real scrolling.
+   const screen = await b.run('({ width: innerWidth, height: innerHeight, deviceScaleFactor: devicePixelRatio, mobile: true })');
+   await b.send('Emulation.setDeviceMetricsOverride', { ...screen, height: 568 });
+   await wait(160);
+   const top = await b.run('const homeScroll = document.querySelector(".app-view"); homeScroll.scrollTop = 190; homeScroll.scrollTop');
+   assert.ok(top > 0);
+   await b.click('.home .grant-card a[href$="/vehicle-access"]'); await wait(180);
+   assert.equal(await b.run('location.hash'), '#/vehicle-access');
+   await b.click('.appbar [data-page-back]'); await wait(180);
+   assert.equal(await b.run('location.hash'), '#/home');
+   assert.equal(await b.run('document.querySelector(".app-view").scrollTop'), top);
+   await b.send('Emulation.setDeviceMetricsOverride', screen);
+   await wait(160);
+  }
   await page('/energy');
   assert.equal(await b.run('document.body.innerText.includes("里程能耗未授权")'),!(mask&4));
+  if (mask === 0) {
+   await page('/energy?section=cost');
+   await b.click('.energy-screen:not([hidden]) .grant-card a'); await wait(180);
+   assert.equal(await b.run('location.hash'), '#/vehicle-access');
+   await b.click('.appbar [data-page-back]'); await wait(180);
+   assert.equal(await b.run('location.hash'), '#/energy?section=cost');
+   await page('/vehicle-access');
+   await b.click('.appbar [data-page-back]'); await wait(180);
+   assert.equal(await b.run('location.hash'), '#/mine');
+  }
   if (mask === 4 || mask === 6) {
     for (const path of ['/records?tab=charges', '/charges/demo-charge-0']) {
       await page(path);
-      assert.equal(await b.run('!!document.querySelector(".charge-place")'), !!(mask & 2));
-      if (path.startsWith('/charges/')) assert.equal(await b.run('!!document.querySelector(".amap-record")'), !!(mask & 2));
+      if (path.startsWith('/charges/')) {
+        assert.equal(await b.run('!!document.querySelector(".charge-place")'), !!(mask & 2));
+        assert.equal(await b.run('!!document.querySelector(".amap-record")'), !!(mask & 2));
+      } else {
+        await b.click('[aria-label=卡片]');
+        await revealLatestRecord();
+        assert.ok(await b.run('document.querySelector(".trip-card")?.checkVisibility()'));
+        assert.equal(await b.run('document.body.innerText.includes("交流充电区") || document.body.innerText.includes("公共快充站")'), !!(mask & 2));
+      }
     }
   }
  }
@@ -238,7 +312,10 @@ try{
  await commandStatus('车端已确认');
  await wait(1000); assert.equal(await b.run('!!document.querySelector("dialog[open]")'),false);
  assert.equal(await b.run('document.querySelector(".hero-actions [aria-label=上锁车门]").disabled'),false);
- assert.deepEqual(await lockAppearance(),[...closedLock.slice(0,2), true]);
+ const openedLock = await lockAppearance();
+ assert.equal(openedLock[2], true);
+ assert.notEqual(openedLock[0],closedLock[0]);
+ assert.equal(openedLock[1], await b.run('getComputedStyle(document.querySelector(".hero-actions .act[data-open] .act-label")).color'));
  await page('/energy'); assert.match(await b.run('document.body.innerText'),/里程能耗未授权/);
  await openDemoSettings();
  await b.click('[aria-label="能源类型"]'); await b.click('dialog[open] [data-value=reev]');
@@ -272,7 +349,7 @@ try{
  await b.send('Input.dispatchMouseEvent',{type:'mouseReleased',...outside,button:'left',clickCount:1});
  assert.equal(await b.run('document.querySelector(".energy-plot").classList.contains("show-guide")'),false);
  assert.equal(await b.run('document.querySelector("#energy-day-reading").textContent'),reading);
- await click('月'); await click('耗电'); await click('折线');
+ await click('上月'); await click('耗电'); await b.click('[aria-label="切换为折线图"]');
  assert.match(await b.run('document.querySelector("#energy-day-reading").textContent'),/kWh/); await shot('energy-320');
  await page('/home');
  const navCenters = await b.run(`Array.from(document.querySelectorAll('.tabbar button'), el => {
@@ -280,6 +357,7 @@ try{
  })`);
  const navTouch = (type, point) => b.send('Input.dispatchTouchEvent', {type, touchPoints: point ? [point] : []});
  await navTouch('touchStart', navCenters[0]); await navTouch('touchMove', navCenters[2]);
+ await b.run('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))');
  assert.equal(await b.run("document.querySelector('.tabbar [data-highlighted=true]').ariaLabel"), '统计');
  assert.equal(await b.run("document.querySelector('.tabbar [aria-current=page]').ariaLabel"), '车辆');
  await navTouch('touchCancel'); await wait(240);
@@ -291,10 +369,10 @@ try{
  await page('/home');
  await slide('[aria-label="主导航"]');
  assert.match(await b.run('location.hash'), /^#\/records/);
- await slide('[aria-label="记录类型"]', 42);
+ await slide('[aria-label="记录类型"]', 44);
  assert.match(await b.run('location.hash'), /tab=charges/);
  assert.ok(await b.run(`(() => {
-   const summary = document.querySelector('.trip-sum'), record = summary.nextElementSibling;
+   const summary = document.querySelector('.period-summary'), record = summary.nextElementSibling.querySelector('h2');
    return record.getBoundingClientRect().top - summary.getBoundingClientRect().bottom >= 10;
  })()`));
  await page('/records-source');
@@ -313,7 +391,21 @@ try{
  await b.run("[...document.querySelectorAll('button.row')].find(e=>e.innerText.startsWith('清理本地记录')).click()");
  assert.ok(!(await b.run('document.body.innerText')).includes('建议每辆车选择一个记录来源'));
  assert.equal(await b.run(`${find('清除记录')}.disabled`),true);
+ await openDemoSettings();
+ await b.click('[aria-label="模拟行驶"][aria-checked="false"]');
+ await page('/records');
+ await click('结束本段');
+ assert.equal(await b.run('!!document.querySelector(".trip-end-action")'), false);
+ await revealLatestRecord();
+ assert.ok(await b.run('document.body.innerText.includes("12.4 km")'), '结束本段应保留已生成的演示行程');
+ await page('/home');
+ assert.equal(await b.run('document.querySelector(".hero-state").textContent.trim()'), '行驶中');
+ await openDemoSettings();
+ await b.click('[aria-label="模拟行驶"][aria-checked="true"]');
+ await b.click('[aria-label="模拟行驶"][aria-checked="false"]');
+ await page('/records');
+ assert.ok(await b.run('!!document.querySelector(".trip-end-action")'), '再次模拟行驶应显示新一段的结束入口');
  assert.equal(b.errors.length,0,JSON.stringify(b.errors));
  console.log(JSON.stringify({states, command:'accepted/confirmed/dismiss',grants:'all 8 combinations',chart:'horizontal/outside retains reading',swipe:'bottom navigation and record tabs',widgets:'2×2/4×2/4×4',errors:b.errors}));
-} catch(error){console.error(error.message); console.error(await b.run('document.body.innerText.slice(0,1400)')); console.error(b.errors); process.exitCode=1;}
+} catch(error){console.error(error.stack); console.error(await b.run('document.body.innerText.slice(0,1400)')); console.error(b.errors); process.exitCode=1;}
 finally{await b.close();}

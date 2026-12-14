@@ -1,57 +1,48 @@
 import { useEffect, useRef, useState } from 'react';
 import { Navigate, useParams } from 'react-router-dom';
-import { useSetting } from '../../data/preferences';
-import { AppBar, Section, Seg, Switch } from '../../ui/components';
+import { AppBar, Section, Seg } from '../../ui/components';
 import { Icon } from '../../ui/Icon';
 import { useModelContext } from '../context';
-import { proximityFeatures } from './vehicleBluetooth';
+import { CabinHandset } from './CabinHandset';
+import { proximityFeatures, useVehicleBluetooth } from './vehicleBluetooth';
 
 export function ProximityPage() {
   const m = useModelContext();
   const { feature } = useParams();
   const entry = proximityFeatures.find(([id]) => id === feature);
+  if (feature === 'remote') return <CabinRemotePage />;
   if (!entry || !m.simulated || m.expired || !m.vehicle?.vin || !m.canSee('control')) return <Navigate to="/control" replace />;
   return <><AppBar title={entry[1]} back="/control" action={<span className="ble-status connected"><Icon name="bluetooth" size={14} />演示蓝牙已连接</span>} />
-    <div className="page no-nav near-page">{feature === 'remote' ? <Handset /> : feature === 'straight' ? <Straight /> : <Parking />}</div></>;
+    <div className="page no-nav near-page">{feature === 'straight' ? <Straight /> : <Parking />}</div></>;
 }
 
-const levels = [[0, '关'], [1, '1'], [2, '2'], [3, '3']] as const;
-const tracks = ['海岸公路', '夜间电台', '晨间漫游'];
-function Handset() {
+export function CabinRemotePage() {
   const m = useModelContext();
-  const [tab, show] = useState('home');
-  const [seat, selectSeat] = useState<'driver' | 'passenger'>('driver');
-  const [settings, setSettings] = useSetting('demo-handset:' + m.vehicleId, {
-    track: 0, playing: false, volume: 35, climate: true, temp: 24, fan: 2, mood: true, color: 0, reading: false,
-    driver: { heat: 0, vent: 0 }, passenger: { heat: 0, vent: 0 },
-  });
-  const change = (value: Partial<typeof settings>) => setSettings(s => ({ ...s, ...value }));
-  const colors = [['冰蓝', '#48b3e7'], ['薄荷', '#59bd9f'], ['琥珀', '#e8a34b'], ['暮紫', '#a28bcd']] as const;
-  return <>
-    <Seg label="遥控器面板" current={tab} choose={show} options={[[ 'home', '首页'], ['seat', '座椅'], ['light', '灯光']]} />
-    {tab === 'home' && <>
-      <Section title="媒体"><div className="media-deck">
-        <span className={'media-disc' + (settings.playing ? ' playing' : '')} aria-hidden="true"><Icon name="music" size={28} /></span>
-        <div><strong>{tracks[settings.track]}</strong><span>{settings.playing ? '正在播放' : '已暂停'}</span></div>
-        <div className="media-buttons">{([[-1,'上一首','previous'],[0,settings.playing ? '暂停' : '播放',settings.playing ? 'pause' : 'play'],[1,'下一首','next']] as const).map(([delta,label,icon]) =>
-          <button key={delta} className="iconbtn" aria-label={label} onClick={() => change(delta ? { track: (settings.track + tracks.length + delta) % tracks.length } : { playing: !settings.playing })}><Icon name={icon} size={19} /></button>)}</div>
-      </div><label className="near-range">音量<input type="range" min="0" max="100" value={settings.volume} onChange={e => change({ volume: +e.target.value })} /><output>{settings.volume}%</output></label></Section>
-      <Section title={<>空调<Switch label="遥控器空调" checked={settings.climate} action={() => change({ climate: !settings.climate })} /></>}>
-        <div className="remote-thermostat"><button className="iconbtn" aria-label="降低温度" disabled={!settings.climate || settings.temp <= 18} onClick={() => change({ temp: settings.temp - 1 })}><Icon name="minus" size={22} /></button>
-          <strong>{settings.temp}<small>℃</small></strong><button className="iconbtn" aria-label="提高温度" disabled={!settings.climate || settings.temp >= 32} onClick={() => change({ temp: settings.temp + 1 })}><Icon name="plus" size={22} /></button></div>
-        <label className="near-range">风量<input type="range" min="1" max="7" value={settings.fan} disabled={!settings.climate} onChange={e => change({ fan: +e.target.value })} /><output>{settings.fan} 档</output></label>
-      </Section></>}
-    {tab === 'seat' && <Section title="座椅舒适"><Seg label="选择座椅" current={seat} choose={selectSeat} options={[[ 'driver','主驾'], ['passenger','副驾']]} />
-      {(['heat','vent'] as const).map(field => <div className="cRow" key={field}><Icon name={field === 'heat' ? 'seatComfort' : 'wind'} size={19} />
-        <span className="cL">{field === 'heat' ? '座椅加热' : '座椅通风'}</span>
-        <Seg label={field === 'heat' ? '座椅加热' : '座椅通风'} options={levels} current={settings[seat][field]} choose={n =>
-          change({ [seat]: { ...settings[seat], [field]: n, ...(n && { [field === 'heat' ? 'vent' : 'heat']: 0 }) } })} /></div>)}</Section>}
-    {tab === 'light' && <>
-      <Section title={<>氛围灯<Switch label="氛围灯" checked={settings.mood} action={() => change({ mood: !settings.mood })} /></>}>
-        <div className="mood-colors" role="group" aria-label="氛围灯颜色">{colors.map(([name, color], index) => <button key={name} aria-label={name} aria-pressed={settings.color === index} disabled={!settings.mood}
-          style={{ backgroundColor: color }} onClick={() => change({ color: index })}>{settings.color === index && <Icon name="check" size={20} />}</button>)}</div>
-      </Section><Section><div className="sentry-option"><strong>阅读灯</strong><Switch label="阅读灯" checked={settings.reading} action={() => change({ reading: !settings.reading })} /></div></Section></>}
-  </>;
+  const bluetooth = useVehicleBluetooth();
+  const [pending, setPending] = useState(false);
+  const [issue, setIssue] = useState('');
+  if (!bluetooth.allowed) return <Navigate to="/control" replace />;
+  const connected = bluetooth.supports('remote');
+  async function open() {
+    setPending(true); setIssue('');
+    try {
+      if (!connected) await bluetooth.connect('remote');
+      await bluetooth.openRemote();
+    } catch { setIssue('车机蓝牙遥控连接未确认，请靠近车辆后重试。'); }
+    finally { setPending(false); }
+  }
+  return <><AppBar title="中控手机遥控器" back="/control" returnToOrigin className="cabin-remote-appbar" action={
+    <span className={'ble-status' + (connected ? ' connected' : '')} role="status"><Icon name="bluetooth" size={14} />
+      {bluetooth.demo ? '演示蓝牙已连接' : connected ? '蓝牙已连接' : '蓝牙未连接'}</span>} />
+    <div className="page no-nav near-page cabin-remote-page">
+      {bluetooth.demo ? <CabinHandset key={m.vehicleId} threeRows={m.vehicle?.seatLayout === 1} /> :
+        <Section className="cabin-remote-connection" title="车机蓝牙">
+          <p className="control-help">{bluetooth.live ? '在车内连接车机蓝牙，控制媒体、空调、座椅和灯光。' : '当前版本尚未接入真车中控遥控。'}</p>
+          {bluetooth.live && <button type="button" className="btn secondary" disabled={pending}
+            onClick={() => void open()}>{pending ? '正在连接…' : connected ? '打开遥控器' : '连接车机蓝牙'}</button>}
+          {issue && <p role="status" className="control-help">{issue}</p>}
+        </Section>}
+    </div></>;
 }
 
 // Top-down diagram uses the same coordinates for a bay, its path and the car's position.

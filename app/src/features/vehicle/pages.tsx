@@ -3,12 +3,13 @@ import { PreparationSchedules } from './PreparationSchedules';
 import { loadPreparationPresets } from './PreparationPresets';
 import { TimePicker } from '../../ui/Picker';
 import { useEffect, useState } from 'react';
-import { AppBar, Section, stamp, Switch, value } from '../../ui/components';
+import { AppBar, Section, Sheet, Switch } from '../../ui/components';
 import { Icon } from '../../ui/Icon';
-import { useModelContext } from '../context';
+import { useModelContext, useVehicleRefreshing } from '../context';
 import { ManualTripCard } from '../records/ManualTripCard';
 import { ControlNotice } from './commands';
-import { CabinMap, chargeLabels, useCabinDraft, useVehicleControls } from './controls';
+import { CabinMap, chargeLabels, demoPlugLabels, useCabinDraft, useDemoPlug, useVehicleControls } from './controls';
+import { ChargeDisplay, ChargeLimit, ChargeScheduleOption } from './ChargeDisplay';
 import { BatteryPreheat } from './BatteryPreheat';
 import { useChargingConfig } from './chargeSchedules';
 import { repeatLabel, WeekdaySelector } from './WeekdaySelector';
@@ -75,13 +76,19 @@ function ClimateControls() {
   function apply() {
     const commands = [...cabin.commands];
     if (climateDirty) {
+      const onComplete = () => {
+        if (!model.simulated) setConfirmedPreset(chosenPreset);
+        setDraft({}); setPower(undefined); setChosenPreset(undefined);
+      };
+      if (!commands.length && c.climateOn && !chosenPreset && power === undefined &&
+          draft.temp !== undefined && Object.keys(draft).length === 1) {
+        c.adjustTemperature(draft.temp, onComplete);
+        return;
+      }
       const description = [values.temp + '℃', auto ? '自动空调' : manualClimateModes.find(m => m[0] === values.mode)?.[1],
         manualFan && '风量 ' + values.fan + ' 档'].filter(Boolean).join(' · ');
       const climate = chosenPreset ? c.presetCommand(chosenPreset) : power !== undefined ? c.powerCommand(power) : c.climateCommand(draft, description);
-      commands.unshift({ ...climate, onComplete: () => {
-        if (!model.simulated) setConfirmedPreset(chosenPreset);
-        setDraft({}); setPower(undefined); setChosenPreset(undefined);
-      } });
+      commands.unshift({ ...climate, onComplete });
     }
     c.askSettings(commands);
   }
@@ -140,19 +147,37 @@ function ClimateControls() {
   </>;
 }
 
+function hasChargeSchedule({ start, end, days }: { start: string; end: string; days: number[] | null }) {
+  const clock = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
+  return days !== null && clock.test(start) && clock.test(end) && start !== end;
+}
+
 export function ChargingPage() {
+  const m = useModelContext();
+  return <ChargingControls key={m.profileScope + ':' + m.vehicleId} />;
+}
+
+function ChargingControls() {
+  const refreshing = useVehicleRefreshing();
   const model = useModelContext();
   const { current, simulated } = model;
   const c = useVehicleControls();
   const s = c.settings;
+  const plug = useDemoPlug();
   const blocked = !!c.reason('charge');
-  const [limit, setLimit] = useState<number | null>(null);
+  const [panel, setPanel] = useState<'limit' | 'schedule' | 'plug'>();
   const [draftSchedule, setSchedule] = useState<{ schedule?: boolean; start?: string; end?: string; days?: number[] }>({});
   const chargingConfig = useChargingConfig();
   const plan = chargingConfig.data;
   const storedLimit = simulated ? s.limit : plan?.percent ?? null;
-  const shownLimit = limit ?? storedLimit;
   const health = simulated ? s.health : model.canSee('control') ? current.healthCharging : null;
+  const limitDisabled = blocked || storedLimit === null || health === true;
+  useEffect(() => {
+    if (panel !== 'limit' || !limitDisabled) return;
+    setPanel(undefined);
+    const pending = c.command?.remote;
+    if (!c.step && pending?.kind === 'charge' && 'plan' in pending && pending.plan.limit !== undefined) c.close();
+  }, [panel, limitDisabled, c.command, c.step, c.close]);
   const scheduled = simulated ? s.schedule : plan?.enabled ?? null;
   const saved = { schedule: scheduled, start: simulated ? s.start : plan?.beginTime ?? '',
     end: simulated ? s.end : plan?.endTime ?? '', days: simulated ? s.days : plan?.days ?? null };
@@ -161,14 +186,18 @@ export function ChargingPage() {
   const scheduleChanged = schedule.schedule !== scheduled || schedule.start !== saved.start || schedule.end !== saved.end ||
     schedule.days?.join(',') !== saved.days?.join(',');
   const scheduleDescription = [schedule.start + '–' + schedule.end, schedule.days && repeatLabel(schedule.days)].filter(Boolean).join(' · ');
-  function confirmLimit() {
-    if (limit !== null && storedLimit !== null && limit !== storedLimit && !blocked) c.charging({ limit }, '将充电上限设为 ' + limit + '%');
-    setLimit(null);
+  function closeSchedule() { setSchedule({}); setPanel(undefined); }
+  function toggleSchedule() {
+    if (scheduleDisabled) return;
+    if (!scheduled && !hasChargeSchedule(saved)) {
+      setSchedule({ schedule: true });
+      setPanel('schedule');
+      return;
+    }
+    c.charging({ schedule: !scheduled }, scheduled ? '关闭预约充电' : '开启预约充电', scheduled ? undefined : scheduleDescription);
   }
-  const radius = 62, circumference = 2 * Math.PI * radius;
   const chargeState = current.charging;
-  const temperature = current.batteryTemperature;
-  const title = current.chargeStatusCode === 6 && chargeState === 'plugged' ? '充电已暂停' :
+  const title = simulated ? demoPlugLabels[plug.state] : current.chargeStatusCode === 6 && chargeState === 'plugged' ? '充电已暂停' :
     current.chargeStatusCode === 3 ? '充电故障' :
     chargeState === 'unplugged' ? '未连接充电枪' : chargeState === 'plugged' ? '等待充电' : chargeLabels[chargeState];
   const kind: ChargeControl = chargeState === 'charging' ? 'stopCharge' : 'unlockChargeConnector';
@@ -179,54 +208,61 @@ export function ChargingPage() {
     const stopping = kind === 'stopCharge';
     void c.ask({ kind, title: action.title, icon: action.icon, remote: { kind },
       description: stopping ? '车辆将结束本次充电。' : '解锁后请在 60 秒内拔出充电枪。',
-      apply: () => model.setDebug(state => stopping ? { ...state, charging: 'plugged', chargeStopped: true } : { ...state, chargeUnlocked: true }),
+      apply: () => stopping ? plug.choose('stopped') : model.setDebug(state => ({ ...state, chargeUnlocked: true })),
       onComplete: stopping ? undefined : () => model.setToast('充电枪已解锁，请在 60 秒内拔枪'),
     });
   }
-  return <><AppBar title="充电" back="/home" /><div className="page no-nav charging-settings">
-    <ControlNotice />
-    <div className="card charging-status"><div className="between"><div><b>{title}</b>
-      {current.power !== null && chargeState === 'charging' && <div className="tiny muted">{value(current.power, 1)} kW</div>}</div>
-      {action ? <button type="button" className="btn secondary sm charge-status-action" disabled={!!c.reason(kind)}
-        onClick={controlCharging}><Icon name={action.icon} size={15} />{action.title}</button> :
-        chargeState === 'unplugged' ? <span className="pill">待机</span> :
-          chargeState === 'plugged' && <span className="pill warn">已插枪</span>}</div>
-      <div className="charge-status-body"><div className="ring"><svg viewBox="0 0 142 142"><circle cx="71" cy="71" r={radius} fill="none" stroke="var(--card-2)" strokeWidth="9" />
-        <circle cx="71" cy="71" r={radius} fill="none" stroke="var(--accent)" strokeWidth="9" strokeLinecap="round"
-          strokeDasharray={circumference} strokeDashoffset={circumference * (1 - Math.min(100, Math.max(0, current.soc ?? 0)) / 100)} /></svg>
-        <div className="center"><b className="num">{value(current.soc)}{current.soc !== null && '%'}</b><span>当前电量</span></div></div>
-      <div className="charge-readings">
-        <div><span className="metric-label"><Icon name="route" size={14} />纯电续航</span><b className="num">{value(current.electricRange)} <small>km</small></b></div>
-        <div><span className="metric-label"><Icon name="thermometer" size={14} />电池最低温</span>
-          {temperature ? <><b className="num">{value(temperature.celsius, 1)} <small>°C</small></b>
-            {!simulated && <small>{temperature.source === 'ha' ? 'HA 更新' : '车辆上报'} {stamp(temperature.at)}</small>}
-            {temperature.heating && <small>上报时加热中</small>}</> :
-            <b className="missing-reading">暂无读数</b>}</div>
-      </div></div></div>
-    <ManualTripCard charging />
-    <Section title="充电上限">
-      <div className="charge-limit"><input className="slide" type="range" min="50" max="100" step="5" value={shownLimit ?? 50}
-        aria-label="充电上限" aria-valuetext={shownLimit === null ? '未知' : shownLimit + '%'} disabled={blocked || storedLimit === null} onChange={e => setLimit(e.target.valueAsNumber)}
-        onPointerUp={confirmLimit} onKeyUp={confirmLimit} /><span className="num">{shownLimit === null ? '—' : shownLimit + '%'}</span></div>
-      <div className="cRow"><span className="cIC"><Icon name="battery" size={18} /></span><span className="cL">健康充电</span>{health === null ? <span className="muted">—</span> :
-        <Switch checked={health} label="健康充电" disabled={blocked} action={() => c.charging({ health: !health }, health ? '关闭健康充电' : '开启健康充电')} />}</div>
-    </Section>
-    <Section>
-      <div className="cRow"><span className="cIC"><Icon name="clock" size={18} /></span><span className="cL">预约充电</span>{scheduled === null ? <span className="muted">—</span> :
-        <Switch checked={schedule.schedule === true} label="预约充电" disabled={scheduleDisabled}
-          action={() => setSchedule({ ...draftSchedule, schedule: !schedule.schedule })} />}</div>
-      {schedule.schedule && <>
-        <div className="schedule-grid"><label>开始<TimePicker aria-label="开始" value={schedule.start} disabled={scheduleDisabled} onValue={v => setSchedule({ ...draftSchedule, start: v })} /></label>
-          <label>结束<TimePicker aria-label="结束" value={schedule.end} disabled={scheduleDisabled} onValue={v => setSchedule({ ...draftSchedule, end: v })} /></label></div>
+  return <><AppBar title="充电管理" back="/home" className="charge-bar" action={simulated ?
+    <button type="button" className="iconbtn" aria-label="模拟插枪状态" aria-haspopup="dialog"
+      disabled={model.scenario === 'offline' || model.scenario === 'stale'} onClick={() => setPanel('plug')}>
+      <Icon name="more" size={21} /></button> :
+    <button className="iconbtn" aria-label="刷新充电状态" aria-busy={refreshing} disabled={refreshing}
+      onClick={() => { void model.refresh(true); if (model.client && model.canSee('control')) void chargingConfig.refetch(); }}>
+      <Icon name="refresh" size={20} /></button>} />
+    <div className="page no-nav charging-settings">
+      <ControlNotice />
+      <ChargeDisplay title={title} action={simulated && model.debug.chargeUnlocked && model.canSee('control') ?
+        <button type="button" className="btn secondary charge-status-action" disabled>充电枪已解锁</button> :
+        action && <button type="button" className="btn secondary charge-status-action"
+        disabled={!!c.reason(kind)} onClick={controlCharging}><Icon name={action.icon} size={17} />{action.title}</button>} />
+      <ManualTripCard charging />
+      <div className="charge-options">
+        <button type="button" className="charge-option" aria-label="充电上限" disabled={limitDisabled} onClick={() => setPanel('limit')}
+          aria-description={health ? '请先关闭健康充电，再调整充电上限' : undefined}>
+          <span>充电上限</span><small>{health && '健康充电中 · '}{storedLimit === null ? '—' : storedLimit + '%'}</small>
+          <Icon name={health ? 'lock' : 'chevron'} size={14} />
+        </button>
+        <div className="charge-option"><span>健康充电</span>{health === null ? <small>—</small> :
+          <Switch checked={health} label="健康充电" disabled={blocked} action={() => c.charging({ health: !health }, health ? '关闭健康充电' : '开启健康充电')} />}</div>
+        <ChargeScheduleOption label="预约充电" checked={scheduled} disabled={scheduleDisabled}
+          summary={scheduled === null ? '—' : !hasChargeSchedule(saved) ? '未设置' : scheduled ? saved.start + ' – ' + saved.end : '已关闭'}
+          edit={() => setPanel('schedule')} toggle={toggleSchedule} />
+        <BatteryPreheat />
+      </div>
+      {simulated && panel === 'plug' && <Sheet title="模拟插枪状态" close={() => setPanel(undefined)} showClose>
+        {plug.states.map(state => <button type="button" key={state} className="charge-option" aria-pressed={state === plug.state}
+          onClick={() => { plug.choose(state); setPanel(undefined); }}>
+          <span>{demoPlugLabels[state]}</span>{state === plug.state && <Icon name="check" size={18} />}
+        </button>)}
+      </Sheet>}
+      {panel === 'limit' && storedLimit !== null && <ChargeLimit key={storedLimit} current={storedLimit} disabled={limitDisabled} close={() => setPanel(undefined)}
+        apply={limit => c.charging({ limit }, '将充电上限设为 ' + limit + '%', '当前上限为 ' + storedLimit + '%', () => setPanel(undefined))} />}
+      {panel === 'schedule' && <Sheet title="预约充电" className="schedule-sheet" close={closeSchedule} showClose>
+        <div className="schedule-grid">
+          <label>开始<TimePicker aria-label="开始" value={schedule.start} disabled={scheduleDisabled} onValue={start => setSchedule({ ...draftSchedule, start })} /></label>
+          <label>结束<TimePicker aria-label="结束" value={schedule.end} disabled={scheduleDisabled} onValue={end => setSchedule({ ...draftSchedule, end })} /></label>
+        </div>
         <WeekdaySelector days={schedule.days} label="充电重复日期" disabled={scheduleDisabled} change={days => setSchedule({ ...draftSchedule, days })} />
-      </>}
-      {(schedule.schedule || scheduleChanged) && <button className="btn secondary sm" disabled={!scheduleChanged || scheduleDisabled ||
-        !!schedule.schedule && (!schedule.start || !schedule.end || schedule.days === null)}
-        onClick={() => c.charging(schedule.schedule ? draftSchedule : { schedule: false }, schedule.schedule ? '保存预约充电' : '关闭预约充电',
-          schedule.schedule ? scheduleDescription : undefined, () => setSchedule({}))}>保存预约</button>}
-    </Section>
-    <BatteryPreheat />
-  </div></>;
+        <p className="muted schedule-note" role="status">{!schedule.start || !schedule.end ? '请选择开始和结束时间' :
+          schedule.start === schedule.end ? '开始和结束时间不能相同' : schedule.days === null ? '请选择重复日期' :
+          schedule.start + ' – ' + (schedule.start > schedule.end ? '次日 ' : '') + schedule.end + (!schedule.schedule ? ' · 保存后仍为关闭' : '')}</p>
+        <button className="btn accent" disabled={!scheduleChanged || scheduleDisabled || !hasChargeSchedule(schedule)}
+          onClick={() => c.charging(draftSchedule, draftSchedule.schedule ? '保存并开启预约充电' : '保存预约充电',
+            scheduleDescription + (!schedule.schedule ? ' · 保存后仍为关闭' : ''), closeSchedule)}>
+          {draftSchedule.schedule ? '保存并开启预约' : '保存预约'}
+        </button>
+      </Sheet>}
+    </div></>;
 }
 export function DrivingLock() {
   return <><AppBar title="行驶中的控车限制" back="/home" /><div className="page no-nav">

@@ -1,6 +1,7 @@
 require 'fileutils'
 require 'json'
 require 'xcodeproj'
+require_relative 'ios-gmssl'
 
 root = File.expand_path('..', __dir__)
 package = JSON.parse(File.read(File.join(root, 'package.json')))
@@ -17,14 +18,34 @@ def add_source(group, target, path)
   target.source_build_phase.add_file_reference(file, true)
 end
 
+GmSSL.prepare(project_root)
+FileUtils.cp_r(File.join(native, 'VehicleSM'), project_root)
+sm_group = project.main_group['VehicleSM'] || project.main_group.new_group('VehicleSM', 'VehicleSM')
+add_source(sm_group, main, 'VehicleSM.c')
+gm_group = project.main_group['GmSSL'] || project.main_group.new_group('GmSSL', 'GmSSL')
+GmSSL::SOURCES.each do |path|
+  file = gm_group.files.find { |entry| entry.path == path } || gm_group.new_file(path)
+  build_file = main.source_build_phase.add_file_reference(file, true)
+  # Limit exports in the Debug dylib and omit build-machine paths in C diagnostics.
+  build_file.settings = { 'COMPILER_FLAGS' => '-fvisibility=hidden -UDEBUG -DDEBUG=0 -DENABLE_SHA2 -fmacro-prefix-map="$(SRCROOT)/GmSSL/"=GmSSL/' }
+end
+license = gm_group.files.find { |file| file.path == 'GmSSL-LICENSE.txt' } || gm_group.new_file('GmSSL-LICENSE.txt')
+main.resources_build_phase.add_file_reference(license, true)
+
 shared_widget_sources = %w[VehicleActionIntent.swift LeapWidgetStorage.swift QuickVehicleIntent.swift DirectQuickRuntime.swift]
-(%w[LeapPlugins.swift LeapGlassNavigationPlugin.swift LeapCheckInPlugin.swift LeapTripPlugin.swift TripRecorder.swift TripRecordingStore.swift VehicleShortcuts.swift RecordingShortcuts.swift] + shared_widget_sources).each do |name|
+(%w[LeapPlugins.swift LeapMapPlugin.swift LeapGlassNavigationPlugin.swift LeapCheckInPlugin.swift LeapTripPlugin.swift TripRecorder.swift TripRecordingStore.swift VehicleShortcuts.swift RecordingShortcuts.swift LauncherShortcuts.swift VehicleKeyProtocol.swift VehicleBluetoothPlugin.swift] + shared_widget_sources).each do |name|
   FileUtils.cp(File.join(native, name), File.join(project_root, 'App'))
   add_source(app_group, main, name)
 end
 delegate = File.join(project_root, 'App', 'SceneDelegate.swift')
-source = File.read(delegate)
-File.write(delegate, source.gsub('= CAPBridgeViewController()', '= LeapBridgeViewController()'))
+source = File.read(delegate).gsub('= CAPBridgeViewController()', '= LeapBridgeViewController()')
+# UIKit delivers a cold-start quick action only in the connection options.
+unless source.include?('openLauncherShortcut(shortcutItem)')
+  anchor = 'SceneDelegateProxy.shared.scene(scene, willConnectTo: session, options: connectionOptions)'
+  raise '找不到 SceneDelegate 场景连接入口' unless source.include?(anchor)
+  source.sub!(anchor, anchor + "\n        if let shortcutItem = connectionOptions.shortcutItem { openLauncherShortcut(shortcutItem) }")
+end
+File.write(delegate, source)
 
 app_delegate = File.join(project_root, 'App', 'AppDelegate.swift')
 source = File.read(app_delegate)
@@ -33,6 +54,12 @@ unless source.include?('TripRecorder.shared.register()')
   raise '找不到 App 启动入口' unless source.match?(pattern)
   File.write(app_delegate, source.sub(pattern) { |signature| signature + "\n        if #available(iOS 26.0, *) { TripRecorder.shared.register() }" })
 end
+source = File.read(app_delegate)
+unless source.include?('VehicleBluetoothPlugin.bootstrap()')
+  File.write(app_delegate, source.sub(/(func application\(_ application: UIApplication, didFinishLaunchingWithOptions [^\n]+\{)/) {
+    |signature| signature + "\n        VehicleBluetoothPlugin.bootstrap()"
+  })
+end
 
 info_path = File.join(project_root, 'App', 'Info.plist')
 info = Xcodeproj::Plist.read_from_path(info_path)
@@ -40,12 +67,25 @@ info['UISupportedInterfaceOrientations'] = ['UIInterfaceOrientationPortrait']
 info['UISupportedInterfaceOrientations~ipad'] = ['UIInterfaceOrientationPortrait']
 info['UIRequiresFullScreen'] = true
 info['CFBundleURLTypes'] = [{ 'CFBundleURLName' => 'com.leapmore.app', 'CFBundleURLSchemes' => ['com.leapmore.app'] }]
+info['UIApplicationShortcutItems'] = [
+  ['unlock', '解锁', 'lock.open'],
+  ['climate', '空调', 'snowflake'],
+  ['walk', '步行到车', 'figure.walk'],
+  ['find', '鸣笛寻车', 'speaker.wave.2']
+].map do |action, title, symbol|
+  {
+    'UIApplicationShortcutItemType' => "com.leapmore.app.launcher.#{action}",
+    'UIApplicationShortcutItemTitle' => title,
+    'UIApplicationShortcutItemIconSymbolName' => symbol
+  }
+end
 info['NSLocalNetworkUsageDescription'] = '读取你在本地网络中配置的 Home Assistant 车况和记录。'
 info['NSFaceIDUsageDescription'] = '验证身份以使用本机保存的车辆操作密码。'
+info['NSBluetoothAlwaysUsageDescription'] = '连接你已授权的零跑车辆，以便按你选择的方式自动解锁或闭锁。'
 info.delete('NSLocationWhenInUseUsageDescription')
 info.delete('NSLocationAlwaysAndWhenInUseUsageDescription')
 background_modes = (info['UIBackgroundModes'] || []) - ['location']
-info['UIBackgroundModes'] = background_modes | ['processing']
+info['UIBackgroundModes'] = background_modes | ['processing', 'bluetooth-central']
 info['BGTaskSchedulerPermittedIdentifiers'] = (info['BGTaskSchedulerPermittedIdentifiers'] || []) | ['$(PRODUCT_BUNDLE_IDENTIFIER).trip.manual', '$(PRODUCT_BUNDLE_IDENTIFIER).trip.*']
 ats = { 'NSAllowsLocalNetworking' => true }
 host = ENV['LEAPMORE_IOS_HA_HTTP_HOST']
@@ -93,6 +133,9 @@ widget.resources_build_phase.add_file_reference(catalog, true)
     settings['CURRENT_PROJECT_VERSION'] = package.fetch('buildNumber').to_s
     settings['MARKETING_VERSION'] = version
     if target == main
+      settings['SWIFT_INCLUDE_PATHS'] = ['$(inherited)', '$(SRCROOT)/VehicleSM']
+      settings['HEADER_SEARCH_PATHS'] = ['$(inherited)', '$(SRCROOT)/GmSSL/include']
+      settings['DEAD_CODE_STRIPPING'] = 'YES'
       settings['CODE_SIGN_ENTITLEMENTS'] = 'App/LeapMore.entitlements'
       settings['ASSETCATALOG_COMPILER_APPICON_NAME'] = 'AppIcon'
       settings['ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES'] = 'AppIconOriginal'
@@ -115,6 +158,8 @@ end
   FileUtils.mkdir_p(icon_catalog)
   target_icon = File.join(icon_catalog, 'LeapMore.png')
   system('swift', File.join(__dir__, 'ios-icon.swift'), icon_source, target_icon) || raise("无法生成 #{name} 图标")
+  # Capacitor's starter icon is no longer referenced by the generated catalog.
+  FileUtils.rm_f(File.join(icon_catalog, 'AppIcon-512@2x.png')) if name == 'AppIcon'
   File.write(File.join(icon_catalog, 'Contents.json'), JSON.pretty_generate({
     'images' => [{ 'filename' => 'LeapMore.png', 'idiom' => 'universal', 'platform' => 'ios', 'size' => '1024x1024' }],
     'info' => { 'author' => 'xcode', 'version' => 1 }

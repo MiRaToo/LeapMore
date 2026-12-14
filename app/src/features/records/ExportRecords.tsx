@@ -3,10 +3,10 @@ import { useMemo, useState } from 'react';
 import type { Charge, Trip } from '../../data/ha/measurements';
 import { localDay } from '../../data/ha/measurements';
 import { saveRecordsCsv } from '../../platform/settings';
-import { Seg, Sheet, SheetButtons } from '../../ui/components';
+import { Seg, Sheet, SheetButtons, stamp } from '../../ui/components';
 
-export function ExportRecords({ trips, charges, close, saved }: {
-  trips: Trip[]; charges: Charge[]; close: () => void; saved: () => void;
+export function ExportRecords({ trips, charges, close, saved, singleCharge = false }: {
+  trips: Trip[]; charges: Charge[]; close: () => void; saved: () => void; singleCharge?: boolean;
 }) {
   const rows = useMemo(() => [
     ...trips.map(r => ({ at: r.startedAt, fields: ['trip', r.source, localDay(r.startedAt), r.distanceKm, r.energyKwh, r.complete ? 'complete' : 'partial'] })),
@@ -28,7 +28,8 @@ export function ExportRecords({ trips, charges, close, saved }: {
     if (!selected.length || busy) return;
     setBusy(true);
     setIssue('');
-    const name = 'leapmore-records-' + (mode === 'all' ? 'all' : `${start}_${end}`) + '.csv';
+    const name = singleCharge ? 'leapmore-charge-' + charges[0].startedAt + '.csv' :
+      'leapmore-records-' + (mode === 'all' ? 'all' : `${start}_${end}`) + '.csv';
     const csv = ['type,source,date,distance_km,energy_kwh,coverage', ...selected.map(row => row.fields.join(','))].join('\r\n') + '\r\n';
     try {
       if (await saveRecordsCsv(name, csv)) saved();
@@ -36,8 +37,9 @@ export function ExportRecords({ trips, charges, close, saved }: {
       setIssue('无法保存 CSV，请重试或选择其他保存位置。');
     } finally { setBusy(false); }
   }
-  return <Sheet title="导出记录" close={dismiss} swipeToClose={!busy} className="record-export-sheet">
-    <Seg label="导出范围" current={mode} choose={setMode} options={[['all', '全部记录'], ['range', '日期范围']]} disabled={busy} />
+  return <Sheet title={singleCharge ? '导出充电记录' : '导出记录'} close={dismiss} swipeToClose={!busy} className="record-export-sheet">
+    {singleCharge ? <p>{stamp(charges[0].startedAt)} · 脱敏 CSV</p> :
+      <Seg label="导出范围" current={mode} choose={setMode} options={[['all', '全部记录'], ['range', '日期范围']]} disabled={busy} />}
     {mode === 'range' && <div className="record-export-dates">
       <label className="tiny muted">开始日期<DatePicker aria-label="开始日期" value={start} max={end || undefined} disabled={busy} onValue={setStart} /></label>
       <label className="tiny muted">结束日期<DatePicker aria-label="结束日期" value={end} min={start || undefined} disabled={busy} onValue={setEnd} /></label>

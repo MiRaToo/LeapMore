@@ -7,6 +7,8 @@ import { readDataset, readSetting, updateDataset } from '../../data/localDatabas
 import { useSetting } from '../../data/preferences';
 import { failureFacts } from '../../data/serviceFailure';
 import { CarModelNotProvided, CarPictureOnly } from '../../data/cloud/LiveClient';
+import { demoPaintPreview } from './demoPaints';
+import { cloud3DQueryKey, dropCloud3D } from '../../data/cloud/modelCache';
 import { startModelTrace, viewerDiagnosticStep } from '../../data/modelDiagnostics';
 import { asset, hasLocalCarAssets } from '../../ui/components';
 import { Icon } from '../../ui/Icon';
@@ -61,8 +63,10 @@ export function texture(face: Decoration) {
 function useVisualPreferences() {
   const [mode, setMode] = useSetting<'3d' | '2d'>('visualMode', '3d');
   const [background, setBackground] = useSetting('visualBackground', 'auto');
+  const [iconsOnly, setIconsOnly] = useSetting('homeTileIconsOnly', false);
   const [quality, setQuality] = useSetting('visualQuality', 'high');
-  const { vehicleId, setToast } = useModelContext();
+  const { vehicleId, setToast, colorScheme } = useModelContext();
+  const scene = background === 'auto' ? colorScheme === 'dark' ? 'night' : 'day' : background;
   const queryClient = useQueryClient();
   const key = 'vehicle-wrap:' + vehicleId;
   const legacy = () => readSetting<Record<string, Wrap>>('wrap', {})[vehicleId] ?? emptyWrap;
@@ -78,7 +82,7 @@ function useVisualPreferences() {
   }
   const [marketByVehicle, setMarketByVehicle] = useSetting<Record<string, MarketSelection>>('visualMarket', {});
   const [sources, setSources] = useSetting<Record<string, PictureSource>>('visualPictureSource', {});
-  return { mode, setMode, background, setBackground, quality, setQuality, wrap: savedWrap.data ?? emptyWrap, setWrap, marketByVehicle, setMarketByVehicle, sources, setSources };
+  return { mode, setMode, iconsOnly, setIconsOnly, background, scene, setBackground, quality, setQuality, wrap: savedWrap.data ?? emptyWrap, setWrap, marketByVehicle, setMarketByVehicle, sources, setSources };
 }
 
 const Preferences = createContext<ReturnType<typeof useVisualPreferences> | null>(null);
@@ -86,10 +90,15 @@ export function VehicleVisualProvider({ children }: { children: ReactNode }) {
   return <Preferences.Provider value={useVisualPreferences()}>{children}</Preferences.Provider>;
 }
 
+export function useVehicleScene() {
+  const { mode, scene } = useContext(Preferences)!;
+  return mode === '3d' ? scene : '2d';
+}
+
 export function useVehicleVisual(paused = false, visible = true, diagnostic = false) {
   const m = useModelContext();
   const qc = useQueryClient();
-  const { mode: preferredMode, setMode, background, setBackground, quality, setQuality, wrap, setWrap, marketByVehicle, setMarketByVehicle, sources, setSources } = useContext(Preferences)!;
+  const { mode: preferredMode, setMode, iconsOnly, setIconsOnly, background, scene, setBackground, quality, setQuality, wrap, setWrap, marketByVehicle, setMarketByVehicle, sources, setSources } = useContext(Preferences)!;
   const mode = diagnostic ? '3d' : preferredMode;
   const pictureKey = JSON.stringify([m.profileScope, m.vehicleId, m.vehicle?.vin]);
   const saved = marketByVehicle[pictureKey] ?? marketByVehicle[m.vehicleId];
@@ -99,7 +108,7 @@ export function useVehicleVisual(paused = false, visible = true, diagnostic = fa
   const setSource = (next: PictureSource) => setSources(previous => ({ ...previous, [pictureKey]: next }));
   const manifestKey = ['cloud', 'picture-manifest', m.cloudKey, m.vehicle?.vin] as const;
   const modelName = m.vehicle?.model ?? '零跑';
-  const queryKey = ['cloud', '3d', m.cloudKey] as const;
+  const queryKey = cloud3DQueryKey(m.cloudKey);
   const read3D = visible && mode === '3d' && !!m.client && !!m.vehicleId && !paused && !m.expired;
   const cloud = useQuery({ queryKey, enabled: read3D,
     queryFn: async ({ signal }) => {
@@ -124,7 +133,6 @@ export function useVehicleVisual(paused = false, visible = true, diagnostic = fa
   const modelRetry = useMutation({ mutationFn: async (retry: { key: typeof queryKey; vehicleId: string; discardCache: boolean }) => {
     if (retry.discardCache) {
       await qc.cancelQueries({ queryKey: retry.key, exact: true });
-      const { dropCloud3D } = await import('../../data/cloud/cloud3d');
       await dropCloud3D(retry.vehicleId);
     }
     await qc.resetQueries({ queryKey: retry.key, exact: true });
@@ -149,8 +157,12 @@ export function useVehicleVisual(paused = false, visible = true, diagnostic = fa
   const factoryPaint = colors.find(row => row.tsp === new URLSearchParams(cloud.data?.params).get('color'));
   const paint = !m.hasCustomPaint && factoryPaint ? factoryPaint : m.paint;
   const family = marketFamily(m.vehicle?.carType, modelName);
-  const sample = m.simulated && hasLocalCarAssets && ['C10', 'B10'].includes(family) ? asset(family === 'B10' ? 'b10.png' : 'c10.png') : undefined;
-  const picture = vehiclePicture(source, [...urls, ...(useLegacy ? photo.data ?? [] : [])], market?.image, sample, failed);
+  const demoC10 = m.simulated && family === 'C10';
+  const sample = demoC10 ? demoPaintPreview(mode === '3d' ? paint : undefined) :
+    m.simulated && family === 'B10' && hasLocalCarAssets ? asset('b10.png') : undefined;
+  // Selecting the catalog opens a picker. Keep any cached original or demo
+  // image until a paint is actually selected, without starting a VIN request.
+  const picture = vehiclePicture(source === 'market' && !market?.image ? 'auto' : source, [...urls, ...(useLegacy ? photo.data ?? [] : [])], market?.image, sample, failed);
   const fetchingPhoto = readOfficial && (manifest.isFetching || useLegacy && photo.isFetching);
   const pictureNote = source === 'market' ? market?.image ? '商城图片加载失败' : '请选择商城车型和车漆' :
     fetchingPhoto ? '正在读取 VIN 原车图' : !m.client || !m.vehicle?.vin ? '当前车辆暂无 VIN 原车图' :
@@ -170,8 +182,7 @@ export function useVehicleVisual(paused = false, visible = true, diagnostic = fa
     window.addEventListener('online', reset);
     return () => window.removeEventListener('online', reset);
   }, [failureKey]);
-  const scene = background === 'auto' ? m.colorScheme === 'dark' ? 'night' : 'day' : background;
-  return { mode, setMode, background, scene, colorScheme: m.colorScheme, setBackground, quality, setQuality, wrap, setWrap, market, modelName, queryKey, source, setSource, manifestKey,
+  return { mode, setMode, iconsOnly, setIconsOnly, demoC10: demoC10 && picture?.[0] === 'local', background, scene, setBackground, quality, setQuality, wrap, setWrap, market, modelName, queryKey, source, setSource, manifestKey,
     setMarket: (next: MarketSelection) => setMarketByVehicle(previous => ({ ...previous, [pictureKey]: next })),
     paint, colors, picture, failPicture, retryPicture, pictureNote, canRetryPicture: !fetchingPhoto && (readOfficial || source === 'market' && !!market?.image), cloud, visible, autoPicture, fetchingPhoto,
     noModel, retryingModel: matchingRetry && modelRetry.isPending, canRetryModel: read3D && !diagnostic,
@@ -287,7 +298,7 @@ export function VehicleModel({ visual, home = false, editingWrap = false, onStat
 }) {
   const frame = useRef<HTMLIFrameElement>(null);
   const [phase, setPhase] = useState<'loading' | 'full' | 'unavailable'>('loading');
-  const { scene: background, colorScheme, paintOverride, quality, wrap, cloud, visible } = visual;
+  const { scene: background, paintOverride, quality, wrap, cloud, visible } = visual;
   const viewer = visual.retryingModel ? '' : visual.viewer;
   const cloudAsset = cloud.data;
   const trace = cloudAsset?.trace;
@@ -299,6 +310,7 @@ export function VehicleModel({ visual, home = false, editingWrap = false, onStat
   else if (visual.autoPicture) status = '2d';
   else if (visual.noModel) status = 'missing';
   else if (viewer) status = phase;
+  if (status === 'unavailable' && visual.picture?.[0] === 'local') status = '2d';
   const wrapPayload = useMemo(() => {
     if (!viewer || !visible) return 'null';
     const faces = Object.fromEntries(Object.entries(wrap).map(([side, items]) => [side,
@@ -318,7 +330,8 @@ export function VehicleModel({ visual, home = false, editingWrap = false, onStat
     const target = frame.current?.contentWindow;
     const origin = isolated ? '*' : location.origin;
     if (target && latestVisibility.current) {
-      const floor = getComputedStyle(document.documentElement).getPropertyValue('--bg').trim();
+      // The night panorama can also be chosen while the rest of the app is light.
+      const floor = getComputedStyle(document.documentElement).getPropertyValue('--night-floor').trim();
       target.postMessage({ t: 'surface', view: latestSurface.current }, origin);
       target.postMessage({ ...latestAppearance.current, floor }, origin);
     }
@@ -357,7 +370,7 @@ export function VehicleModel({ visual, home = false, editingWrap = false, onStat
   }, [viewer, visible, phase, trace]);
   useEffect(() => {
     if (viewer) sendPresentation();
-  }, [viewer, appearance, colorScheme, visible, surface, sendPresentation]);
+  }, [viewer, appearance, visible, surface, sendPresentation]);
   let nativeUrl = viewer;
   if (!isolated && viewer) {
     const url = new URL(viewer, location.href);
@@ -381,7 +394,9 @@ export function VehicleModel({ visual, home = false, editingWrap = false, onStat
             if (frame.current?.contentWindow === target) { trace?.('transferError'); setPhase('unavailable'); }
           });
         }} />}
-    {status === 'loading' && <div className="c3d-loader" role="status" aria-label="加载 3D 车模" />}
+    {status === 'loading' && (home && visual.demoC10 && image ?
+      <img className="static3d contain" data-landscape src={image} alt="车辆外观，正在加载 3D 车模" /> :
+      <div className="c3d-loader" role="status" aria-label="加载 3D 车模" />)}
     {(status === 'missing' || status === 'unavailable') && <div className="car-image-missing">
       <Icon name="car" size={48} />
       <span className="tiny" role="status">{visual.modelRetryFailed ? '无法重新加载车模' :
@@ -390,10 +405,10 @@ export function VehicleModel({ visual, home = false, editingWrap = false, onStat
     </div>}
     {visible && status === 'full' && <OrbitSurface key={String(home)} home={home} send={sendOrbit} />}
     {status === '2d' && <>
-      {image ? <img className="static3d contain" src={image} alt="车辆外观" referrerPolicy="no-referrer" onError={() => visual.failPicture(image)} /> :
+      {image ? <img className="static3d contain" data-landscape={visual.demoC10 || undefined} src={image} alt="车辆外观" referrerPolicy="no-referrer" onError={() => visual.failPicture(image)} /> :
         <div className="car-image-missing"><Icon name="car" size={72} />{!home && <><span role="status">{visual.pictureNote}</span>
           {visual.canRetryPicture && <button className="link" onClick={visual.retryPicture}>重新加载外观图</button>}</>}</div>}
-      {!home && <div className="c3d-badge">{visual.picture?.[0] === 'vin' ? 'VIN 原车图' : visual.picture?.[0] === 'market' && visual.market ? visual.market.model + ' · ' + visual.market.year + ' · 2D 商城' : '2D 外观'}</div>}
+      {!home && visual.picture?.[0] !== 'local' && <div className="c3d-badge">{visual.picture?.[0] === 'vin' ? 'VIN 原车图' : visual.picture?.[0] === 'market' && visual.market ? visual.market.model + ' · ' + visual.market.year + ' · 2D 商城' : '2D 外观'}</div>}
     </>}
   </div>;
 }

@@ -1,4 +1,5 @@
 import Capacitor
+import CoreBluetooth
 import CryptoKit
 import Foundation
 import LocalAuthentication
@@ -32,11 +33,13 @@ final class LeapBridgeViewController: CAPBridgeViewController, UIGestureRecogniz
         bridge?.registerPluginInstance(LeapAuthPlugin())
         bridge?.registerPluginInstance(LeapWidgetPlugin())
         bridge?.registerPluginInstance(LeapSettingsPlugin())
+        bridge?.registerPluginInstance(LeapMapPlugin())
+        bridge?.registerPluginInstance(LeapGlassNavigationPlugin())
+        bridge?.registerPluginInstance(VehicleBluetoothPlugin())
         bridge?.registerPluginInstance(LeapCheckInPlugin())
         bridge?.registerPluginInstance(LeapRecorderPlugin())
         if #available(iOS 26.0, *) {
             bridge?.registerPluginInstance(LeapTripPlugin())
-            bridge?.registerPluginInstance(LeapGlassNavigationPlugin())
         }
 
         webView?.addGestureRecognizer(edgeBack)
@@ -49,7 +52,15 @@ final class LeapBridgeViewController: CAPBridgeViewController, UIGestureRecogniz
     func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
         guard gestureRecognizer === edgeBack, edgeBack.isEnabled, presentedViewController == nil else { return false }
         let velocity = edgeBack.velocity(in: edgeBack.view)
-        return velocity.x > abs(velocity.y)
+        let delta = edgeBack.translation(in: edgeBack.view)
+        return velocity.x > abs(velocity.y) || (velocity.x == 0 && delta.x > abs(delta.y))
+    }
+
+    // A horizontal pan at the edge can begin on WKWebView's own scroll view.
+    // The web layer arbitrates maps and sliders, and ignores duplicate touches.
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                           shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
+        gestureRecognizer === edgeBack && otherGestureRecognizer is UIPanGestureRecognizer
     }
 
     @objc private func handleEdgeBack(_ gesture: UIScreenEdgePanGestureRecognizer) {
@@ -69,7 +80,12 @@ final class LeapBridgeViewController: CAPBridgeViewController, UIGestureRecogniz
                 phase = .moved
             }
         case .ended:
-            phase = presentedViewController == nil && translation.x >= 72 && translation.x > abs(translation.y) ? .committed : .cancelled
+            let velocity = gesture.velocity(in: gesture.view).x
+            let width = gesture.view?.bounds.width ?? 390
+            let farEnough = translation.x >= min(112, width * 0.28)
+            let flick = translation.x >= 76 && velocity > 650
+            let forward = velocity >= -180 && translation.x > abs(translation.y)
+            phase = presentedViewController == nil && forward && (farEnough || flick) ? .committed : .cancelled
         case .cancelled, .failed:
             phase = .cancelled
         default:
@@ -153,7 +169,11 @@ final class LeapVaultPlugin: CAPPlugin, CAPBridgedPlugin {
         if result == errSecItemNotFound {
             result = SecItemAdd(base.merging(update) { current, _ in current } as CFDictionary, nil)
         }
-        if result == errSecSuccess { call.resolve() }
+        if result == errSecSuccess {
+            if key == "leapmotor-session" {
+                DispatchQueue.main.async { VehicleBluetoothPlugin.accountChanged(); call.resolve() }
+            } else { call.resolve() }
+        }
         else { call.reject("安全存储写入失败") }
     }
 
@@ -161,8 +181,12 @@ final class LeapVaultPlugin: CAPPlugin, CAPBridgedPlugin {
         guard let key = call.getString("key") else { call.reject("参数不完整"); return }
         let result = SecItemDelete(query(key) as CFDictionary)
         if result == errSecSuccess || result == errSecItemNotFound {
-            if key == "leapmotor-session", #available(iOS 26.0, *) {
-                DispatchQueue.main.async { try? TripRecorder.shared.configure(account: "", cars: [:]); call.resolve() }
+            if key == "leapmotor-session" {
+                DispatchQueue.main.async {
+                    VehicleBluetoothPlugin.accountSignedOut()
+                    if #available(iOS 26.0, *) { try? TripRecorder.shared.configure(account: "", cars: [:]) }
+                    call.resolve()
+                }
             } else { call.resolve() }
         }
         else { call.reject("安全存储删除失败") }
@@ -272,7 +296,7 @@ final class LeapAuthPlugin: CAPPlugin, CAPBridgedPlugin {
 final class LeapWidgetPlugin: CAPPlugin, CAPBridgedPlugin {
     let identifier = "LeapWidgetPlugin"
     let jsName = "LeapWidget"
-    let pluginMethods: [CAPPluginMethod] = ["update", "clear", "take", "publishQuick", "takeDemo", "openShortcuts", "directAvailable"].map {
+    let pluginMethods: [CAPPluginMethod] = ["update", "clear", "take", "publishQuick", "takeDemo", "controlCenterStatus", "directAvailable"].map {
         CAPPluginMethod(name: $0, returnType: CAPPluginReturnPromise)
     }
     private let storage = LeapWidgetStorage.defaults
@@ -283,10 +307,18 @@ final class LeapWidgetPlugin: CAPPlugin, CAPBridgedPlugin {
         call.resolve(["available": true])
     }
 
-    @objc func openShortcuts(_ call: CAPPluginCall) {
-        DispatchQueue.main.async {
-            UIApplication.shared.open(URL(string: "shortcuts://")!, options: [:]) { opened in
-                if opened { call.resolve() } else { call.reject("请先安装 Apple 的「快捷指令」App") }
+    @objc func controlCenterStatus(_ call: CAPPluginCall) {
+        guard #available(iOS 18.0, *) else {
+            call.resolve(["available": false])
+            return
+        }
+        Task {
+            do {
+                let controls = try await ControlCenter.shared.currentControls()
+                let kinds = Set(controls.map(\.kind).filter { $0.hasPrefix("com.leapmore.") })
+                call.resolve(["available": true, "kinds": Array(kinds)])
+            } catch {
+                call.resolve(["available": true])
             }
         }
     }
@@ -353,13 +385,60 @@ final class LeapWidgetPlugin: CAPPlugin, CAPBridgedPlugin {
 }
 
 @objc(LeapSettingsPlugin)
-final class LeapSettingsPlugin: CAPPlugin, CAPBridgedPlugin, UIDocumentPickerDelegate {
+final class LeapSettingsPlugin: CAPPlugin, CAPBridgedPlugin, UIDocumentPickerDelegate, CBCentralManagerDelegate {
     let identifier = "LeapSettingsPlugin"
     let jsName = "LeapSettings"
-    let pluginMethods: [CAPPluginMethod] = ["open", "openAmap", "saveCsv", "saveText", "saveRewardImage", "getAppIcon", "setAppIcon", "setEdgeBackEnabled"].map {
+    let pluginMethods: [CAPPluginMethod] = ["open", "openAmap", "saveCsv", "saveText", "saveRewardImage", "saveTripFile", "getAppIcon", "setAppIcon", "setEdgeBackEnabled", "checkBluetooth"].map {
         CAPPluginMethod(name: $0, returnType: CAPPluginReturnPromise)
     }
     private var pendingExport: (call: CAPPluginCall, folder: URL)?
+    private var bluetoothCheck: CAPPluginCall?
+    private var central: CBCentralManager?
+
+    @objc func checkBluetooth(_ call: CAPPluginCall) {
+        DispatchQueue.main.async { [self] in
+            guard self.bluetoothCheck == nil else {
+                call.resolve(["state": "unavailable"])
+                return
+            }
+            let authorization = CBManager.authorization
+            guard authorization == .allowedAlways ||
+                    (authorization == .notDetermined && call.getBool("request", false)) else {
+                call.resolve(["state": "unauthorized",
+                              "permission": authorization == .notDetermined ? "requestable" : "settings"])
+                return
+            }
+            self.bluetoothCheck = call
+            self.central = CBCentralManager(delegate: self, queue: .main,
+                                            options: [CBCentralManagerOptionShowPowerAlertKey: false])
+            DispatchQueue.main.asyncAfter(deadline: .now() + 10) { [weak self] in
+                guard self?.bluetoothCheck === call else { return }
+                self?.finishBluetoothCheck("unavailable")
+            }
+        }
+    }
+
+    func centralManagerDidUpdateState(_ central: CBCentralManager) {
+        guard central === self.central else { return }
+        switch central.state {
+        case .poweredOn: finishBluetoothCheck("ready")
+        case .poweredOff: finishBluetoothCheck("off")
+        case .unsupported: finishBluetoothCheck("unsupported")
+        case .unauthorized: finishBluetoothCheck("unauthorized")
+        case .unknown, .resetting: break
+        @unknown default: finishBluetoothCheck("unavailable")
+        }
+    }
+
+    private func finishBluetoothCheck(_ state: String) {
+        let check = bluetoothCheck
+        bluetoothCheck = nil
+        central = nil
+        let authorization = CBManager.authorization
+        let permission = authorization == .allowedAlways ? "granted" :
+            authorization == .notDetermined ? "requestable" : "settings"
+        check?.resolve(["state": state, "permission": permission])
+    }
 
     @objc func setEdgeBackEnabled(_ call: CAPPluginCall) {
         let enabled = call.getBool("enabled", false)
@@ -437,12 +516,35 @@ final class LeapSettingsPlugin: CAPPlugin, CAPBridgedPlugin, UIDocumentPickerDel
         }
     }
 
-    private func exportFile(_ call: CAPPluginCall, name: String, prepare: @escaping (URL) throws -> Void) {
-        DispatchQueue.main.async {
-            guard let controller = self.bridge?.viewController, self.pendingExport == nil else {
-                call.reject("无法打开系统保存窗口")
-                return
+    @objc func saveTripFile(_ call: CAPPluginCall) {
+        guard let name = call.getString("name"),
+              name.range(of: #"\Aleapmore-track-[0-9]{8}-[0-9]{6}\.(?:csv|png)\z"#, options: .regularExpression) != nil,
+              let token = call.getString("token"),
+              token.range(of: #"\A[0-9a-f]{32}\z"#, options: .regularExpression) != nil,
+              let bytes = call.getInt("bytes"), bytes > 0,
+              let cache = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first else {
+            call.reject("行程文件参数无效")
+            return
+        }
+        let source = cache.appendingPathComponent("leapmore-export-" + token + String(name.suffix(4)))
+        exportFile(call, name: name) { file in
+            let attributes = try source.resourceValues(forKeys: [.isSymbolicLinkKey, .isRegularFileKey, .fileSizeKey])
+            guard attributes.isSymbolicLink != true, attributes.isRegularFile == true,
+                  attributes.fileSize == bytes else { throw CocoaError(.fileReadCorruptFile) }
+            if name.hasSuffix(".png") {
+                let handle = try FileHandle(forReadingFrom: source)
+                defer { try? handle.close() }
+                let header = Data([137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82])
+                guard bytes >= 45, try handle.read(upToCount: header.count) == header else {
+                    throw CocoaError(.fileReadCorruptFile)
+                }
             }
+            try FileManager.default.copyItem(at: source, to: file)
+        }
+    }
+
+    private func exportFile(_ call: CAPPluginCall, name: String, prepare: @escaping (URL) throws -> Void) {
+        DispatchQueue.global(qos: .userInitiated).async {
             let manager = FileManager.default
             let folder = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
             let file = folder.appendingPathComponent(name)
@@ -454,10 +556,18 @@ final class LeapSettingsPlugin: CAPPlugin, CAPBridgedPlugin, UIDocumentPickerDel
                 call.reject("无法准备导出文件")
                 return
             }
-            self.pendingExport = (call, folder)
-            let picker = UIDocumentPickerViewController(forExporting: [file], asCopy: true)
-            picker.delegate = self
-            controller.present(picker, animated: true)
+            DispatchQueue.main.async {
+                guard let controller = self.bridge?.viewController, controller.viewIfLoaded?.window != nil,
+                      controller.presentedViewController == nil, self.pendingExport == nil else {
+                    try? manager.removeItem(at: folder)
+                    call.reject("无法打开系统保存窗口")
+                    return
+                }
+                self.pendingExport = (call, folder)
+                let picker = UIDocumentPickerViewController(forExporting: [file], asCopy: true)
+                picker.delegate = self
+                controller.present(picker, animated: true)
+            }
         }
     }
 

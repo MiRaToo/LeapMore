@@ -1,4 +1,4 @@
-import { cpSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { widgetVectorSvg } from './widget-vector.mjs';
 
@@ -12,6 +12,30 @@ const info = { author: 'xcode', version: 1 };
 const themes = JSON.parse(readFileSync('src/data/widgetPalette.json', 'utf8'));
 const colors = Object.entries(themes).flatMap(([theme, roles]) => Object.entries(roles).map(([role, value]) =>
   ({ name: 'widget_' + role + '_' + theme, value })));
+// Generate the same location illustration for both native widgets. GPS and addresses stay in the app.
+if (ios || platform === 'android') {
+  const roads = JSON.parse(readFileSync('src/data/roadIllustration.json', 'utf8'));
+  for (const theme of ['light', 'dark']) {
+    const name = 'widget_roads_' + theme;
+    const paths = roads.map(road => {
+      const color = road[theme];
+      if (ios) return '<path d="' + road.path + '" ' + (road.width
+        ? 'fill="none" stroke="' + color + '" stroke-width="' + road.width + '" stroke-linejoin="round" stroke-linecap="round"'
+        : 'fill="' + color + '"') + '/>';
+      return '<path android:pathData="' + road.path + '" ' + (road.width
+        ? 'android:strokeColor="' + color + '" android:strokeWidth="' + road.width + '" android:strokeLineJoin="round" android:strokeLineCap="round"'
+        : 'android:fillColor="' + color + '"') + '/>';
+    }).join('\n');
+    if (ios) {
+      writeFileSync(iosImage(name, '.svg'), '<svg xmlns="http://www.w3.org/2000/svg" width="354" height="198" viewBox="0 0 354 198">' + paths + '</svg>');
+    } else {
+      const directory = 'android/app/src/main/res/drawable';
+      mkdirSync(directory, { recursive: true });
+      writeFileSync(join(directory, 'leap_' + name + '.xml'), '<vector xmlns:android="http://schemas.android.com/apk/res/android" ' +
+        'android:width="354dp" android:height="198dp" android:viewportWidth="354" android:viewportHeight="198">' + paths + '</vector>');
+    }
+  }
+}
 if (platform === 'android') {
   const values = 'android/app/src/main/res/values';
   mkdirSync(values, { recursive: true });
@@ -50,5 +74,3 @@ for (const file of readdirSync(vectors).filter(name => name.startsWith('leap_wid
   const xml = readFileSync(join(vectors, file), 'utf8');
   writeFileSync(ios ? iosImage(name, '.svg') : join(destination, name + '.svg'), widgetVectorSvg(xml));
 }
-
-if (ios) cpSync('public/assets/leaplink-icon-simple.png', iosImage('widget_logo', '.png'));

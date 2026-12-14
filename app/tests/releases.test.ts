@@ -77,6 +77,30 @@ test('updates fall back to GitHub when GitCode is absent, has no APK, or cannot 
   }
 });
 
+test('update notes come from the matching published GitHub tag even when the mirror supplies the installer', async t => {
+  let githubReachable = true;
+  let mirrorTag = 'v0.3.0';
+  t.mock.method(globalThis, 'fetch', async (url: string) => {
+    if (url.includes('api.gitcode.com')) return Response.json([{ ...mirrorRelease(mirrorTag), body: 'Mirror notes' }]);
+    if (!githubReachable) throw new TypeError('GitHub unavailable');
+    return Response.json([
+      release('v0.3.0', { draft: true, body: 'Draft' }),
+      release('v0.3.0', { assets: [], body: '  ## 行程记录\n- 调整记录逻辑  ' }),
+      release('v0.2.0', { body: 'Previous notes' }),
+      release('v0.4.0', { assets: [], body: 'Other version notes' }),
+    ]);
+  });
+  const update = await checkUpdates('github', repositories, 'android');
+  assert.equal(update?.source, 'gitcode');
+  assert.equal(update?.githubNotes, '## 行程记录\n- 调整记录逻辑');
+  mirrorTag = 'v0.5.0';
+  assert.equal((await checkUpdates('github', repositories, 'android'))?.githubNotes, undefined);
+  githubReachable = false;
+  const offline = await checkUpdates('github', repositories, 'android');
+  assert.equal(offline?.tag, 'v0.5.0');
+  assert.equal(offline?.githubNotes, undefined);
+});
+
 test('release version ordering compares numbers and prerelease tags', () => {
   assert.ok(compareVersions('v0.12.0', '0.9.1') > 0);
   assert.ok(compareVersions('v0.1.0', '0.1.0-rc.2') > 0);

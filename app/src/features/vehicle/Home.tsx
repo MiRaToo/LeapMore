@@ -1,55 +1,74 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import { memo, useEffect, useState } from 'react';
 import type { RefObject } from 'react';
-import { Link } from 'react-router-dom';
-import { useModelContext } from '../context';
+import { Capacitor } from '@capacitor/core';
+import { Link, useLocation, useSearchParams } from 'react-router-dom';
+import { useModelContext, useVehicleRefreshing } from '../context';
 import { ControlNotice } from './commands';
-import { chargeLabels, QuickButton, useVehicleControls } from './controls';
-import { Hint, Sheet, stamp, value } from '../../ui/components';
+import { VehicleShortcuts, useVehicleControls } from './controls';
+import { HomeFleet } from './HomeFleet';
+import { VehicleControl } from './VehicleControl';
+import { clock, stamp, value } from '../../ui/components';
+import { ChildPageLink } from '../../ui/pageNavigation';
 import { Icon } from '../../ui/Icon';
 import type { IconName } from '../../ui/Icon';
-import { ParkingPhoto, mapPoint } from './Location';
+import { mapPoint, positionAge } from './Location';
+import { ParkingPhoto } from './ParkingPhoto';
 import { AmapView, homeMapAnchor } from './AmapView';
 import { amapVehicleScope, useAmapAddress } from './amapServices';
 import { useChargingConfig, usePreheatSchedules } from './chargeSchedules';
 import { SentryIndicator } from './Sentry';
 
-function Meter({ percent, icon, range }: { percent: number | null; icon: 'battery' | 'fuel'; range?: number | null }) {
-  return <div className="dual-col"><div className="dual-head"><Icon name={icon} size={16} /><b className="num">{value(percent)}{percent !== null && '%'}</b>
-    {range !== undefined && <span className="dual-range">{value(range)} km</span>}</div>
-    <div className={'soc-bar ' + (icon === 'fuel' ? 'fuel' : '')}><b style={{ width: Math.min(100, Math.max(0, percent ?? 0)) + '%' }} /></div></div>;
+import { HomeClimate } from './HomeClimate';
+import { Tires } from './Tires';
+
+function Battery({ percent, charging }: { percent: number | null; charging: boolean }) {
+  return <span aria-hidden="true" className="home-battery" data-charging={charging || undefined}>
+    <i style={{ width: Math.min(100, Math.max(0, percent ?? 0)) + '%' }} />
+    {charging && <Icon name="bolt" size={12} />}
+  </span>;
 }
-export function Tires({ close }: { close: () => void }) {
-  const { current, tireRange, tireAlerts, setTireRange } = useModelContext();
-  const [editing, setEditing] = useState(false);
-  const [min, setMin] = useState(String(tireRange.min));
-  const [max, setMax] = useState(String(tireRange.max));
-  const minimum = Number(min), maximum = Number(max);
-  const valid = Number.isSafeInteger(minimum) && Number.isSafeInteger(maximum) && minimum > 0 && minimum < maximum;
-  return <Sheet title="胎压" sub="车头朝前 · 冷胎胎压" close={close} showClose className="tire-sheet">
-    <div className="tire-diagram">
-      <svg className="tire-car" viewBox="0 0 100 180" aria-label="车辆顶视图"><rect x="22" y="8" width="56" height="164" rx="24" fill="var(--bg-soft)" stroke="var(--line-strong)" strokeWidth="2" />
-        <path d="M29 46 Q50 32 71 46L66 65H34ZM34 115h32l5 23Q50 146 29 138Z" fill="var(--line-strong)" />
-        <path d="M50 18l-7 9h14Z" fill="var(--accent)" />
-        {[21, 73].map(x => [37, 124].map(y => <rect key={x + ':' + y} x={x} y={y} width="7" height="23" rx="2" fill="var(--text2)" />))}</svg>
-      {['左前', '右前', '左后', '右后'].map((label, index) => <div className={'tire tire-point tire-' + index} data-pressure-alert={tireAlerts[index] || undefined} key={label}>
-        <span>{label}</span><b>{value(current.tires[index])}</b><small>{tireAlerts[index] ? 'kPa · 异常' : 'kPa'}</small>
-      </div>)}
-    </div><div className="tire-footer"><span className="tiny muted">提醒范围 {tireRange.min}–{tireRange.max} kPa</span>
-      <button className="link" aria-expanded={editing} onClick={() => { setMin(String(tireRange.min)); setMax(String(tireRange.max)); setEditing(!editing); }}>
-        {editing ? '取消' : '设置范围'}</button></div>
-    {editing && <form className="tire-range" onSubmit={e => { e.preventDefault(); if (valid) { setTireRange({ min: minimum, max: maximum }); setEditing(false); } }}>
-      <label>最低胎压（kPa）<input type="number" inputMode="numeric" min={1} step={1} value={min} onChange={e => setMin(e.target.value)} /></label>
-      <label>最高胎压（kPa）<input type="number" inputMode="numeric" min={1} step={1} value={max} onChange={e => setMax(e.target.value)} /></label>
-      <button type="submit" className="btn accent sm" disabled={!valid}>保存范围</button>
-      <span className="tiny muted">以车辆铭牌标注的冷胎压力为准。</span>
-    </form>}
-  </Sheet>;
-}
+
 function Entry({ icon, title, to, action, alert, scheduled }: { icon: IconName; title: string; to?: string; action?: () => void; alert?: boolean; scheduled?: boolean }) {
-  const body = <><span className="entry-ic"><Icon name={icon} size={21} /></span><span className="entry-title">{title}</span></>;
-  return to ? <Link className="card entry" to={to} data-scheduled={scheduled || undefined} aria-description={scheduled ? '已开启充电或电池预热预约' : undefined}>{body}</Link> :
-    <button className="card entry" data-pressure-alert={alert || undefined} aria-description={alert ? '胎压异常' : undefined} onClick={action}>{body}</button>;
+  const body = <><span className="entry-ic"><Icon name={icon} size={24} /></span><span className="entry-title">{title}</span></>;
+  return to ? <Link className="entry" to={to} data-scheduled={scheduled || undefined} aria-description={scheduled ? '已开启充电或电池预热预约' : undefined}>{body}</Link> :
+    <button type="button" className="entry" data-pressure-alert={alert || undefined} aria-description={alert ? '胎压异常' : undefined} onClick={action}>{body}</button>;
 }
+const RangeSummary = memo(function RangeSummary({ range, soc, reev, fuel, electricRange, fuelRange, charging, chargeLabel }: {
+  range: number | null; soc: number | null; reev: boolean; fuel: number | null; electricRange: number | null;
+  fuelRange: number | null; charging: boolean; chargeLabel: string;
+}) {
+  return <Link className="home-range" to="/charging">
+    <div className="energy-val">{value(range)}<i>km</i></div>
+    <div className="soc-line">
+      <Battery percent={soc} charging={charging} />
+      <span>{value(soc)}{soc !== null && '%'}</span>
+      {reev && <><Icon name="fuel" size={16} /><span>{value(fuel)}{fuel !== null && '%'}</span></>}
+      <span className="hero-charge">{chargeLabel}</span>
+    </div>
+    {reev && <div className="split-range">电 {value(electricRange)} km · 油 {value(fuelRange)} km</div>}
+  </Link>;
+});
+
+function RefreshVehicle() {
+  const { refresh } = useModelContext();
+  const refreshing = useVehicleRefreshing();
+  return <button className="hero-refresh" aria-label="刷新" aria-busy={refreshing} disabled={refreshing}
+    onClick={() => void refresh(true)}><Icon name="refresh" size={22} /></button>;
+}
+
+const HomeMap = memo(function HomeMap({ active, lat, lon, illustrated }: { active: boolean; lat: number; lon: number; illustrated: boolean }) {
+  const { pathname } = useLocation();
+  const keep = Capacitor.getPlatform() === 'android' && ['/home', '/records', '/energy', '/mine'].includes(pathname);
+  const [retained, setRetained] = useState(false);
+  useEffect(() => {
+    if (active || !keep) setRetained(active && keep);
+  }, [active, keep]);
+  // Keep the decoded frame while switching root tabs. The coordinate key on
+  // this component discards it if the car moves while the map is offscreen.
+  if (!active && !(keep && retained)) return null;
+  return <div className="home-mini-map"><AmapView lat={lat} lon={lon} height="100%" preview illustrated={illustrated} /></div>;
+});
+
 export function Home({ active, modelSlot }: { active: boolean; modelSlot: RefObject<HTMLDivElement> }) {
   const model = useModelContext();
   const c = useVehicleControls();
@@ -57,64 +76,48 @@ export function Home({ active, modelSlot }: { active: boolean; modelSlot: RefObj
   const { schedules: preheat } = usePreheatSchedules(active);
   const scheduled = model.canSee('control') && ((model.simulated ? c.settings.schedule : chargePlan.data?.enabled) || preheat.data?.some(plan => plan.enabled));
   const v = model.current;
-  const [edit, setEdit] = useState(false);
-  const [nickname, setNickname] = useState(model.name);
-  const [preset, showPreset] = useState(false);
-  const presetTrigger = useRef<HTMLButtonElement>(null);
-  const presetId = useId();
+  const [params, updateParams] = useSearchParams();
+  function controls(open: boolean) {
+    const next = new URLSearchParams(params);
+    if (open) next.set('panel', 'control');
+    else next.delete('panel');
+    updateParams(next, { replace: true });
+  }
   const [tires, showTires] = useState(false);
   const [picture, showPicture] = useState(false);
   useEffect(() => {
-    if (!active) { setEdit(false); showPreset(false); showTires(false); showPicture(false); }
+    if (!active) { showTires(false); showPicture(false); }
   }, [active]);
-  useEffect(() => {
-    if (!active || !preset) return;
-    const hide = (e: PointerEvent) => {
-      if (!presetTrigger.current?.contains(e.target as Node) && !(e.target as Element).closest('.preset-bubble')) showPreset(false);
-    };
-    const escape = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return;
-      showPreset(false);
-      presetTrigger.current?.focus();
-    };
-    document.addEventListener('pointerdown', hide);
-    document.addEventListener('keydown', escape);
-    return () => { document.removeEventListener('pointerdown', hide); document.removeEventListener('keydown', escape); };
-  }, [active, preset]);
-  function saveName() { if (model.vehicle && nickname.trim()) model.rename(model.vehicle, nickname); setEdit(false); }
-  const controlBlocked = !!c.reason('climate');
   const point = v.location && v.location.coordinate !== 'unknown' ? mapPoint(v.location) : null;
-  const { data: locationAddress, hasKey } = useAmapAddress(model.canResolveVehicleAddress ? point : null,
+  const { data: locationAddress } = useAmapAddress(model.canResolveVehicleAddress ? point : null,
     active && model.canSee('location') && !model.simulated, amapVehicleScope(model.profileScope, model.vehicle));
-  const mapTitle = locationAddress ? locationAddress.length > 8 ? '…' + locationAddress.slice(-8) : locationAddress : '车辆位置';
+  const shortAddress = locationAddress && locationAddress.length > 8 ? '…' + locationAddress.slice(-8) : locationAddress;
+  const mapTitle = model.simulated && point ? '世纪公园' : shortAddress || '车辆位置';
   const reev = v.powertrain === 'reev';
   const showPreviousState = !model.simulated && (model.scenario === 'offline' || model.scenario === 'stale');
-  const updateTime = model.simulated ? (model.scenario === 'offline' ? '缓存' : '今天 20:35') : stamp(v.at);
-  const updateLabel = showPreviousState ? (v.at ? '上次车况 · ' + updateTime : '暂无车况') : '状态更新 · ' + updateTime;
+  const updateTime = model.simulated ? model.debug.updated ? clock(model.debug.updated) : '20:35' : stamp(v.at);
+  const demoOffline = model.simulated && model.scenario === 'offline';
+  const demoStale = model.simulated && model.scenario === 'stale';
+  const stateLabel = demoOffline ? '车辆离线' : demoStale ? '数据可能过期' : v.driving == null ? '状态未知' : v.driving ? '行驶中' : '已驻车';
+  const updateLabel = demoOffline ? '缓存车况' : demoStale ? '38 分钟前' :
+    showPreviousState ? (v.at ? '上次车况 · ' + updateTime : '暂无车况') : updateTime + ' 更新';
   const recoveryLabel = '正在重新读取车况' + (v.at ? ' · 上次更新 ' + updateTime : '');
   return <div className="home">
-    <div className="hero">
-      <header className="hero-top"><div className="hero-title"><div className="name">
-        {edit ? <input className="name-input" autoFocus value={nickname} maxLength={10} aria-label="车辆昵称"
-          onChange={e => setNickname(e.target.value)} onBlur={saveName} onKeyDown={e => { if (e.key === 'Enter') saveName(); if (e.key === 'Escape') setEdit(false); }} /> :
-          <button className="name-btn" title="双击修改昵称" onDoubleClick={() => { setNickname(model.name); setEdit(true); }}>{model.name}</button>}
-        <Link className="name-chev" to="/vehicles" aria-label="切换车辆"><Icon name="chevrond" size={17} /></Link></div>
-        <div className="sub" role="status">{model.stateRecovering ? recoveryLabel : updateLabel}</div></div>
+    <div className="hero" data-reev={reev || undefined}>
+      <header className="hero-top"><div className="hero-title">
+        <HomeFleet key={model.profileScope + ':' + model.vehicleId} active={active} />
+        <div className="sub" role="status">
+          <span className="hero-state" data-warn={showPreviousState || model.scenario === 'stale' || model.scenario === 'offline' || undefined}>
+            <i aria-hidden="true" />{stateLabel}</span>
+          <span>{model.stateRecovering ? recoveryLabel : updateLabel}</span>
+        </div></div>
         <div className="hero-tools">
-          <div className="hero-status">
-            <span className="hero-state" data-active={v.driving || undefined}><i aria-hidden="true" />{v.driving == null ? '状态未知' : v.driving ? '行驶中' : '已驻车'}</span>
-            <Link className="hero-charge" data-active={v.charging === 'charging' || v.charging === 'done' || undefined} to="/charging">
-              <Icon name={v.charging === 'charging' ? 'bolt' : 'plug'} size={14} />{chargeLabels[v.charging]}</Link>
-          </div>
-          <button className="hero-refresh" aria-label="刷新" aria-busy={model.refreshing} disabled={model.refreshing}
-            onClick={() => void model.refresh(true)}><Icon name="refresh" size={17} /></button>
+          <RefreshVehicle />
         </div>
       </header>
       <div className="hero-metrics">
-        {reev ? <div className="dual-soc"><Meter percent={v.soc} range={v.electricRange} icon="battery" /><Meter percent={v.fuel} range={v.fuelRange} icon="fuel" /></div> :
-          <div className="soc-line"><Icon name="battery" size={18} /><span className="soc-text num">{value(v.soc)}{v.soc !== null && '%'}</span>
-            <div className="soc-bar"><b style={{ width: Math.min(100, Math.max(0, v.soc ?? 0)) + '%' }} /></div></div>}
-        <div className="energy-val num">{value(v.range)}<i>km</i></div>
+        <RangeSummary range={v.range} soc={v.soc} reev={reev} fuel={v.fuel} electricRange={v.electricRange}
+          fuelRange={v.fuelRange} charging={v.charging === 'charging'} chargeLabel={c.chargeLabel} />
         <div className="hero-lock">
           {c.sentryActive && <div className="hero-sentry"><SentryIndicator /></div>}
           <button className="lock-state" disabled={!model.cabin.action(110) || !!c.reason('lock')} onClick={c.lock}>
@@ -123,53 +126,36 @@ export function Home({ active, modelSlot }: { active: boolean; modelSlot: RefObj
           {model.scenario === 'pending' && <div className="pending-lock"><span className="pill pending">待车端确认</span></div>}</div>
       </div>
       <div className="home-model-slot" ref={modelSlot} aria-hidden="true" />
-      <div className="hero-actions">
-        {model.cabin.action(110) && <QuickButton icon={c.locked === false ? 'doorLock' : 'doorUnlock'} label={c.locked === false ? '上锁' : '解锁'} title={c.lockTitle}
-          status={c.locked === null ? '车门锁状态未知' : c.locked ? '车门已锁' : '车门未锁'} active={c.locked === false} onClick={c.lock} disabled={!!c.reason('lock')} />}
-        {model.cabin.action(130) && <QuickButton icon={c.trunk ? 'tailgateOpen' : 'tailgate'} label="后备箱" title={c.trunkTitle}
-          status={c.trunk === null ? '后备箱状态未知' : c.trunk ? '后备箱未关' : '后备箱已关'} active={c.trunk === true} onClick={c.toggleTrunk} disabled={!!c.reason('trunk')} />}
-        {model.cabin.action(230) && <QuickButton icon={c.window.icon} label="车窗" title="车窗" status={c.window.status} active={c.windowOpen}
-          onClick={c.toggleWindow} disabled={!c.canToggleWindow} />}
-        {model.cabin.action(240) && <QuickButton icon={c.shadeOpen ? 'roofShadeOpen' : 'roofShade'} label="遮阳帘" title="遮阳帘"
-          status={c.shadeOpen === null ? '遮阳帘状态未知' : c.shadeOpen ? '遮阳帘未关' : '遮阳帘已关'} active={c.shadeOpen === true} onClick={c.shade} disabled={!!c.reason('shade')} />}
-      </div>
+      <VehicleShortcuts visible={active} />
     </div>
     <div className="home-cards">
       {!(model.stateRecovering && model.scenario === 'offline') && <ControlNotice />}
-      {model.simulated && model.scenario === 'stale' && <Hint kind="warn" icon="clock">数据可能过期 · 38 分钟前</Hint>}
       <div className="grid2">
-        <section className="card climate"><div className="ch-top"><Link to="/climate"><div className="temp-main num">{value(v.inside, 1)}<i>℃</i></div><div className="temp-label">车内温度</div></Link>
-          {model.cabin.action(170) && <button className={'fan-btn' + (c.climateOn ? ' on' : '')} aria-label="空调开关" disabled={controlBlocked} onClick={c.toggleClimate}><Icon name="climateFan" size={21} /></button>}</div>
-          <Link className="temp-target num" to="/climate" aria-label={'空调目标温度 ' + (c.targetTemp === null ? '未上报' : c.targetTemp + '℃')}>{value(c.targetTemp, 1)}<i>℃</i></Link>
-          <div className="preset-actions">{model.cabin.action(170) && c.availablePresets.length > 0 && <button ref={presetTrigger} className={'round-btn' + (preset ? ' on' : '')} disabled={controlBlocked}
-            onClick={() => showPreset(!preset)} aria-label="空调预设" aria-expanded={preset} aria-controls={preset ? presetId : undefined}><Icon name="climatePresets" size={19} /></button>}
-            {model.cabin.action(170) && preset && <div className="preset-bubble" id={presetId} role="group" aria-label="空调预设选项">{c.availablePresets.map(p =>
-              <button key={p[0]} className={'preset-opt' + (c.settings.climate.preset === p[0] ? ' on' : '')}
-                onClick={() => { showPreset(false); c.preset(p); }}><span className="ic"><Icon name={p[1]} size={16} /></span>{p[0]}</button>)}</div>}
-            {c.hasComfort && <button className="round-btn" onClick={() => { showPreset(false); c.setSheet('seat'); }} aria-label="座椅与加热"><Icon name="seatComfort" size={19} /></button>}</div>
-        </section>
+        <HomeClimate active={active} />
         {model.canSee('location') ? <div className="card map-card">
           <Link to="/location" className="home-map-link" aria-label="查看车辆位置">
-            {active && (point ? <div className="home-mini-map"><AmapView lat={point.lat} lon={point.lon} height="100%" preview illustrated={model.simulated} /></div> : <div className="map-bg" />)}
-            {hasKey && <span className="map-top" title={locationAddress}><span className="map-title">{mapTitle}</span></span>}
-            {(point || model.simulated) && <span className="map-pin" aria-hidden="true" style={{ left: 100 * homeMapAnchor.x + '%', top: 100 * homeMapAnchor.y + '%' }}><Icon name="car" size={18} /></span>}
-            <span className="map-time">{model.simulated ? '2 分钟前' : v.location?.at ? stamp(v.location.at) : v.location ? '更新时间未知' : '暂无定位'}</span>
+            {point ? <HomeMap key={Capacitor.getPlatform() === 'android' ? point.lat + ',' + point.lon : 'map'} active={active} lat={point.lat} lon={point.lon}
+              illustrated={model.simulated} /> : active && <div className="map-bg" />}
+            <span className="map-top tile-title" title={locationAddress}><span className="map-title">{mapTitle}</span><Icon name="chevron" size={13} /></span>
+            <span className="map-time">{v.location ? positionAge(model, v.location.at) : '暂无定位'}</span>
+            {point && <span className="map-pin" aria-hidden="true" style={{ left: 100 * homeMapAnchor.x + '%', top: 100 * homeMapAnchor.y + '%' }}><Icon name="carFill" size={19} /></span>}
           </Link>
-          <div className="map-pills"><button className="map-pill" onClick={() => showPicture(true)}><Icon name="camera" size={13} />驻车照片</button>
-            {model.cabin.action(120) && <button className="map-pill" disabled={!!c.reason('find')} onClick={c.find}><Icon name="carHorn" size={13} />鸣笛寻车</button>}
+          <div className="map-pills tile-actions"><button className="map-pill" aria-label="驻车照片" onClick={() => showPicture(true)}><span><Icon name="camera" size={18} />照片</span></button>
+            {model.cabin.action(120) && <button className="map-pill" aria-label="鸣笛寻车" disabled={!!c.reason('find')} onClick={c.find}><span><Icon name="carHorn" size={18} />寻车</span></button>}
           </div></div> :
           <div className="card grant-card"><div className="confirm-ic"><Icon name="locate" /></div><b>车辆定位未授权</b>
-            <Link className="link" to="/vehicle-access">查看车辆授权</Link>{model.cabin.action(120) && <button className="map-pill" disabled={!!c.reason('find')} onClick={c.find}>鸣笛寻车</button>}</div>}
+            <ChildPageLink className="link" to="/vehicle-access">查看车辆授权</ChildPageLink>{model.cabin.action(120) && <button className="map-pill" disabled={!!c.reason('find')} onClick={c.find}>鸣笛寻车</button>}</div>}
       </div>
-      <div className="home-entries">
+      <div className="card home-entries" role="group" aria-label="车辆工具">
         <Entry icon="plug" title="充电" to="/charging" scheduled={!!scheduled} />
         <Entry icon="tirePressure" title="胎压" alert={model.tireAlerts.some(Boolean)} action={() => showTires(true)} />
-        <Entry icon="climatePresets" title="控制" to="/control" />
+        <Entry icon="climatePresets" title="控制" action={() => controls(true)} />
         <Entry icon="palette" title="外观" to="/appearance" />
       </div>
       <div className="home-caption">{model.mode === 'ha' ? <Link className="link" to="/login">登录零跑查看实时车况</Link> :
         <span>{model.simulated ? '模拟数据' : '数据来自零跑云'} · 非官方客户端</span>}</div>
     </div>
-    {active && tires && <Tires close={() => showTires(false)} />}{active && picture && <ParkingPhoto close={() => showPicture(false)} />}
+    {active && params.get('panel') === 'control' && <VehicleControl close={() => controls(false)} />}
+    {active && tires && <Tires close={() => showTires(false)} />}{active && picture && <ParkingPhoto key={model.profileScope + ':' + model.vehicleId} close={() => showPicture(false)} />}
   </div>;
 }

@@ -12,13 +12,32 @@ export const sourceUsesPhone = (source: Source) => source === 'phone' || source 
 export const sourceUsesHA = (source: Source) => source === 'ha' || source === 'hybrid';
 export type Grant = 'control' | 'location' | 'mileage';
 export type Options = { phone?: string; name?: string; color?: string; colorName?: string };
-export type Favorite = { name: string; address: string; point?: { lat: number; lon: number; poiId?: string } };
+export const favoriteIcons = [
+  ['home', '家'], ['briefcase', '工作'], ['bolt', '充电'], ['star', '星标'],
+  ['parking', '停车'], ['car', '车辆'], ['heart', '喜欢'], ['locate', '地点'],
+] as const;
+export type FavoriteIcon = typeof favoriteIcons[number][0];
+export function favoriteIcon({ name, icon }: Pick<Favorite, 'name' | 'icon'>): FavoriteIcon {
+  if (icon && favoriteIcons.some(([id]) => id === icon)) return icon;
+  if (/^(家|家里|我家|住处|住宅|home)$/i.test(name)) return 'home';
+  if (/^(工作|工作地|公司|单位|办公室|work)$/i.test(name)) return 'briefcase';
+  if (/充电|换电/.test(name)) return 'bolt';
+  if (/停车|车库/.test(name)) return 'parking';
+  return 'locate';
+}
+export type Favorite = {
+  icon?: FavoriteIcon;
+  name: string; address: string; point?: { lat: number; lon: number; poiId?: string };
+  // A visible marker is local to the vehicle location page. Its coordinates
+  // are independent of the POI sent to the vehicle.
+  locationPin?: { lat: number; lon: number };
+};
 export const allGrants: Record<Grant, boolean> = { control: true, location: true, mileage: true };
 
 export const themeModes = { light: '浅色', dark: '深色', system: '跟随系统' } as const;
 export type ThemeMode = keyof typeof themeModes;
 export const themeAccents = {
-  blue: { name: '默认蓝', light: '#03a9f4', dark: '#03a9f4' },
+  blue: { name: '默认蓝', light: '#286bb5', dark: '#8ac0fa' },
   teal: { name: '青绿', light: '#08796b', dark: '#64cfbd' },
   violet: { name: '紫色', light: '#6e4bb4', dark: '#bc9cfa' },
   orange: { name: '暖橙', light: '#a24813', dark: '#f3ad75' },

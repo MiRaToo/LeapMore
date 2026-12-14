@@ -7,8 +7,14 @@ type ChargeKey = Pick<Charge, 'id' | 'sampledId'>;
 type SavedFee = { ids: string[]; amount: number };
 
 export function useChargeFees(scope: string, aliases?: Map<string, string[]>, ownedLegacyScope = '') {
+  const actual = useChargeAmounts('charge-fees', scope, aliases, ownedLegacyScope);
+  const rate = useChargeAmounts('charge-rates', scope, aliases);
+  return { ...actual, rate };
+}
+
+function useChargeAmounts(kind: 'charge-fees' | 'charge-rates', scope: string, aliases?: Map<string, string[]>, ownedLegacyScope = '') {
   const client = useQueryClient();
-  const storageKey = 'charge-fees:' + scope;
+  const storageKey = kind + ':' + scope;
   const query = useQuery({ queryKey: [storageKey], enabled: !!scope, staleTime: Infinity, networkMode: 'always',
     queryFn: async () => {
       const current = await readDataset<SavedFee[]>(storageKey);

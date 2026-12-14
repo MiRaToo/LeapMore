@@ -119,9 +119,16 @@ public abstract class VehicleTile extends TileService {
             Intent intent = settings(this, action);
             if (Build.VERSION.SDK_INT >= 34) {
                 startActivityAndCollapse(PendingIntent.getActivity(this, action.ordinal(), intent, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT));
-            } else startActivityAndCollapse(intent);
+            } else openLegacySettings(intent);
         };
         if (isSecure() && isLocked()) unlockAndRun(open); else open.run();
+    }
+
+    // The PendingIntent overload is unavailable before Android 14.
+    @android.annotation.SuppressLint("StartActivityAndCollapseDeprecated")
+    @SuppressWarnings("deprecation")
+    private void openLegacySettings(Intent intent) {
+        startActivityAndCollapse(intent);
     }
 
     private void execute(Action action, JSONObject target, String approval, String pin) {
@@ -143,7 +150,7 @@ public abstract class VehicleTile extends TileService {
 
     private void confirm(Action action, JSONObject target, String challenge) {
         AlertDialog.Builder builder = new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-            .setTitle("确认" + action.title + "？").setMessage(target.optString("title"))
+            .setTitle("确认" + action.title + "？")
             .setNegativeButton("取消", null).setPositiveButton("发送", null);
         EditText input = challenge.startsWith("pin:") ? new EditText(this) : null;
         if (input != null) {

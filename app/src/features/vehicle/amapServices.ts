@@ -1,8 +1,10 @@
 import { useEffect, useState } from 'react';
 import { skipToken, useQuery, useQueryClient } from '@tanstack/react-query';
+import type { QueryClient } from '@tanstack/react-query';
 import { App } from '@capacitor/app';
 import { Capacitor } from '@capacitor/core';
 import { request } from '../../platform/network';
+import { appleMap } from '../../platform/appleMap';
 import { nativeSettings } from '../../platform/settings';
 import { useAmapKey } from './AmapKey';
 import type { Vehicle } from '../../data/types';
@@ -14,6 +16,7 @@ const service = 'https://restapi.amap.com/v3/';
 const regionLifetime = 24 * 60 * 60_000;
 const weatherInterval = 30 * 60_000;
 const weatherLifetime = 2 * 60 * 60_000;
+const addressCache = ['amap', 'address'] as const;
 const regionCache = ['amap', 'vehicle-region'] as const;
 const regionKey = (revision: number, scope: string) => [...regionCache, revision, scope] as const;
 type VehicleRegion = { point: Point; adcode: string; at: number };
@@ -34,12 +37,36 @@ export function useAmapAddress(point: Point | null | undefined, enabled = true, 
   return useAddressAt(point, enabled, config, vehicleScope);
 }
 
-function useAddressAt(point: Point | null | undefined, enabled: boolean, { key, revision }: ReturnType<typeof useAmapKey>, vehicleScope = '') {
+// Reuse addresses already resolved in the detail view. Browsing a list must
+// not send every past trip's start and end coordinates to the map provider.
+export function useCachedAddressLookup(enabled: boolean) {
+  const client = useQueryClient();
+  const { key, revision, appleMaps } = useAmapKey(enabled);
+  if (!key && !appleMaps) return;
+  return (point: Point) => client.getQueryData<{ address: string }>([...addressCache, revision, appleMaps, locationValue(point)])?.address;
+}
+
+export async function clearAmapAddressCache(client: QueryClient) {
+  const filters = [addressCache, regionCache].map(queryKey => ({ queryKey }));
+  await Promise.all(filters.map(filter => client.cancelQueries(filter)));
+  let removed = false;
+  for (const filter of filters) {
+    if (client.getQueriesData(filter).some(([, data]) => data !== undefined)) removed = true;
+    client.removeQueries(filter);
+  }
+  return removed;
+}
+
+function useAddressAt(point: Point | null | undefined, enabled: boolean, { key, revision, appleMaps }: ReturnType<typeof useAmapKey>, vehicleScope = '') {
   const qc = useQueryClient();
   const lat = point?.lat, lon = point?.lon;
   const location = lat != null && lon != null ? locationValue({ lat, lon }) : '';
-  const query = useQuery({ queryKey: ['amap', 'address', revision, location], enabled: enabled && !!key && !!location,
+  const query = useQuery({ queryKey: [...addressCache, revision, appleMaps, location], enabled: enabled && (!!key || appleMaps) && !!location,
     staleTime: 15 * 60_000, gcTime: 30 * 60_000, retry: false, queryFn: async ({ signal }) => {
+      if (appleMaps) {
+        const { address } = await appleMap.address({ lat: lat!, lon: lon! });
+        return { address, city: undefined, adcode: undefined };
+      }
       const params = new URLSearchParams({ location, key: key! });
       const reply = await request<{ status: string; regeocode?: { formatted_address?: string; addressComponent?: { citycode?: unknown; adcode?: unknown } } }>(service + 'geocode/regeo?' + params, { signal });
       if (reply.status !== '1') throw new Error('地址解析失败，请检查高德 Key。');
@@ -57,7 +84,7 @@ function useAddressAt(point: Point | null | undefined, enabled: boolean, { key, 
     qc.setQueryData<VehicleRegion>(regionKey(revision, vehicleScope), previous =>
       previous && previous.at >= at ? previous : { point: { lat, lon }, adcode, at });
   }, [enabled, key, revision, vehicleScope, lat, lon, adcode, at, qc]);
-  return { hasKey: !!key, data: key ? query.data?.address : undefined, city: key ? query.data?.city : undefined, loading: query.isLoading, isError: !!key && query.isError };
+  return { hasKey: !!key || appleMaps, data: key || appleMaps ? query.data?.address : undefined, city: key ? query.data?.city : undefined, loading: query.isLoading, isError: (!!key || appleMaps) && query.isError };
 }
 
 type LiveWeather = { adcode?: unknown; weather?: unknown; temperature?: unknown; reporttime?: unknown };
@@ -89,7 +116,7 @@ export function useAmapWeather(point: Point | null, scope: string, parked: boole
   const eligible = !!config.key && !!point && !!scope;
   const nearby = eligible && region && now - region.at < regionLifetime && placeDistance(region.point, point) <= 2000 ? region : undefined;
   const locate = eligible && active && parked && !nearby;
-  useAddressAt(locate ? point : null, locate, config, scope);
+  useAddressAt(locate ? point : null, locate, { ...config, appleMaps: false }, scope);
   const adcode = nearby?.adcode;
   const queryKey = ['amap', 'weather', config.revision, active ? adcode : undefined] as const;
   const { data } = useQuery<WeatherResult>({
@@ -135,8 +162,8 @@ function mapPlaces(rows?: PlaceResult[]): AmapPlace[] {
 }
 
 export function useAmapSuggestions(input: string, origin: Point | null, config: ReturnType<typeof useAmapKey>, enabled: boolean, resolveCity: boolean) {
-  const { key, revision } = config;
-  const { city, loading: locatingCity } = useAddressAt(resolveCity ? origin : null, enabled, config);
+  const { key, revision, appleMaps } = config;
+  const { city, loading: locatingCity } = useAddressAt(resolveCity && !appleMaps ? origin : null, enabled, config);
   const keyword = input.trim();
   const [settled, setSettled] = useState(keyword);
   useEffect(() => {
@@ -144,11 +171,12 @@ export function useAmapSuggestions(input: string, origin: Point | null, config: 
     return () => clearTimeout(timer);
   }, [keyword]);
   const location = origin ? locationValue(origin) : '';
-  const ready = enabled && !!key && (keyword ? keyword === settled && !locatingCity : !!location);
+  const ready = enabled && (appleMaps ? !!keyword && keyword === settled : !!key && (keyword ? keyword === settled && !locatingCity : !!location));
   const query = useQuery({
     queryKey: ['amap', 'places', revision, keyword ? settled : '', location, keyword ? city ?? '' : ''],
     enabled: ready, retry: false, staleTime: 5 * 60_000,
     queryFn: async ({ signal }) => {
+      if (appleMaps) return (await appleMap.search({ keyword: settled, lat: origin?.lat, lon: origin?.lon })).places;
       const params = new URLSearchParams({ key: key!, ...(location ? { location } : {}) });
       if (!keyword) {
         params.set('radius', '3000');
@@ -173,7 +201,7 @@ export function useAmapSuggestions(input: string, origin: Point | null, config: 
     },
   });
   return { places: ready ? query.data ?? [] : [], failed: ready && query.isError,
-    loading: enabled && !!key && (!!keyword || !!location) && (!ready || query.isPending) };
+    loading: enabled && (appleMaps ? !!keyword : !!key && (!!keyword || !!location)) && (!ready || query.isPending) };
 }
 
 export function placeDistance(origin: Point, point: Point) {
@@ -183,11 +211,12 @@ export function placeDistance(origin: Point, point: Point) {
   return 12742000 * Math.asin(Math.sqrt(Math.min(1, hav)));
 }
 
-export async function openAmapNavigation(point: Point, title: string) {
-  const target = { dlat: point.lat.toFixed(6), dlon: point.lon.toFixed(6), dname: title, sourceApplication: 'LeapMore', dev: '0', t: '0' };
+export async function openWalkingDirections(point: Point, title: string, useApple = false) {
+  if (useApple) return appleMap.navigate({ lat: point.lat, lon: point.lon, title, mode: 'walk' });
+  const target = { dlat: point.lat.toFixed(6), dlon: point.lon.toFixed(6), dname: title, sourceApplication: 'LeapMore', dev: '0', t: '2' };
   const platform = Capacitor.getPlatform();
   const app = (platform === 'ios' ? 'iosamap://path?' : 'amapuri://route/plan/?') + new URLSearchParams(target);
-  const web = 'https://uri.amap.com/navigation?' + new URLSearchParams({ to: `${target.dlon},${target.dlat}`, mode: 'car', src: 'LeapMore',
+  const web = 'https://uri.amap.com/navigation?' + new URLSearchParams({ to: `${target.dlon},${target.dlat}`, mode: 'walk', src: 'LeapMore',
     callnative: Capacitor.isNativePlatform() ? '0' : '1' });
   if (Capacitor.isNativePlatform() && Capacitor.isPluginAvailable('LeapSettings')) {
     await nativeSettings.openAmap({ app, web });

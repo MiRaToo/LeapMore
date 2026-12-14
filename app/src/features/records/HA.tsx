@@ -1,6 +1,6 @@
 import { Picker } from '../../ui/Picker';
 import { useEffect, useRef, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { Capacitor } from '@capacitor/core';
 import { Browser } from '@capacitor/browser';
 import { useModelContext } from '../context';
@@ -16,6 +16,7 @@ const callbackKey = 'leapmore.auth.callback';
 export function HAConnect() {
   const model = useModelContext();
   const navigate = useNavigate();
+  const { state } = useLocation();
   const [url, setUrl] = useState(model.ha.config?.url ?? '');
   const [manual, setManual] = useState(false);
   const [token, setToken] = useState('');
@@ -31,7 +32,7 @@ export function HAConnect() {
       setReauthorizing(false);
       if (!model.mode) model.chooseMode('ha');
       if (model.source !== 'hybrid') model.selectRecordSource('ha');
-      navigate('/ha', { replace: true });
+      navigate('/ha', { replace: true, state });
     }).catch(error => {
       setNote(error instanceof Error && /^授权/.test(error.message) ? error.message : 'HA 授权未完成，请检查服务器与网络后重试。');
     }).finally(() => setBusy(false));
@@ -69,7 +70,7 @@ export function HAConnect() {
       setReauthorizing(false);
       if (!model.mode) model.chooseMode('ha');
       if (model.source !== 'hybrid') model.selectRecordSource('ha');
-      navigate('/ha', { replace: true });
+      navigate('/ha', { replace: true, state });
     } catch (error) {
       setNote(error instanceof NetworkError ? error.message : '无法连接 HA，请检查地址与认证信息。');
     } finally { if (manual) setBusy(false); else if (Capacitor.isNativePlatform()) setBusy(false); else window.setTimeout(() => setBusy(false), 1000); }
@@ -81,7 +82,7 @@ export function HAConnect() {
   const vehicleStatus = ha.identifying ? '正在识别车辆…' : ha.registryUnavailable ? 'HA 实体注册表不可用' :
     !ha.vin ? chooseCar ? '请选择要同步的车辆。' : '未找到可识别的零跑车辆。' :
       availableFields ? `${availableFields} 项历史字段可识别` : '该车辆的历史采样实体不可用';
-  return <><AppBar title="HA 同步设置" back={model.mode ? '/records-source' : '/login'} sub="行程、充电与历史采样" />
+  return <><AppBar title="HA 同步设置" back={model.mode ? '/records-source' : '/login'} returnToOrigin sub="行程、充电与历史采样" />
     <div className="page no-nav">
       {note && <Hint icon="info">{note}</Hint>}
       {model.ha.error && <Hint kind="warn" icon="alert">{model.ha.error}</Hint>}

@@ -3,8 +3,10 @@ import { unzipSync } from 'fflate';
 import { Directory, Encoding, Filesystem } from '@capacitor/filesystem';
 import { Capacitor } from '@capacitor/core';
 import type { LiveVehicleClient } from './LiveClient';
-import { bytesToHex, sha256Hex } from './liveCrypto';
+import { bytesToHex } from './liveCrypto';
 import { correctedC01Viewer, needsC01Viewer } from './c01Viewer';
+import { modelCacheId, modelViewerRoot, nativeModelPath, openWebModelCache, writeModelCache } from './modelCache';
+export { dropCloud3D } from './modelCache';
 import { diagnosticFamily, diagnosticYear } from '../modelDiagnostics';
 import type { ModelTrace } from '../modelDiagnostics';
 
@@ -17,9 +19,9 @@ function toBase64(bytes: Uint8Array): string {
   return btoa(binary);
 }
 
-async function writeAsset(base: string, name: string, bytes: Uint8Array): Promise<void> {
+async function writeAsset(base: string, name: string, bytes: Uint8Array, signal?: AbortSignal): Promise<void> {
   const path = base + '/' + name;
-  await Filesystem.writeFile({ path, data: toBase64(bytes), directory: Directory.Data, recursive: true });
+  await writeModelCache(() => Filesystem.writeFile({ path, data: toBase64(bytes), directory: Directory.Data, recursive: true }), signal);
 }
 
 async function exists(path: string): Promise<boolean> {
@@ -29,10 +31,7 @@ async function exists(path: string): Promise<boolean> {
 export interface PaintColor { tsp: string; name: string; hex: string }
 type ModelMeta = { colors: PaintColor[]; defaultColor: string; params: string; viewerSha256?: string };
 export interface Cloud3DResult extends ModelMeta { url: string; webId?: string; document?: string }
-const cacheVersion = 'cloud3d-v6';
-const assetRoot = () => new URL(import.meta.env.BASE_URL + 'viewer/', location.href);
 const viewerFiles = [['view.js', 'text/javascript']] as const;
-const cacheId = async (vehicleId: string) => (await sha256Hex(vehicleId)).slice(0, 24);
 
 function parsePaintColors(csv: string): PaintColor[] {
   const lines = csv.replace(/\r\n/g, '\n').split('\n').filter((line) => line.trim());
@@ -93,25 +92,8 @@ function viewerParameters(model: Record<string, unknown>) {
   return params;
 }
 
-async function webCache(id: string) {
-  if (!globalThis.caches) throw new Error('当前浏览器无法缓存 3D 素材。');
-  const root = assetRoot();
-  const base = new URL('cloud/' + id + '/', root);
-  const cache = await caches.open(cacheVersion + '-' + id);
-  const urlFor = (file: string) => new URL(file.split('/').map(encodeURIComponent).join('/'), base);
-  return { base, cache, urlFor };
-}
-
-export async function dropCloud3D(vehicleId: string) {
-  const id = await cacheId(vehicleId);
-  if (Capacitor.isNativePlatform()) {
-    const base = cacheVersion + '/' + id;
-    if (await exists(base)) await Filesystem.rmdir({ path: base, directory: Directory.Data, recursive: true });
-  } else if (globalThis.caches) await caches.delete(cacheVersion + '-' + id);
-}
-
 export async function sendViewerAssets(target: Window, id: string, params: string) {
-  const { cache, urlFor } = await webCache(id);
+  const { cache, urlFor } = await openWebModelCache(id, undefined, true);
   const unusedViewer = new URLSearchParams(params).get('c01Compat') === '1' ? 'index.js' : 'index.c01-v1.js';
   const overrides = new Set(['view.html', 'manifest.json', unusedViewer, ...viewerFiles.map(([file]) => file)].map(file => urlFor(file).pathname));
   const assets = (await cache.keys()).filter(request => !overrides.has(new URL(request.url).pathname));
@@ -121,7 +103,7 @@ export async function sendViewerAssets(target: Window, id: string, params: strin
     return [new URL(request.url).pathname, await response.arrayBuffer(), response.headers.get('Content-Type')] as const;
   });
   const shipped = viewerFiles.map(async ([file, type]) => {
-    const response = await fetch(new URL(file, assetRoot()), { cache: 'no-cache' });
+    const response = await fetch(new URL(file, modelViewerRoot()), { cache: 'no-cache' });
     if (!response.ok) throw new Error('无法读取 3D 查看器。');
     return [urlFor(file).pathname, await response.arrayBuffer(), type] as const;
   });
@@ -131,22 +113,22 @@ export async function sendViewerAssets(target: Window, id: string, params: strin
 
 export async function prepareCloud3D(client: LiveVehicleClient, vehicleId: string, onProgress?: (text: string) => void, signal?: AbortSignal, trace?: ModelTrace, checkCachedManifest = false): Promise<Cloud3DResult> {
   trace?.('cache');
-  const id = await cacheId(vehicleId);
-  const web = Capacitor.isNativePlatform() ? null : await webCache(id);
-  const nativeBase = cacheVersion + '/' + id;
+  const id = await modelCacheId(vehicleId);
+  const web = Capacitor.isNativePlatform() ? null : await openWebModelCache(id, signal);
+  const nativeBase = nativeModelPath(id);
   const uri = web ? web.urlFor('view.html').href : Capacitor.convertFileSrc((await Filesystem.getUri({ path: nativeBase + '/view.html', directory: Directory.Data })).uri);
   const metaPath = nativeBase + '/manifest.json';
   const asset = async (file: string) => {
-    const response = await fetch(new URL(file, assetRoot()), { signal });
+    const response = await fetch(new URL(file, modelViewerRoot()), { signal });
     if (!response.ok) throw new Error('无法读取 3D 查看器。');
     return response;
   };
   const type = (name: string) => ({ js: 'text/javascript', html: 'text/html', jpg: 'image/jpeg', png: 'image/png', webp: 'image/webp',
     svg: 'image/svg+xml', css: 'text/css', json: 'application/json', wasm: 'application/wasm', csv: 'text/csv' })[name.split('.').at(-1)?.toLowerCase() ?? ''] ?? 'application/octet-stream';
   const write = async (name: string, data: Uint8Array) => {
-    signal?.throwIfAborted();
-    if (web) await web.cache.put(web.urlFor(name), new Response(new Blob([Uint8Array.from(data)], { type: type(name) })));
-    else await writeAsset(nativeBase, name, data);
+    if (web) await writeModelCache(() => web.cache.put(web.urlFor(name),
+      new Response(new Blob([Uint8Array.from(data)], { type: type(name) }))), signal);
+    else await writeAsset(nativeBase, name, data, signal);
   };
   const readViewer = async () => {
     if (web) {
@@ -180,8 +162,7 @@ export async function prepareCloud3D(client: LiveVehicleClient, vehicleId: strin
     if (!web) {
       await Promise.all(['view.html', ...viewerFiles.map(([file]) => file)].map(async file => {
         const wrapper = await (await asset(file)).arrayBuffer();
-        signal?.throwIfAborted();
-        await writeAsset(nativeBase, file, new Uint8Array(wrapper));
+        await writeAsset(nativeBase, file, new Uint8Array(wrapper), signal);
       }));
       return base;
     }

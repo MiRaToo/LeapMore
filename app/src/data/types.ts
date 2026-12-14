@@ -18,6 +18,8 @@ export interface Vehicle {
   source: DataSource;
   shared?: boolean;
   boundOwner?: boolean;
+  /** Shared vehicle deadline in epoch milliseconds. 0 means no deadline, -1 an invalid deadline. */
+  shareExpiresAt?: number;
   carType?: string;
   abilities?: string[];
   abilitySource?: 'abilities' | 'legacy';

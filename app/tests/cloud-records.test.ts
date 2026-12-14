@@ -5,13 +5,13 @@ import { energyWindow, previousEnergyWeek, sumEnergyComposition } from '../src/d
 import { CloudRateLimited, readDuringVehicleStateRecovery, retryVehicleStateRead,
   VehiclePolling, vehicleRateLimited, vehicleStateRetryDelay } from '../src/data/cloud/polling.ts';
 import { ServiceFailure } from '../src/data/serviceFailure.ts';
-import { deriveTrips, framesOf, withChargePositions } from '../src/data/ha/measurements.ts';
+import { cloudTripTimeout, deriveTrips, framesOf, withChargePositions } from '../src/data/ha/measurements.ts';
 import type { Frame, Reading } from '../src/data/ha/measurements.ts';
 import type { CarState } from '../src/data/types.ts';
 import { reconcileCharges, sampledCharges } from '../src/data/cloud/charges.ts';
 import { defaultVehicleEnergy } from '../src/data/vehicleEnergy.ts';
 import { vehicleBatteryPacks } from '../src/data/batteryPacks.ts';
-import { estimateChargeRecord } from '../src/data/tariff.ts';
+import { chargeCostTotals, displayedChargeFee, estimateChargeRecord } from '../src/data/tariff.ts';
 import { tripSampleMetrics } from '../src/data/tripSampleMetrics.ts';
 import type { Tariff } from '../src/data/types.ts';
 
@@ -159,6 +159,22 @@ const tariff: Tariff = {
   dc: { periods: [{ start: '00:00', end: '23:59', price: 1 }], efficiency: 92 },
 };
 const parts = { capacityKwh: 50, acEfficiency: 80, dcEfficiency: 95 };
+
+test('单次电价只改变该笔估算，实付金额优先，零元可用且不覆盖全局费率', () => {
+  const row = officialCharge({ chargeGunStartTs: start, chargeGunEndTs: start + 3600_000,
+    chargeInEnergy: 8, chargeType: 'SLOW' })!;
+  const pricing = { ...tariff, ac: { ...tariff.ac, efficiency: 80 } };
+  const original = displayedChargeFee(row, pricing);
+  assert.equal(displayedChargeFee(row, pricing, undefined, 0.35).amount, 3.5);
+  assert.equal(displayedChargeFee(row, pricing, undefined, 0).amount, 0);
+  assert.equal(displayedChargeFee(row, pricing, 5, 0.35).unitPrice, 0.5);
+  assert.equal(displayedChargeFee(row, pricing, 0, 0.35).amount, 0);
+  for (const rate of [-1, NaN, Infinity, undefined]) assert.deepEqual(displayedChargeFee(row, pricing, undefined, rate), original);
+  const other = { ...row, id: 'other' };
+  assert.deepEqual(chargeCostTotals([row, other], pricing, c => c === other ? 5 : undefined, () => 0.35),
+    { total: 8.5, ac: 8.5, dc: null, count: 2, manualCount: 1 });
+  assert.equal(estimateChargeRecord({ ...row, partial: true }, pricing, 0.35), null);
+});
 
 test('Charge sampling retains charge curves, uses SOC, and combines official energy without counting twice', () => {
   const frames = [
@@ -478,10 +494,31 @@ test('a frozen drive ends at its last moving report and keeps intermediate odome
   const moving = (s: number, km: number | null) => frame(s, { motion: 'driving', odometer: km });
   const reports = [moving(0, null), moving(40, 100), moving(80, 102), moving(100, null)];
   assert.equal(deriveTrips(reports, 'live', null, start + 120_000)[0].endedAt, null);
-  const [frozen] = deriveTrips(reports, 'live', null, start + 2_000_000);
+  const lastMove = reports.at(-1)!.at;
+  const [waiting] = deriveTrips(reports, 'live', null, lastMove + cloudTripTimeout - 1);
+  assert.equal(waiting.endedAt, null);
+  assert.equal(waiting.expiresAt, lastMove + cloudTripTimeout);
+  const unknown = frame(180, { motion: null, odometer: 102 });
+  const [frozen] = deriveTrips([...reports, unknown], 'live', null, lastMove + cloudTripTimeout);
   assert.equal(frozen.endedAt, reports.at(-1)!.at);
   assert.equal(frozen.distanceKm, 2);
   assert.equal(frozen.complete, false);
+});
+
+test('ending only the selected trip saves that segment and lets new samples start another', () => {
+  const startDrive = frame(0, { motion: 'driving', odometer: 100 });
+  const latest = frame(30, { motion: 'driving', odometer: 100 });
+  const marker: Frame = { at: start + 120_000, tripBoundary: 'manual', tripStartedAt: start,
+    data: {}, changed: [] };
+  const next = frame(150, { motion: 'driving', odometer: 100 });
+  const wrong = { ...marker, tripStartedAt: start - 1 };
+  assert.equal(deriveTrips([startDrive, latest, wrong], 'live')[0].endedAt, null);
+  const [active, ended] = deriveTrips(mergeTripFrames([startDrive, latest, marker], [latest, next, marker]), 'live');
+  assert.equal(active.startedAt, next.at);
+  assert.equal(active.endedAt, null);
+  assert.equal(ended.endedAt, latest.at);
+  assert.equal(ended.distanceKm, 0);
+  assert.equal(ended.manuallyEnded, true);
 });
 
 test('delayed vehicle frames keep their measurement time and cannot refresh live polling', () => {

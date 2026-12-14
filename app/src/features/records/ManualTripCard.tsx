@@ -1,7 +1,31 @@
+import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useModelContext } from '../context';
 
 const phases = { idle: '待记录', starting: '等待采样', recording: '记录中', interrupted: '已中断', ended: '已结束' };
+
+export function EndTripButton({ id }: { id: string }) {
+  const m = useModelContext();
+  const [busy, setBusy] = useState(false);
+  const demo = m.demoTrip?.id === id;
+  const end = demo ? m.endDemoTrip
+    : m.usesPhone && m.cloudRecords.activeTrip?.id === id ? m.cloudRecords.endTrip
+    : m.usesHA && m.ha.canEndTrip && m.ha.activeTrip?.record.id === id ? m.ha.endTrip : undefined;
+  if (!end) return null;
+  async function finish() {
+    if (!end || busy) return;
+    setBusy(true);
+    try {
+      const ended = await end(id);
+      m.setToast(ended ? (demo ? '演示行程已结束。' : '本段行程已结束，后台继续记录。') : '这段行程已结束或已切换。');
+    }
+    catch { m.setToast('无法结束本段行程，请重试。'); }
+    finally { setBusy(false); }
+  }
+  return <button type="button" className="link trip-end-action" aria-label="结束本段行程，保持后台记录" disabled={busy}
+    onClick={() => void finish()}>结束本段</button>;
+}
+
 function sampleTime(at: number) {
   if (!at) return '暂无';
   const date = new Date(at);
@@ -38,6 +62,7 @@ export function ManualTripCard({ charging = false, settings = false, metrics = [
     </div>
     {readings.length > 0 && <div className="manual-trip-metrics">
       {readings.map(([label, reading]) => <span key={label}>{label} <b>{reading}</b></span>)}
+      {trip && <EndTripButton key={trip.id} id={trip.id} />}
     </div>}
     {note && <p className="manual-trip-note" role="status">{note}</p>}
     {settings && <Link className="link manual-trip-guide" to="/background-guide">查看 iPhone 后台记录指南</Link>}

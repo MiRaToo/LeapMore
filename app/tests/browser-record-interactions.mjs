@@ -15,13 +15,28 @@ async function swipe(from, to, beforeEnd) {
   await touch('touchEnd');
 }
 
+async function until(expression) {
+  for (let i = 0; i < 60; i++) {
+    if (await b.run(expression)) return;
+    await wait(75);
+  }
+  assert.fail(expression);
+}
+const expectRoute = async path => {
+  await until(`location.hash === ${JSON.stringify('#' + path)}`);
+  await wait(100);
+};
+const appBack = () => b.click('.appbar [data-page-back]');
+
 try {
   await b.send('Storage.clearDataForOrigin', { origin: new URL(app).origin, storageTypes: 'local_storage,indexeddb' });
   await b.navigate(app);
   for (let i = 0; i < 50 && !await b.run('!!document.querySelector(".app-view")'); i++) await wait(100);
-  await b.run(`localStorage.setItem('leapmore.mode', '"demo"'); localStorage.setItem('leapmore.activeVehicle', '"demo-c10"');`);
+  await b.run(`localStorage.setItem('leapmore.mode', '"demo"'); localStorage.setItem('leapmore.activeVehicle', '"demo-c10"');
+    localStorage.setItem('leapmore.recordPeriod', '"days"');`);
   await b.reload();
   await route('/home');
+  assert.equal(await b.run("JSON.parse(localStorage.getItem('leapmore.recordPeriod'))"), 'week');
   const tabDrag = async (direction, expected, beforeEnd) => {
     const y = await b.run(`(() => {
       if (!location.hash.startsWith('#/records')) return 12;
@@ -34,7 +49,7 @@ try {
     })()`);
     const left = { x: 92, y }, right = { x: 298, y };
     await swipe(direction === 'left' ? right : left, direction === 'left' ? left : right, beforeEnd);
-    await wait(250);
+    await until('!document.querySelector(".app-screen.tab-swipe-active")');
     assert.equal(await b.run('location.hash'), '#' + expected, `Root swipe chain: ${direction} to ${expected}`);
   };
   for (const [source, direction, destination, panel] of [
@@ -69,8 +84,9 @@ try {
     assert.match(await b.run(`document.querySelector('.app-screen > .app-view').style.translate`), /^-[1-9]/, 'An unvisited tab follows the finger before routing');
     assert.equal(await b.run('!!document.querySelector(".tab-swipe-snapshot")'), false);
     const indicatorRatio = await b.run(`(() => {
-      const lens = document.querySelector('.tab-indicator');
-      return new DOMMatrixReadOnly(getComputedStyle(lens).transform).m41 / lens.offsetWidth;
+      const lens = document.querySelector('.tab-indicator').getBoundingClientRect();
+      const first = document.querySelector('.tabbar button').getBoundingClientRect();
+      return (lens.left + lens.width / 2 - first.left - first.width / 2) / first.width;
     })()`);
     assert.ok(indicatorRatio > .4 && indicatorRatio < .7, 'The bottom indicator follows the page swipe before route commit');
   });
@@ -106,7 +122,7 @@ try {
   await wait(250);
   assert.equal(await b.run('location.hash'), '#/energy', 'A short tab drag rolls back');
   assert.equal(await b.run('!!document.querySelector(".tab-swipe-snapshot")'), false);
-  assert.equal(await b.run(`document.querySelector('.app-screen').style.getPropertyValue('--nav-swipe-position')`), '', 'A cancelled swipe releases the bottom indicator');
+  assert.equal(await b.run(`document.querySelector('.app-screen > .tabbar').style.getPropertyValue('--nav-swipe-position')`), '', 'A cancelled swipe releases the bottom indicator');
   await tabDrag('right', '/records?tab=charges');
   await tabDrag('right', '/records?tab=trips', async () => {
     assert.ok(await b.run('!!document.querySelector(".tab-swipe-snapshot")'), 'Charging previews the previously visited Trips page before returning');
@@ -147,9 +163,13 @@ try {
   await wait(200);
   assert.equal(await b.run('location.hash'), '#/energy', 'A complete touch swipe survives pointer cancellation');
   await route('/mine');
-  const clickLabel = label => b.run(`[...document.querySelectorAll('button')].find(button => button.textContent.trim() === ${JSON.stringify(label)}).click()`);
+  const clickLabel = label => b.run(`[...document.querySelectorAll('button,a')].find(button => button.textContent.trim() === ${JSON.stringify(label)}).click()`);
   await clickLabel('隐私与免责声明');
   await wait(280);
+  assert.equal(await b.run('location.hash'), '#/mine/privacy');
+  assert.equal(await b.run('document.querySelector(".settings-title").textContent'), '隐私与免责声明');
+  await b.click('.settings-back [data-page-back]'); await wait(230);
+  await clickLabel('演示情景'); await wait(280);
   const handleY = await b.run(`(() => { const r = document.querySelector('.sheet-swipe-handle').getBoundingClientRect(); return r.top + r.height / 2; })()`);
   await swipe({x:195,y:handleY}, {x:195,y:handleY + 18});
   await wait(230);
@@ -178,6 +198,10 @@ try {
   assert.equal(await b.run('location.hash'), '#/mine');
   await clickLabel('退出登录');
   await wait(280);
+  assert.equal(await b.run('document.activeElement === document.querySelector("dialog[open] .sheet")'), true, 'Opening a confirmation keeps focus off the actions');
+  await b.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 });
+  await b.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 });
+  assert.equal(await b.run('document.activeElement.textContent.trim()'), '取消', 'Keyboard focus reaches the safe action first');
   await b.run(`document.querySelector('dialog[open] .sheet').insertAdjacentHTML('beforeend','<div data-scroll-fixture style="height:900px"></div>')`);
   await b.run(`document.querySelector('dialog[open] .sheet').scrollTop = 100`);
   const scrolledY = await b.run(`document.querySelector('dialog[open] .sheet').getBoundingClientRect().top + 120`);
@@ -206,7 +230,7 @@ try {
   for (let i = 0; i < 50 && !await b.run('!!document.querySelector("[data-energy-card]")'); i++) await wait(100);
   assert.deepEqual(await b.run('[...document.querySelectorAll("[data-energy-card]")].map(card => card.dataset.energyCard)'),
     ['monthKm','weekKm','efficiency','rank','trend','totalDays','totalKm','totalKwh','breakdown','cost']);
-  assert.equal(await b.run('document.querySelectorAll(".compact-metric .metric-label > svg").length'), 6);
+  assert.equal(await b.run('document.querySelectorAll(".compact-metric .metric-label .stat-icon svg").length'), 6);
   assert.equal(await b.run('getComputedStyle(document.body).userSelect'), 'none');
   const metricPoint = await b.run(`(() => {
     const r = document.querySelector('[data-energy-card=weekKm] .metric-label').getBoundingClientRect();
@@ -216,15 +240,34 @@ try {
   await wait(650);
   assert.equal(await b.run('getSelection().toString()'), '');
   await touch('touchEnd');
+  await b.send('Page.addScriptToEvaluateOnNewDocument', { source: `{
+    const animate = Element.prototype.animate;
+    window.dataMotionLog = [];
+    Element.prototype.animate = function (frames, options) {
+      if (this.matches('[data-grow],[data-trace],.dm-glyph')) {
+        window.dataMotionLog.push([this.closest('[data-energy-card]')?.dataset.energyCard ??
+          (this.closest('.period-summary') ? 'summary' : ''), options.duration]);
+      }
+      return animate.call(this, frames, options);
+    };
+  }` });
   await b.run(`localStorage.setItem('leapmore.energyCards', JSON.stringify({'demo-c10':['stats','rank','trend','breakdown']}))`);
   await b.reload();
   await route('/energy');
   assert.equal(await b.run("JSON.parse(localStorage.getItem('leapmore.theme'))"), 'system');
   assert.equal(await b.run("JSON.parse(localStorage.getItem('leapmore.source'))"), 'phone');
-  assert.ok(await b.run(`(() => {
-    const series = document.querySelector('.trend-card .plot-series');
-    return series && getComputedStyle(series).animationName === 'plot-reveal';
-  })()`));
+  await b.run('document.querySelector(".trend-card").scrollIntoView({block:"center"})');
+  await until('dataMotionLog.some(([card, ms]) => card === "trend" && ms === 310)');
+  await until('dataMotionLog.some(([card, ms]) => card === "trend" && ms === 177)');
+  await b.run('window.dataMotionLog = []');
+  await b.click('.trend-card .series-chips button:nth-child(2)');
+  await until('dataMotionLog.some(([card, ms]) => card === "trend" && ms === 360)');
+  await until('dataMotionLog.some(([card, ms]) => card === "trend" && ms === 310)');
+  await b.click('.trend-card .chart-style');
+  await until('dataMotionLog.some(([card, ms]) => card === "trend" && ms === 330)');
+  await b.click('.trend-card .chart-style');
+  await b.click('.trend-card .series-chips button:first-child');
+  await b.run('document.querySelector(".app-view").scrollTop = 0');
   await b.click('[aria-label="编辑"]');
   const order = () => b.run('[...document.querySelectorAll(".energy-card")].map(card => card.dataset.energyCard)');
   const beforeOrder = await order();
@@ -244,11 +287,22 @@ try {
   await wait(120);
   assert.ok(await b.run('document.querySelector(".app-view").scrollTop > 50'));
   assert.deepEqual(await order(), beforeOrder);
-  await b.run('document.querySelector(".app-view").scrollTop=0');
+  // Wait for the compositor's fling to settle before resetting the scroll offset.
+  await b.run(`new Promise(resolve => {
+    const view = document.querySelector('.app-view');
+    let previous = view.scrollTop, stable = 0;
+    const tick = () => {
+      stable = previous === view.scrollTop ? stable + 1 : 0;
+      previous = view.scrollTop;
+      if (stable < 5) requestAnimationFrame(tick);
+      else { view.scrollTo({ top: 0, behavior: 'instant' }); resolve(); }
+    };
+    requestAnimationFrame(tick);
+  })`);
+  await until('document.querySelector(".app-view").scrollTop < 1');
   const fromCard = await cardPoint('weekKm'), toCard = await cardPoint('rank');
   await touch('touchStart', fromCard);
-  await wait(280);
-  assert.ok(await b.run('!!document.querySelector("[data-energy-card=weekKm][data-dragging]")'));
+  await until('!!document.querySelector("[data-energy-card=weekKm][data-dragging]")');
   await touch('touchMove', toCard);
   await touch('touchEnd');
   assert.deepEqual((await order()).slice(0, 3), ['efficiency', 'rank', 'weekKm']);
@@ -258,8 +312,7 @@ try {
     return {x:r.left + 12, y:r.top + r.height / 2};
   })()`);
   await touch('touchStart', costPoint);
-  await wait(280);
-  assert.ok(await b.run('!!document.querySelector("[data-energy-card=cost][data-dragging]")'));
+  await until('!!document.querySelector("[data-energy-card=cost][data-dragging]")');
   const aboveCost = await b.run(`(() => {
     const r = document.querySelector('[data-energy-card=breakdown]').getBoundingClientRect();
     return {x:r.left + 25, y:r.bottom - 10};
@@ -281,13 +334,13 @@ try {
   await b.click('dialog[open] [aria-label=关闭]');
   assert.ok(!(await order()).includes('cost'));
   await b.click('[aria-label="编辑"]');
-  await b.run(`[...document.querySelectorAll('.energy-page button')].find(b=>b.textContent==='+ 添加卡片').click()`);
+  await b.click('.card-edit-toolbar button'); await until('!!document.querySelector(".card-library")');
   const groupTab = index => b.click('[aria-label="卡片类别"] button:nth-child(' + index + ')');
   await groupTab(3);
-  await b.click('[data-card-option=cost]');
+  await b.click('[data-card-option=cost]'); await until('!document.querySelector(".card-library")');
   assert.equal((await order()).at(-1), 'cost');
   const addedMetrics = ['dayKm','dayKwh','weekRangeAchievement','monthKmSmall','monthKwh','sinceChargeKm','sinceChargeKwh','dayKmWide','dayKwhWide','weekKmWide','weekKwhWide','monthKwhWide'];
-  await b.click('.card-edit-toolbar button');
+  await b.click('.card-edit-toolbar button'); await until('!!document.querySelector(".card-library")');
   assert.deepEqual(await b.run("[...document.querySelectorAll('[aria-label=卡片类别] button')].map(e => e.textContent)"),
     ['小号 1×1','横向 1×3','图表与明细']);
   await groupTab(2);
@@ -296,23 +349,23 @@ try {
   assert.equal(await b.run("document.querySelector('[data-card-option=monthKm]').disabled"), true);
   for (const key of [...addedMetrics, 'composition']) {
     await groupTab(key === 'composition' ? 3 : key.endsWith('Wide') ? 2 : 1);
-    await b.click('[data-card-option=' + key + ']');
+    await b.click('[data-card-option=' + key + ']'); await until('!document.querySelector(".card-library")');
     assert.equal((await order()).at(-1), key);
-    if (key !== 'composition') await b.click('.card-edit-toolbar button');
+    if (key !== 'composition') { await b.click('.card-edit-toolbar button'); await until('!!document.querySelector(".card-library")'); }
   }
   await b.click('[aria-label="完成"]');
   await b.reload();
   await route('/energy');
   const card = '[data-energy-card=composition]';
   assert.equal(await b.run(`document.querySelector('${card} input[type=date]')`), null);
-  const reading = key => b.run(`parseFloat(document.querySelector('[data-energy-card="${key}"] strong').textContent)`);
+  const reading = key => b.run(`parseFloat(document.querySelector('[data-energy-card="${key}"] strong').textContent.replaceAll(',', ''))`);
   for (const [key, unit] of [['sinceChargeKm', 'km'], ['sinceChargeKwh', 'kWh']]) {
     assert.ok(await b.run(`document.querySelector('[data-energy-card="${key}"]').classList.contains('compact-metric')
       && document.querySelector('[data-energy-card="${key}"] .energy-unit').textContent.includes('${unit}')`));
     assert.ok(await b.run(`(() => {
       const card = document.querySelector('[data-energy-card="${key}"]');
       return card.querySelector('strong').textContent !== '—' ||
-        /暂无已完成充电|缺少里程数据|缺少能耗数据/.test(card.querySelector('.energy-unit span')?.textContent ?? '');
+        /暂无已完成充电|缺少里程数据|缺少能耗数据/.test(card.querySelector('.stat-foot span')?.textContent ?? '');
     })()`));
   }
   assert.ok(await b.run(`(() => {
@@ -340,7 +393,8 @@ try {
   for (const key of addedMetrics) await b.click('[data-energy-card=' + key + '] .card-del');
   await b.click('[aria-label="完成"]');
   await b.click('[aria-label="时间范围"] button:nth-child(2)');
-  await b.click('[aria-label="图表类型"] button:nth-child(2)');
+  await b.click('[aria-label="切换为折线图"]');
+  assert.ok(await b.run('!!document.querySelector("[aria-label=切换为柱状图]")'));
   await b.click('[aria-label="趋势指标"] button:nth-child(2)');
   await b.click('[aria-label="费用统计范围"] button:nth-child(3)');
   await b.run(`document.querySelector('.trend-card .energy-plot').dispatchEvent(new KeyboardEvent('keydown', {key:'ArrowLeft',bubbles:true}));
@@ -352,17 +406,19 @@ try {
     reading: document.querySelector('#energy-day-reading').textContent
   })`);
   const energyBefore = await energyView();
-  assert.deepEqual(energyBefore.options, ['月', '折线', '耗电', '90 天']);
+  assert.deepEqual(energyBefore.options, ['上月', '耗电', '90 天']);
   assert.ok(energyBefore.top > 0);
+  await until('document.querySelector(".trend-card .plot-series").getAnimations({subtree:true}).length === 0');
+  await b.run('window.dataMotionLog = []');
   await route('/home');
   assert.equal(await b.run("document.querySelector('.energy-screen').hidden"), true);
   await route('/energy');
   assert.deepEqual(await energyView(), energyBefore);
-  assert.equal(await b.run("getComputedStyle(document.querySelector('.trend-card .plot-series')).animationName"), 'none');
+  assert.deepEqual(await b.run('dataMotionLog.filter(([card, ms]) => card === "trend" && ms === 330)'), []);
   await route('/home');
   assert.ok(await b.run(`(() => {
     const color = selector => getComputedStyle(document.querySelector(selector)).color;
-    return color('.temp-target') === color('.temp-label') && color('.temp-main') !== color('.temp-target');
+    return color('.temp-target') === color('.map-time') && color('.temp-main') !== color('.temp-target');
   })()`));
   await route('/climate');
   assert.ok(await b.run(`(() => {
@@ -374,7 +430,7 @@ try {
       !document.querySelector('.climate-deck details');
   })()`));
   await route('/records');
-  assert.equal(await b.run("document.querySelector('[aria-label=行程显示]').title"),'缩略图');
+  assert.equal(await b.run("document.querySelector('[aria-label=行程显示] [aria-pressed=true]').ariaLabel"),'列表');
   const period = async (kind, text) => {
     await b.click('.record-range-toggle');
     await b.run(`[...document.querySelectorAll('[aria-label=${kind}时间范围] button')].find(el=>el.textContent===${JSON.stringify(text)}).click()`);
@@ -385,24 +441,43 @@ try {
   assert.ok(await b.run(`(() => {
     const charge = document.querySelector('#record-tab-1'), trip = document.querySelector('#record-tab-0');
     return charge.getAttribute('aria-selected') === 'true' && parseFloat(getComputedStyle(charge).fontSize) > parseFloat(getComputedStyle(trip).fontSize) &&
-      location.hash.includes('tab=charges') && !!document.querySelector('.records-actions [aria-label="充电显示"]');
+      location.hash.includes('tab=charges') && !!document.querySelector('.record-list-heading [aria-label="充电显示"]');
   })()`));
   await b.run("document.querySelector('#record-tab-1').dispatchEvent(new KeyboardEvent('keydown',{key:'Home',bubbles:true}))");
   assert.equal(await b.run("document.activeElement.id"),'record-tab-0');
   await b.click('.record-range-toggle');
-  assert.deepEqual(await b.run("[...document.querySelectorAll('[aria-label=行程时间范围] button')].map(button=>button.textContent)"), ['最近','本周','本月','全部']);
+  assert.deepEqual(await b.run("[...document.querySelectorAll('[aria-label=行程时间范围] button')].map(button=>button.textContent)"), ['最近一次','本周','本月','全部']);
+  assert.equal(await b.run("document.querySelector('[aria-label=行程时间范围] [aria-pressed=true]').textContent"), '本周');
   await b.click('.record-range-toggle');
-  await period('行程','最近');
-  assert.ok(await b.run("!!document.querySelector('.record-meta time') && !document.querySelector('.record-panel h2')"));
+  await period('行程','最近一次');
+  assert.ok(await b.run("!!document.querySelector('.record-meta time') && !document.querySelector('.record-list-heading')"));
   assert.equal(await b.run("document.querySelectorAll('.amap-trip .amap-route').length"),1);
-  assert.equal(await b.run("document.querySelectorAll('.sample-soc-path').length"),1);
+  assert.ok(await b.run('!!document.querySelector(".record-stack[data-active=data]") && !document.querySelector(".sample-card")'));
+  await b.click('.record-face-switch');
+  await b.click('.sample-switch [aria-label=电量]');
+  assert.equal(await b.run("document.querySelectorAll('.sample-lane[data-series=soc] .sample-curves').length"),1);
+  await b.click('.sample-switch [aria-label=车速]');
   assert.equal(await b.run("document.querySelectorAll('.trip-row,.amap-bar').length"),0);
   assert.equal(await b.run("document.querySelector('.range-menu')"),null);
-  assert.ok(await b.run("!!document.querySelector('.sample-curves .sample-temp-path') && !document.querySelector('.sample-card h3 svg')"));
+  await b.click('.sample-switch [aria-label=电池温度]');
+  assert.ok(await b.run("!!document.querySelector('.sample-lane[data-series=temp] .sample-curves')"));
+  assert.equal(await b.run("document.querySelector('.trip-metrics-extra').getBoundingClientRect().height"), 0);
+  assert.ok(await b.run("!!document.querySelector('.record-face:not([hidden]) .sample-card') && !!document.querySelector('.record-face[hidden] .trip-info')"));
   await b.run("document.querySelector('.sample-timeline').dispatchEvent(new KeyboardEvent('keydown',{key:'Home',bubbles:true}))");
-  assert.equal(await b.run("document.querySelector('.sample-readout dl > div:nth-child(4) dd').textContent"), '15.5 °C');
-  assert.equal(await b.run("document.querySelectorAll('.sample-lane .chart-svg').length"), 3);
+  assert.match(await b.run("document.querySelector('.sample-timeline').getAttribute('aria-valuetext')"), /电池温度 15\.5 °C/);
+  assert.equal(await b.run("document.querySelectorAll('.sample-lane .chart-svg').length"), 1);
+  await b.click('.record-face-switch'); await wait(260);
+  assert.ok(await b.run("!!document.querySelector('.record-face:not([hidden]) .trip-info') && !!document.querySelector('.record-face[hidden] .sample-card')"));
   assert.ok(await b.run("document.querySelector('.trip-info').lastElementChild.matches('.trip-metrics-handle') && !document.querySelector('.trip-metrics-handle svg')"));
+  const checkBatteryFooter = async () => {
+    await until(`(() => {
+      const footer = document.querySelector('.trip-info > .trip-metrics-extra + .detail-source');
+      if (!footer?.nextElementSibling?.matches('.trip-metrics-handle') || !/电量 .*% → .*%/.test(footer.textContent)) return false;
+      const last = [...document.querySelectorAll('.trip-info > dl, .trip-info .trip-metrics-row[aria-hidden=false]')].at(-1);
+      return last.getBoundingClientRect().bottom <= footer.getBoundingClientRect().top + 1;
+    })()`);
+  };
+  await checkBatteryFooter();
   const handle = await b.run(`(() => {
     const button = document.querySelector('.trip-metrics-handle');
     button.scrollIntoView({block:'center'});
@@ -413,20 +488,22 @@ try {
   assert.equal(await b.run("document.querySelector('.trip-metrics-handle').getAttribute('aria-expanded')"),'true');
   const rows = () => b.run("Number(document.querySelector('.trip-metrics-extra').dataset.rows)");
   assert.equal(await rows(),1);
+  await checkBatteryFooter();
   assert.match(await b.run("document.querySelector('.trip-metrics-row[aria-hidden=false]').textContent"),/起始表显续航.*结束表显续航.*续航达成率/);
-  assert.ok(await b.run("document.querySelector('.trip-info > dl').nextElementSibling.matches('.trip-metrics-extra')"));
+  assert.ok(await b.run("!!document.querySelector('.trip-info > dl ~ .trip-metrics-extra')"));
   await b.click('.trip-metrics-handle');
   assert.equal(await rows(),2);
-  assert.match(await b.run("document.querySelector('.trip-metrics-row:last-child').textContent"),/最高速度.*0 速时长/);
+  await checkBatteryFooter();
+  assert.match(await b.run("document.querySelector('.trip-metrics-row:last-child').textContent"),/最高速度.*零速时长/);
   await b.click('[aria-label=地图设置]');
-  await b.run(`(() => { const input=document.querySelector('.amap-opacity input');
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,'52');
-    input.dispatchEvent(new Event('input',{bubbles:true}));
-  })()`);
-  assert.equal(await b.run("document.querySelector('.amap-opacity output').textContent"),'52%');
+  assert.equal(await b.run("document.querySelector('.amap-tools-panel input[type=range]')"),null);
+  await b.run(`localStorage.setItem('leapmore.tripMapControlOpacity', '52');
+    localStorage.setItem('leapmore.tripMoreMetricRows', '2');`);
   await route('/trips/demo-trip-1');
-  assert.equal(await b.run("document.querySelector('.trip-metrics-handle').getAttribute('aria-expanded')"),'true');
-  assert.equal(await b.run("document.querySelector('.amap-trip').style.getPropertyValue('--map-control-opacity')"),'0.52');
+  assert.equal(await b.run("document.querySelector('.trip-metrics-handle').getAttribute('aria-expanded')"),'false');
+  assert.equal(await b.run("getComputedStyle(document.querySelector('.amap-trip .amap-attrib')).opacity"),'0.9');
+  assert.equal(await b.run('document.querySelector(".record-stack").dataset.active'), 'data');
+  await b.click('.record-face-switch');
   const plot = await b.run(`(() => {
     const timeline = document.querySelector('.sample-timeline');
     timeline.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true }));
@@ -442,16 +519,21 @@ try {
     assert.ok(await b.run("document.querySelector('.charge-info').firstElementChild.matches('dl') && !document.querySelector('.charge-info .pill')"));
     assert.ok(await b.run(`(() => {
       const map = document.querySelector('.record-detail-content .amap-record');
-      return map?.style.getPropertyValue('--map-control-opacity') === '0.52' &&
-        !!map.querySelector('[aria-label=充电位置]') && !map.querySelector('.amap-bar,.amap-route,.amap-tools-panel') &&
+      return getComputedStyle(map).getPropertyValue('--map-control-opacity').trim() === '.9' &&
+        !!map.querySelector('.record-station[aria-label]') && !map.querySelector('.amap-bar,.amap-route,.amap-tools-panel') &&
         map.querySelectorAll('.amap-ctl > button').length === 2;
     })()`));
     await b.click('[aria-label=地图设置]');
-    assert.equal(await b.run("document.querySelector('.amap-opacity output').textContent"),'52%');
+    assert.equal(await b.run("document.querySelector('.amap-tools-panel input[type=range]')"),null);
+    const currentZoom = () => b.run("Number(document.querySelector('.amap-record').dataset.mapZoom)");
+    const initialZoom = await currentZoom();
     await b.click('[aria-label=放大]');
-    assert.equal(await b.run("document.querySelector('.amap-record').dataset.mapZoom"),'17.000');
+    assert.equal(await currentZoom(), initialZoom + 1);
     await b.click('[aria-label=回到充电位置]');
-    assert.equal(await b.run("document.querySelector('.amap-record').dataset.mapZoom"),'16.000');
+    assert.equal(await currentZoom(), initialZoom);
+    assert.ok(await b.run('!!document.querySelector(".record-stack[data-active=data]") && !document.querySelector(".sample-card")'));
+    await b.click('.record-face-switch');
+    assert.equal(await b.run("document.querySelector('.record-face .sample-card').ariaLabel"),'充电采样');
   }
   await route('/mine');
   await b.run("[...document.querySelectorAll('button')].find(button=>button.textContent.trim()==='演示情景').click()");
@@ -467,13 +549,15 @@ try {
   await route('/records?tab=charges');
   assert.match(await b.run("document.querySelector('.record-meta-status').textContent"),/正在记录充电/);
   assert.equal(await b.run("document.querySelectorAll('.record-detail-content .amap-view').length"),1);
+  assert.equal(await b.run('document.querySelector(".record-stack").dataset.active'), 'data');
+  await b.click('.record-face-switch');
   assert.equal(await b.run("document.querySelectorAll('.record-detail-content .sample-timeline').length"),1);
   assert.ok(await b.run("document.querySelectorAll('.charge-info').length === 1 && document.querySelectorAll('.record-detail-content .trip-info').length === 1 && !!document.querySelector('.charge-info .charge-place-detail')"));
-  assert.equal(await b.run("document.querySelectorAll('.sample-lane .chart-svg').length"),3);
+  assert.equal(await b.run("document.querySelectorAll('.sample-lane .chart-svg').length"),1);
   await route('/records');
   await period('行程','全部');
   await wait(100);
-  assert.match(await b.run("document.querySelector('.record-total').textContent"), /^6 段/);
+  assert.match(await b.run("document.querySelector('.record-summary-top > :nth-child(2) .record-reading').textContent"), /^6 段/);
   assert.ok(await b.run(`(() => {
     const months = [...document.querySelectorAll('.record-month')];
     const titles = months.map(el => el.querySelector('.month-title').textContent);
@@ -487,27 +571,29 @@ try {
   await swipe({x:270,y:243},{x:80,y:243});
   await wait(250);
   assert.equal(await b.run('location.hash'), '#/records?tab=charges', 'The existing records gesture completes its transition before assertions');
-  assert.equal(await b.run("document.querySelector('.record-range-toggle').textContent"),'全部');
-  await b.click('.record-month > button');
+  assert.equal(await b.run("document.querySelector('.record-range-toggle').ariaLabel"),'充电时间范围，全部');
+  await b.click('[aria-label=缩略图]'); await b.click('.record-month > button');
+  await b.run("document.querySelector('.record-month').querySelectorAll('.record-day summary').forEach(e => e.click())");
+  await wait(350);
   assert.ok(await b.run(`(() => {
     const month = document.querySelector('.record-month');
     const links = [...month.querySelectorAll('a[href*="/charges/"]')];
     return links.length === parseInt(month.querySelector('button > span').textContent) &&
-      links.every(link => link.checkVisibility() && link.querySelector('.charge-thumbnail')) && !month.querySelector('.record-day summary');
-  })()`));
+      links.every(link => link.checkVisibility() && link.querySelector('.charge-thumbnail')) && !!month.querySelector('.record-day summary');
+  })()`), 'The selected month exposes thumbnails for all charge records after expanding its days');
   await period('充电','全部');
   await wait(100);
-  assert.match(await b.run("document.querySelector('.record-total').textContent"), /^5 次/);
+  assert.match(await b.run("document.querySelector('.record-summary-top > :nth-child(2) .record-reading').textContent"), /^5 次/);
   for (const range of ['本周', '本月']) {
     await period('充电', range);
     await wait(100);
     assert.ok(await b.run(`(() => {
       const links = [...document.querySelectorAll('.record-day a[href*="/charges/"]')];
-      const count = parseInt(document.querySelector('.record-total').textContent);
+      const count = parseInt(document.querySelector('.record-summary-top > :nth-child(2) .record-reading').textContent);
       // Early on Monday the most recent demo charge can still belong to Sunday.
       if (count === 0) return !links.length && !!document.querySelector('.record-period-empty');
       return links.length === count &&
-        links.every(link => link.checkVisibility()) && !document.querySelector('.record-month, .record-day summary');
+        links.every(link => link.checkVisibility()) && !document.querySelector('.record-month') && !!document.querySelector('.record-day summary');
     })()`));
   }
   await swipe({x:80,y:250},{x:270,y:250});
@@ -515,14 +601,26 @@ try {
   for (const range of ['本周', '本月']) {
     await period('行程', range);
     await wait(100);
+    if (await b.run('!!document.querySelector(".record-period-empty")')) {
+      assert.equal(await b.run("document.querySelector('.record-summary-top > :nth-child(2) .record-reading').textContent"), '0 段');
+      assert.equal(await b.run('document.querySelectorAll(".record-day").length'), 0);
+      continue;
+    }
     assert.ok(await b.run(`(() => {
       const days = [...document.querySelectorAll('.record-day')];
-      return days[0]?.open && days.slice(1).every(day => !day.open) && days[0].querySelector('a[href*=trips]').checkVisibility();
+      return days[0]?.open && days.slice(0,7).every(day => day.open) && days.slice(7).every(day => !day.open) && days[0].querySelector('a[href*=trips]').checkVisibility();
     })()`));
     await b.click('.record-day summary');
     assert.equal(await b.run("document.querySelector('.record-day').open"), false);
   }
   assert.equal(await b.run("document.querySelectorAll('.record-month').length"), 0);
+  if (await b.run('document.querySelectorAll(".trip-row").length < 3')) {
+    // On the first day of a month the list can be too short to test both scroll boundaries.
+    await period('行程', '全部');
+    await until('!!document.querySelector(".record-month > button")');
+    await b.run("document.querySelectorAll('.record-month > button').forEach(button => button.click())");
+    await until('!!document.querySelector(".record-day summary")');
+  }
   const daySummary = await b.run(`(() => {
     const summary = document.querySelector('.record-day summary');
     summary.dispatchEvent(new MouseEvent('click',{bubbles:true,cancelable:true,detail:1}));
@@ -602,6 +700,94 @@ try {
   assert.deepEqual(await defaultOption(), [['关闭记录', 'false']]);
   assert.equal(await b.run("document.querySelector('.source-opt[aria-pressed=true] b').textContent"), '手机记录');
   assert.deepEqual(b.errors, []);
+  await b.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 420, deviceScaleFactor: 1, mobile: true });
+  await route('/records?tab=charges');
+  await b.click('.record-range-toggle');
+  await b.click('.range-menu button:last-child');
+  await until('document.querySelectorAll(".record-month").length > 1');
+  await b.click('.record-month > button');
+  await b.run('document.querySelector(".app-view").scrollTop = 175');
+  const recordView = () => b.run(`({
+    tab: document.querySelector('.record-panel').getAttribute('aria-labelledby'),
+    top: document.querySelector('.app-view').scrollTop,
+    folds: Array.from(document.querySelectorAll('.record-panel [data-page-fold]'), fold =>
+      [fold.dataset.pageFold, fold instanceof HTMLDetailsElement ? fold.open : fold.getAttribute('aria-expanded')])
+  })`);
+  const chargesBefore = await recordView();
+  assert.equal(chargesBefore.tab, 'record-tab-1');
+  assert.ok(chargesBefore.top > 0);
+  assert.equal(chargesBefore.folds.find(([key]) => key.startsWith('record-次-'))[1], 'true');
+  await b.click('[aria-label="记录设置"]');
+  await expectRoute('/records-source');
+  await b.run(`[...document.querySelectorAll('button')].find(el => el.textContent.includes('电价设置')).click()`);
+  await until('!!document.querySelector("dialog[open] .tariff-sheet")');
+  await b.click('.tariff-sheet [aria-label="关闭"]');
+  await expectRoute('/records-source');
+  await b.click('a[href$="/background-guide"]');
+  await expectRoute('/background-guide');
+  await appBack();
+  await expectRoute('/records-source');
+  await appBack();
+  await expectRoute('/records?tab=charges');
+  assert.deepEqual(await recordView(), chargesBefore);
+
+  await route('/records?tab=trips');
+  await until('!!document.querySelector(".record-month button")');
+  await b.click('.record-month > button');
+  await b.click('.record-month .record-day summary');
+  await b.run('document.querySelector(".app-view").scrollTop = 160');
+  const tripsBefore = await recordView();
+  assert.ok(tripsBefore.top > 0 && tripsBefore.folds.some(([, open]) => open === true));
+  await b.run('window.originalRecordSummary = document.querySelector(".period-summary"); void 0');
+  await b.click('[aria-label="记录设置"]');
+  await expectRoute('/records-source');
+  await b.run('history.back()');
+  await expectRoute('/records?tab=trips');
+  assert.deepEqual(await recordView(), tripsBefore);
+
+  await route('/charges/demo-charge-0');
+  await until('!!document.querySelector(".charge-info [aria-label=修改本次电价]:enabled")');
+  assert.equal(await b.run('document.querySelector(".record-stack").dataset.active'), 'data');
+  await b.click('.trip-metrics-handle'); await wait(300);
+  assert.equal(await b.run('!!document.querySelector(".charge-info a[href*=tariff]")'), false);
+  assert.doesNotMatch(await b.run('document.querySelector(".charge-info").textContent'), /修改默认电价|电价设置/);
+  await b.run('document.querySelector(".app-view").scrollTop = 170');
+  const chargeTop = await b.run('document.querySelector(".app-view").scrollTop');
+  assert.ok(chargeTop > 0);
+  for (const title of ['修改本次电费', '修改本次电价']) {
+    await b.click('.charge-info [aria-label=' + title + ']');
+    await until('!!document.querySelector("dialog[open] .charge-fee-form")');
+    assert.equal(await b.run('document.querySelector("dialog[open] h2").textContent'), title);
+    await b.click('dialog[open] [aria-label=关闭]');
+    await until('!document.querySelector("dialog[open]")');
+    await expectRoute('/charges/demo-charge-0');
+    assert.equal(await b.run('document.querySelector(".app-view").scrollTop'), chargeTop);
+    assert.ok(await b.run('!!document.querySelector(".trip-metrics-handle[aria-expanded=true]")'));
+  }
+
+  await route('/records-source');
+  await b.run('window.dataMotionLog = []');
+  await appBack();
+  await expectRoute('/records');
+  await b.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+  await b.run('document.querySelector(".app-view").scrollTop = 0');
+  await until('originalRecordSummary === document.querySelector(".period-summary") && originalRecordSummary.isConnected');
+  await wait(230);
+  assert.equal(await b.run('dataMotionLog.some(([card, ms]) => card === "summary" && ms === 177)'), false,
+    'Returning to an unchanged record page should not replay its first load');
+  await b.run('window.dataMotionLog = []');
+  await period('行程', '本周');
+  await until('dataMotionLog.some(([card, ms]) => card === "summary" && ms === 360)');
+  await period('行程', '全部');
+  await until('document.querySelector(".record-range-toggle")?.ariaLabel === "行程时间范围，全部"');
+  await b.run('window.dataMotionLog = []');
+  await b.click('.record-tabs button:last-child');
+  await until('dataMotionLog.some(([card, ms]) => card === "summary" && ms === 360)');
+  await b.send('Emulation.setEmulatedMedia', {features:[{name:'prefers-reduced-motion',value:'reduce'}]});
+  await b.run('window.dataMotionLog = []');
+  await b.click('[aria-label="刷新记录"]');
+  await wait(220);
+  assert.equal(await b.run('dataMotionLog.some(([card]) => card === "summary")'), false);
   console.log('一级页面双向横滑、记录子页接续、端点不循环、不新增历史，以及统计卡长按、普通滚动、图表入场、每日展开收起、导航隐藏和列表两端回弹通过。');
 } finally {
   await b.close();

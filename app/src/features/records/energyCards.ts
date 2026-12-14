@@ -29,9 +29,18 @@ export const energyCards = {
   trend: { label: '里程与能耗', icon: 'chart', size: 'chart' },
   composition: { label: '行驶能耗构成', icon: 'layers', size: 'chart' },
   breakdown: { label: '上周能耗构成', icon: 'layers', size: 'chart' },
+  breakdownRing: { label: '上周能耗占比', icon: 'donut', size: 'chart' },
+  monthDriveMap: { label: '近三月行驶图', icon: 'calendar', size: 'chart' },
   cost: { label: '充电费用估算', icon: 'wallet', size: 'chart' },
 } as const satisfies Record<string, CardInfo>;
 
 export type EnergyCard = keyof typeof energyCards;
 export const cardGroupOptions = [['small', '小号 1×1'], ['wide', '横向 1×3'], ['chart', '图表与明细']] as const;
 export const catalogOrder = Object.keys(energyCards) as EnergyCard[];
+
+export function statTone(card: EnergyCard) {
+  if (['rank', 'totalDays', 'breakdown', 'breakdownRing'].includes(card)) return 'purple';
+  if (['totalKm', 'weekRangeAchievement', 'sinceChargeKm', 'trend'].includes(card)) return 'blue';
+  if (card.includes('Kwh') || card === 'efficiency' || card === 'cost') return 'orange';
+  return 'green';
+}

@@ -18,14 +18,22 @@ public class MainActivity extends BridgeActivity {
 
     @Override
     public void onCreate(Bundle state) {
-        setIntent(tileSettings(getIntent()));
+        Intent launch = tileSettings(getIntent());
+        boolean shortcut = LauncherShortcutActivity.isShortcut(launch);
+        // Capacitor caches its initial URI for the lifetime of the bridge.
+        // Deliver shortcuts once via the retained appUrlOpen event instead.
+        setIntent(shortcut ? new Intent(this, MainActivity.class).setAction(Intent.ACTION_MAIN) : launch);
         registerPlugin(LeapVaultPlugin.class);
         registerPlugin(LeapAuthPlugin.class);
         registerPlugin(LeapWidgetPlugin.class);
         registerPlugin(LeapSettingsPlugin.class);
+        registerPlugin(VehicleBluetoothPlugin.class);
         registerPlugin(LeapCheckInPlugin.class);
         registerPlugin(LeapRecorderPlugin.class);
         super.onCreate(state);
+        if (shortcut && state == null && (launch.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) == 0) {
+            super.onNewIntent(launch);
+        }
         getWindow().getDecorView().post(() -> LeapWidget.publishPickerPreviews(this));
     }
 }

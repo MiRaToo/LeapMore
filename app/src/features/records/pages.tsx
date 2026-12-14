@@ -1,13 +1,14 @@
 import { TimePicker } from '../../ui/Picker';
-import { ManualTripCard } from './ManualTripCard';
+import { EndTripButton, ManualTripCard } from './ManualTripCard';
 import { supportsManualTrips } from '../../platform/iosTrip';
 import { harmonyPhoneRecordingIssue } from '../../platform/recorder';
 import { Capacitor } from '@capacitor/core';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import type { MouseEvent, ReactNode } from 'react';
-import { useQuery } from '@tanstack/react-query';
-import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { ChildPageLink, useOpenChildPage, useSavedPageView } from '../../ui/pageNavigation';
 import { useModelContext } from '../context';
 import { AppBar, Hint, Row, Section, Seg, Sheet, SheetButtons, clock, stamp, value } from '../../ui/components';
 import { SlidingSelector } from '../../ui/SlidingSelector';
@@ -15,70 +16,34 @@ import { Icon } from '../../ui/Icon';
 import { MileageNotice } from './Energy';
 import { localDay } from '../../data/ha/measurements';
 import { haTripTrack } from '../../data/ha/ledger';
-import { defaultRecordSource, sourceUsesPhone, useSetting } from '../../data/preferences';
-import { demoActiveCharge, demoActiveTrip } from '../../data/demo';
-import type { Charge, Point, Trip } from '../../data/ha/measurements';
-import { readSetting } from '../../data/localDatabase';
+import { defaultRecordSource, sourceUsesPhone } from '../../data/preferences';
+import { demoActiveCharge } from '../../data/demo';
+import type { Charge, TrackSample, Trip } from '../../data/ha/measurements';
 import { recordPeriods, periodStart, periodTitles, type RecordPeriod } from '../../data/recordPeriod';
-import { chargeCostTotals, displayedChargeFee } from '../../data/tariff';
+import { displayedChargeFee } from '../../data/tariff';
+import { ChargePlace } from './ChargePlace';
 import { EditChargeFee } from './EditChargeFee';
-import { costText, ExpenseTotals } from './Expenses';
+import { ExportTrack } from './ExportTrack';
+import { MotionValue, SummaryReadings } from './MotionValue';
+import { MotionRefresh } from './useChartReveal';
+import { RecordSummary, DayTotals, chargeMinutes } from './RecordSummary';
 import { AmapView, useMapStyle } from '../vehicle/AmapView';
-import type { MapStyle } from '../vehicle/AmapView';
 import { mapPoint } from '../vehicle/Location';
-import { useAmapAddress } from '../vehicle/amapServices';
+import { useAmapAddress, useCachedAddressLookup } from '../vehicle/amapServices';
 import { Timeline, chargeTimeline, tripTimeline } from './Timeline';
-import { DetailMetrics, MoreTripMetrics } from './DetailMetrics';
+import { DetailMetrics, MoreTripMetrics, ExpandableMetrics, RecordFaces, useRecordFace } from './DetailMetrics';
 import { useRecordTemperatures } from './useRecordTemperature';
-import { TripThumbnail } from './TripThumbnail';
-import { ChargeThumbnail } from './ChargeThumbnail';
+import { VirtualRecordRows } from './VirtualRecordRows';
+import { RecordRow, recordViews, type RecordView, demoPlace } from './RecordRow';
 import { ExportRecords } from './ExportRecords';
 
 const types = { ac: '交流 · 慢充', dc: '直流 · 快充', mixed: '多种类型', unknown: '类型未知' };
 const socText = (soc: number | null | undefined) => soc == null ? '—' : value(soc, 1) + '%';
-const tripViews = [['simple', '简洁'], ['thumbnail', '缩略图'], ['cards', '卡片']] as const;
-type TripView = typeof tripViews[number][0];
-const recordMapHeight = 210;
-
-function ChargeAddress({ point, fallback }: { point: Point; fallback: string }) {
-  const { data } = useAmapAddress(mapPoint(point));
-  return <>{data || fallback}</>;
-}
-
-function ChargePlace({ point, detail = false }: { point?: Point; detail?: boolean }) {
-  const { simulated } = useModelContext();
-  const line = useRef<HTMLSpanElement>(null);
-  const [visible, setVisible] = useState(detail);
-  useEffect(() => {
-    if (visible || !line.current || !point || simulated || point.coordinate === 'unknown') return;
-    if (typeof IntersectionObserver === 'undefined') { setVisible(true); return; }
-    const observer = new IntersectionObserver(([entry]) => {
-      if (entry.isIntersecting) { setVisible(true); observer.disconnect(); }
-    });
-    observer.observe(line.current);
-    return () => observer.disconnect();
-  }, [point, simulated, visible]);
-  const coordinates = point ? `${point.lat.toFixed(5)}, ${point.lon.toFixed(5)}` : '暂无定位';
-  return <span className={'charge-place' + (detail ? ' charge-place-detail' : '')} ref={line}>
-    <Icon name="locate" size={detail ? 16 : 12} /><span className={detail ? 'charge-place-label' : 'sr-only'}>充电位置</span>
-    <span className="charge-place-value">{point && point.coordinate !== 'unknown' && visible && !simulated ?
-      <ChargeAddress point={point} fallback={coordinates} /> : coordinates}</span>
-  </span>;
-}
+const recordMapHeight = 'var(--record-map-height)';
 
 function Badge({ source }: { source: string }) {
   return <span className={'src-badge src-' + (source === 'ha' ? 'ha' : 'phone')}>{source === 'ha' ? 'HA' : source === 'live' ? '零跑云' : '手机'}</span>;
 }
-function tripMetric(trips: Trip[], field: 'distanceKm' | 'durationMin' | 'energyKwh') {
-  const known = trips.flatMap(trip => trip[field] ?? []);
-  return { total: known.length ? known.reduce((sum, n) => sum + n, 0) : null, count: known.length };
-}
-
-function tripTotal(metric: ReturnType<typeof tripMetric>, trips: number, unit: string, digits: number) {
-  if (metric.total === null) return '—';
-  return (metric.count < trips ? '已知 ' : '') + value(metric.total, digits) + ' ' + unit;
-}
-
 function RecordRange({ period, select, kind }: { period: RecordPeriod; select: (p: RecordPeriod) => void; kind: string }) {
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
@@ -105,45 +70,13 @@ function RecordRange({ period, select, kind }: { period: RecordPeriod; select: (
   }}>
     <button ref={trigger} type="button" className="record-range-toggle" aria-label={kind + '时间范围，' + periodTitles[period]}
       onClick={() => setOpen(!open)} aria-expanded={open} aria-controls={id}>
-      {periodTitles[period]}<Icon name="chevrond" size={12} />
+      <Icon name="periodFilter" size={21} />
     </button>
     {open && <div className="range-menu" id={id} role="group" aria-label={kind + '时间范围'}>
-      {recordPeriods.map(([key]) => <button type="button" key={key} aria-pressed={period === key} onClick={() => {
+      {recordPeriods.map(key => <button type="button" key={key} aria-pressed={period === key} onClick={() => {
         select(key); setOpen(false); trigger.current?.focus();
       }}>{periodTitles[key]}{period === key && <Icon name="check" size={15} />}</button>)}
     </div>}
-  </div>;
-}
-
-function RecordSummary({ period, kind, primary, secondary }: {
-  period: RecordPeriod; kind: string; primary: ReactNode; secondary: ReactNode;
-}) {
-  return <section className="card trip-sum period-summary" aria-label={periodTitles[period] + kind + '统计'}>
-    <div className="record-summary-data">
-    <div className="between record-summary-top">{primary}</div>
-    <div className="divider" />
-    <div className="record-summary-bottom">{secondary}</div>
-  </div></section>;
-}
-
-function TripSummary({ trips, period }: { trips: Trip[]; period: RecordPeriod }) {
-  const distance = tripMetric(trips, 'distanceKm');
-  const duration = tripMetric(trips, 'durationMin');
-  const energy = tripMetric(trips, 'energyKwh');
-  return <RecordSummary kind="行程" period={period} primary={<>
-    <div><div className="tiny muted">{periodTitles[period]}行程</div>
-      <b className="num record-total">{trips.length} 段 · {tripTotal(distance, trips.length, 'km', 1)}</b></div>
-    <div><div className="tiny muted">有数据的平均单段</div><b className="num">{distance.total === null ? '—' : value(distance.total / distance.count, 1) + ' km'}</b></div>
-  </>} secondary={<div className="between">
-      <div><div className="tiny muted">累计耗时</div><b className="num">{tripTotal(duration, trips.length, '分钟', 0)}</b></div>
-      <div><div className="tiny muted">行程耗电</div><b className="num">{tripTotal(energy, trips.length, 'kWh', 1)}</b></div>
-  </div>} />;
-}
-
-function TripDayTotals({ trips }: { trips: Trip[] }) {
-  return <div className="trip-day-totals num">
-    <small><span className="sr-only">当天里程 </span>{tripTotal(tripMetric(trips, 'distanceKm'), trips.length, 'km', 1)}</small>
-    <small><span className="sr-only">当天耗时 </span>{tripTotal(tripMetric(trips, 'durationMin'), trips.length, '分钟', 0)}</small>
   </div>;
 }
 
@@ -151,86 +84,79 @@ function liveReading(reading: number | null | undefined, unit: string, digits = 
   return reading == null ? '—' : `${value(reading, digits)} ${unit}`;
 }
 
-function RecordingCard({ title, metrics }: { title: string; metrics: [label: string, reading: string][] }) {
+function RecordingCard({ title, metrics, tripId }: { title: string; metrics: [label: string, reading: string][]; tripId?: string }) {
   return <section className="card recording" aria-label={title}>
-    <div className="rec-left"><span className="rec-dot" aria-hidden="true" /><b>{title}</b></div>
+    <div className="rec-left"><span className="rec-dot" aria-hidden="true" /><b>{title}</b>{tripId && <EndTripButton key={tripId} id={tripId} />}</div>
     <dl className="recording-metrics">
       {metrics.map(([label, reading]) => <div key={label}>
-        <dt className="tiny muted">{label}</dt><dd className="num">{reading}</dd>
+        <dt className="tiny muted">{label}</dt><dd className="num"><MotionValue text={reading} /></dd>
       </div>)}
     </dl>
   </section>;
 }
 
-function TripListLink({ trip, view, mapStyle, onDelete }: { trip: Trip; view: TripView; mapStyle: MapStyle; onDelete?: () => void }) {
-  const hold = useRef<{ id: number; x: number; y: number; timer: ReturnType<typeof setTimeout> } | null>(null);
-  const held = useRef(false);
-  function cancelHold() {
-    if (hold.current) clearTimeout(hold.current.timer);
-    hold.current = null;
-  }
-  useEffect(() => cancelHold, []);
-  return <Link className={'trip-row' + (view === 'cards' ? ' trip-card' : view === 'thumbnail' ? ' trip-row-with-map' : '')}
-    to={'/trips/' + encodeURIComponent(trip.id)} draggable={false} data-deletable={onDelete ? true : undefined}
-    aria-keyshortcuts={onDelete ? 'Delete' : undefined} aria-description={onDelete ? '长按可删除行程' : undefined}
-    onPointerDown={event => {
-      if (!onDelete || !event.isPrimary || event.button !== 0) return;
-      cancelHold();
-      held.current = false;
-      hold.current = { id: event.pointerId, x: event.clientX, y: event.clientY, timer: setTimeout(() => {
-        cancelHold();
-        held.current = true;
-        onDelete();
-      }, 550) };
-    }}
-    onPointerMove={event => {
-      const pending = hold.current;
-      if (pending?.id === event.pointerId && Math.hypot(event.clientX - pending.x, event.clientY - pending.y) > 10) cancelHold();
-    }}
-    onPointerUp={cancelHold} onPointerCancel={cancelHold} onPointerLeave={cancelHold}
-    onContextMenu={event => {
-      if (!onDelete) return;
-      event.preventDefault();
-      cancelHold();
-      held.current = true;
-      onDelete();
-    }}
-    onKeyDown={event => {
-      if (event.key === 'Delete' && onDelete) { event.preventDefault(); onDelete(); }
-    }}
-    onClick={event => {
-      if (held.current && event.detail !== 0) event.preventDefault();
-      held.current = false;
-    }}>
-    {view !== 'simple' && <TripThumbnail trips={[trip]} mapStyle={mapStyle} />}
-    <span className="trip-time">{clock(trip.startedAt)}<small>→ {clock(trip.endedAt)}</small></span>
-    <span className="trip-main"><b className="num">{value(trip.distanceKm, 1)} km</b><small>{value(trip.durationMin)} 分钟{view !== 'cards' && ` · ${value(trip.efficiency, 1)} kWh/100km`}{trip.reconstructed ? ' · 里程补记' : !trip.complete && ' · 片段'}</small></span>
-    <Badge source={trip.source} />{view !== 'cards' && <Icon name="chevron" size={15} />}
-  </Link>;
+function tripTrackKey(m: ReturnType<typeof useModelContext>, id: string, active: boolean) {
+  return ['ha', 'trip-track', m.ha.config?.localScope, m.ha.config?.url, m.ha.vin, id, active, m.usesHA] as const;
 }
 
-export function RecordsPage({ previewTab }: { previewTab?: 0 | 1 }) {
+export function RecordsPage({ tab, active, view, changeView, readings }: {
+  readings: Map<number, string>;
+  tab: 0 | 1; active: boolean; view: RecordView; changeView: (view: RecordView) => void;
+}) {
   const m = useModelContext();
-  const [search, update] = useSearchParams();
-  const [legacyView] = useState(() => readSetting<TripView>('tripListView', 'thumbnail'));
-  const [views, setViews] = useSetting<{ trips: TripView; charges: TripView }>('recordListViews',
-    { trips: legacyView === 'cards' ? 'cards' : 'thumbnail', charges: 'thumbnail' });
+  const [, update] = useSearchParams();
+  const savedView = useSavedPageView();
+  const folds = active ? savedView?.folds : undefined;
   const { style: mapStyle } = useMapStyle();
-  const [pendingDelete, setPendingDelete] = useState<{ scope: string; trip: Trip }>();
+  const [pendingDelete, setPendingDelete] = useState<{ scope: string; row: Trip | Charge }>();
   const [deleteIssue, setDeleteIssue] = useState('');
   const [deleting, setDeleting] = useState(false);
-  const tab = previewTab ?? (search.get('tab') === 'charges' ? 1 : 0);
+  const [exportId, setExportId] = useState<string>();
+  useEffect(() => {
+    if (!active) { setExportId(undefined); setPendingDelete(undefined); }
+  }, [active]);
   const kind = tab ? 'charges' : 'trips';
-  const tripView = views[kind];
+  const tripView = recordViews.some(([key]) => key === view) ? view : 'simple';
+  const client = useQueryClient();
+  const cachedAddress = useCachedAddressLookup(!m.simulated && m.canSee('location') && !tab &&
+    tripView !== 'simple' && m.recordPeriod !== 'recent');
+  function tripPlaces(row: Trip) {
+    if (tripView === 'simple' || !m.canSee('location') || !row.endedAt) return;
+    if (m.simulated && row.route.length) return [demoPlace(row), demoPlace(row, true)] as const;
+    if (!cachedAddress || m.simulated) return;
+    const track = row.id.startsWith('ha-trip-')
+      ? client.getQueryData<TrackSample[]>(tripTrackKey(m, row.id.slice(8), false)) : undefined;
+    const first = track?.[0]?.position ?? row.route[0];
+    const last = track?.at(-1)?.position ?? row.route.at(-1);
+    if (!first || !last || first.coordinate === 'unknown' || last.coordinate === 'unknown') return;
+    const from = cachedAddress(mapPoint(first)), to = cachedAddress(mapPoint(last));
+    if (from && to) return [from, to] as const;
+  }
+  const [motionRefresh, setMotionRefresh] = useState(0);
+  const [refreshing, setRefreshing] = useState(false);
+  const listHeader = useRef<HTMLDivElement>(null);
+  function selectView(view: RecordView) {
+    if (view === tripView) return;
+    const toolbar = listHeader.current;
+    const viewport = toolbar?.closest('.app-view');
+    const top = toolbar?.getBoundingClientRect().bottom ?? 0;
+    const anchor = Array.from(viewport?.querySelectorAll<HTMLElement>('.record-fold-toggle, .trip-row') ?? [])
+      .find(element => element.getBoundingClientRect().bottom > top);
+    const previous = anchor?.getBoundingClientRect().top ?? 0;
+    flushSync(() => changeView(view));
+    if (viewport && anchor?.isConnected) viewport.scrollTop += anchor.getBoundingClientRect().top - previous;
+  }
   const selectTab = (i: number) => update({ tab: i === 1 ? 'charges' : 'trips' }, { replace: true });
-  const demoDriving = m.simulated && m.current.driving;
   const demoCharging = m.simulated && m.current.charging === 'charging';
-  const { soc, power, range } = m.current;
-  const demoTrip = useMemo(() => demoDriving ? demoActiveTrip(soc, range) : null, [demoDriving, soc, range]);
-  const demoCharge = useMemo(() => demoCharging ? demoActiveCharge(soc, power) : null, [demoCharging, soc, power]);
-  const phoneTrip = demoTrip ? { record: demoTrip, speedKmh: 48, distanceKm: demoTrip.distanceKm } : m.cloudRecords.activeTrip;
+  const { soc, power } = m.current;
+  const { demoTrip } = m;
+  const capacity = m.energySettings.capacityKwh;
+  const demoCharge = useMemo(() => demoCharging ? demoActiveCharge(soc, power, Date.now(), capacity ?? undefined) : null, [demoCharging, soc, power, capacity]);
+  const phoneTrip = m.cloudRecords.activeTrip;
   const phoneCharge = demoCharge ? { id: demoCharge.id, soc, kwh: demoCharge.kwh, powerKw: power } : m.cloudRecords.activeCharge;
-  const activeTrip = (m.usesPhone && phoneTrip) || (m.usesHA && m.ha.activeTrip);
+  const activeTrip = m.simulated ? demoTrip && { record: demoTrip, speedKmh: m.current.speedKmh, distanceKm: demoTrip.distanceKm }
+    : (m.usesPhone && phoneTrip) || (m.usesHA && m.ha.activeTrip);
+  const showTripInRecorder = !!phoneTrip && m.usesPhone && !m.simulated && m.manualTrip.active && m.manualTrip.state?.vehicleId === m.vehicleId;
   const activeCharge = (m.usesPhone && phoneCharge) || (m.usesHA && !phoneTrip && m.ha.activeCharge);
   const chargeMetrics: [string, string][] = activeCharge ? [
     ['实时电量', socText(activeCharge.soc)], ['已充入电量', liveReading(activeCharge.kwh, 'kWh')],
@@ -249,67 +175,100 @@ export function RecordsPage({ previewTab }: { previewTab?: 0 | 1 }) {
   const latestTrip = recent && (activeTripRecord ?? trips[0]);
   const currentCharge = recent && activeCharge ? demoCharge ?? m.findCharge(activeCharge.id) : undefined;
   const latestCharge = recent && (currentCharge?.active ? currentCharge : charges[0]);
-  const chargeCost = chargeCostTotals(charges, m.tariff, m.chargeFees.get);
-  const measured = charges.filter(row => row.kwh !== null);
-  const kwh = measured.reduce((sum, row) => sum + row.kwh!, 0);
   const cloudRecords = m.mode === 'cloud' && m.usesPhone;
   const permitted = m.canSee('mileage');
-  const showTripViews = tab === 0 && permitted && !recent;
-  function cycleTripView() {
-    const [next, label] = tripViews[(tripViews.findIndex(([key]) => key === tripView) + 1) % tripViews.length];
-    setViews(previous => ({ ...previous, [kind]: next }));
-    m.setToast(label);
-  }
-  const selectedTrip = showTripViews && pendingDelete?.scope === m.tripScope ? pendingDelete.trip : undefined;
-  function requestDelete(trip: Trip) {
+  const canExport = active && permitted && m.canSee('location') && !tab;
+  const exporting = canExport && exportId ? m.findTrip(exportId) : undefined;
+  const exportingCharge = active && permitted && tab && exportId ? charges.find(row => row.id === exportId) : undefined;
+  const selected = active && permitted && !recent && pendingDelete?.scope === m.tripScope &&
+    ('kwh' in pendingDelete.row) === !!tab ? pendingDelete.row : undefined;
+  const label = tab ? '充电' : '行程';
+  function requestDelete(row: Trip | Charge) {
     setDeleteIssue('');
-    setPendingDelete({ scope: m.tripScope, trip });
+    setPendingDelete({ scope: m.tripScope, row });
   }
   async function confirmDelete() {
-    if (!selectedTrip || deleting) return;
+    if (!selected || deleting) return;
     setDeleting(true);
     setDeleteIssue('');
     try {
-      await m.deleteTrip(selectedTrip.id);
+      if ('kwh' in selected) await m.deleteCharge(selected.id);
+      else await m.deleteTrip(selected.id);
       setPendingDelete(undefined);
-      m.setToast('已从本机删除行程');
     } catch (error) {
-      setDeleteIssue(error instanceof Error ? error.message : '暂时无法删除行程，请重试。');
+      setDeleteIssue(error instanceof Error ? error.message : '暂时无法删除，请重试。');
     } finally {
       setDeleting(false);
     }
   }
-  if (previewTab === undefined && search.get('tab') === 'cost') return <Navigate to="/energy?section=cost" replace />;
+  async function refresh() {
+    if (refreshing) return;
+    setRefreshing(true);
+    setMotionRefresh(n => n + 1);
+    try {
+      const ha = m.usesHA && m.ha.connected;
+      const [results, cloud] = await Promise.all([
+        ha ? m.ha.refresh() : undefined,
+        cloudRecords && tab ? m.cloudRecords.refreshCharges({ cancelRefetch: false }) : undefined,
+        cloudRecords && !tab ? m.refresh(true) : undefined,
+      ]);
+      if (cloud?.isError || results?.some(r => r && 'isError' in r && r.isError)) m.setToast('部分记录暂时无法刷新');
+      else if (m.simulated) m.setToast('当前为本机演示记录');
+      else if (ha || cloud) m.setToast('已刷新' + label + '记录');
+      else if (!cloudRecords) m.setToast('当前仅显示本机记录');
+    } catch { m.setToast('刷新失败，请稍后重试'); }
+    finally { setRefreshing(false); }
+  }
   return <><AppBar title={permitted ?
     <SlidingSelector label="记录类型" options={['行程', '充电']} selected={tab} change={selectTab} /> : '记录'}
     className="records-appbar"
     action={<div className="records-actions" role="group" aria-label="记录视图与设置">
-      {permitted && <RecordRange kind={tab ? '充电' : '行程'} period={period} select={m.setRecordPeriod} />}
-      {permitted && !recent && <button type="button" className="appbar-action icon-action" aria-label={tab ? '充电显示' : '行程显示'}
-        title={tripViews.find(([key]) => key === tripView)?.[1]} onClick={cycleTripView}>
-        <Icon name="layout" size={16} />
-      </button>}
-      <Link className="appbar-action icon-action" to="/records-source" aria-label="记录设置" title="记录设置"><Icon name="climatePresets" size={16} /></Link>
+      {permitted && <>
+        <button type="button" className="appbar-action icon-action" aria-label="刷新记录" disabled={refreshing} aria-busy={refreshing}
+          onClick={() => void refresh()}><Icon name="refresh" size={21} /></button>
+        <RecordRange kind={label} period={period} select={m.setRecordPeriod} />
+      </>}
+      <ChildPageLink className="appbar-action icon-action" to="/records-source" aria-label="记录设置" title="记录设置"><Icon name="gear" size={21} /></ChildPageLink>
     </div>} />
-    {selectedTrip && <Sheet title="删除行程" dismissOnBackdrop={false} swipeToClose={!deleting} close={() => { if (!deleting) setPendingDelete(undefined); }}>
-      <p>{stamp(selectedTrip.startedAt)} · {liveReading(selectedTrip.distanceKm, 'km')}</p>
-      <p className="muted">仅从本机的行程列表和导出中移除。Home Assistant 上的行程和轨迹会保留。</p>
+    {exporting && <ExportTrack key={exporting.id} trip={exporting} close={() => setExportId(undefined)} />}
+    {exportingCharge && <ExportRecords key={exportingCharge.id} trips={[]} charges={[exportingCharge]} singleCharge
+      close={() => setExportId(undefined)} saved={() => { setExportId(undefined); m.setToast('已导出充电记录'); }} />}
+    {selected && <Sheet title={'删除' + label} dismissOnBackdrop={false} swipeToClose={!deleting} close={() => { if (!deleting) setPendingDelete(undefined); }}>
+      <p>{stamp(selected.startedAt)} · {'kwh' in selected ? liveReading(selected.kwh, 'kWh') : liveReading(selected.distanceKm, 'km')}</p>
+      <p className="muted">仅从本机的{label}列表和导出中移除。云端和 Home Assistant 上的记录会保留。</p>
       {deleteIssue && <Hint kind="err">{deleteIssue}</Hint>}
       <SheetButtons cancel={() => { if (!deleting) setPendingDelete(undefined); }} action={() => void confirmDelete()}
         label={deleting ? '正在删除…' : '确认删除'} disabled={deleting} danger />
     </Sheet>}
-    <div className="page records-page">
+    <div className="page records-page" data-platform={Capacitor.getPlatform()}>
     {!permitted ? <MileageNotice /> : <>
       {m.source === 'ha' && m.ha.error && <Hint kind="warn">{m.ha.error} <Link to="/ha" className="link">查看连接</Link></Hint>}
       {m.source === 'ha' && !m.ha.vin && <Hint>{m.ha.identifying ? '正在识别 HA 车辆…' : '需要连接 HA 并识别到车辆。'} <Link className="link" to="/ha">设置 HA</Link></Hint>}
-      {m.mode === 'cloud' && tab === 0 && m.cloudRecords.issue && <Hint>{m.cloudRecords.issue}</Hint>}
       {cloudRecords && m.background.supported && !m.background.active && !m.background.busy &&
         <Hint kind="warn">{m.background.notice || '手机后台记录未运行，锁屏后可能漏记。'} <button className="link" onClick={() => void m.background.setActive(true)}>开启后台记录</button></Hint>}
-      <div className="record-panel" id="record-panel" role="tabpanel" aria-labelledby={'record-tab-' + tab} tabIndex={0}>
+      {/* In list mode the summary button is the first tab stop. Focusing both
+          it and the entire list would leave a ring around all rows on iOS. */}
+      <div className="record-panel" id="record-panel" role="tabpanel" aria-labelledby={'record-tab-' + tab} tabIndex={recent ? 0 : undefined}>
+        {!recent && <>
+          <MotionRefresh.Provider value={motionRefresh}>
+            <SummaryReadings.Provider value={active ? readings : undefined}>
+              <RecordSummary tab={tab} trips={trips} charges={charges} period={period} />
+            </SummaryReadings.Provider>
+          </MotionRefresh.Provider>
+          <div className="record-list-heading" ref={listHeader}>
+            <h2>{label}记录</h2>
+            <div role="group" aria-label={label + '显示'}>
+              {recordViews.map(([key, name, icon]) => <button key={key} type="button" aria-pressed={tripView === key}
+                aria-label={name} title={name} onClick={() => selectView(key)}><Icon name={icon} size={19} /></button>)}
+            </div>
+          </div>
+        </>}
+        {m.mode === 'cloud' && tab === 0 && m.cloudRecords.issue && <Hint>{m.cloudRecords.issue}</Hint>}
         {recent ? <>
             <ManualTripCard charging={tab === 1} />
             {tab === 0 ? latestTrip ? <>
-              <RecordMeta status={activeTrip ? '正在记录行程' : undefined} row={latestTrip} />
+              <RecordMeta status={activeTrip ? '正在记录行程' : undefined} tripId={activeTrip && !showTripInRecorder ? latestTrip.id : undefined} row={latestTrip}
+                onExport={canExport && !activeTrip ? () => setExportId(latestTrip.id) : undefined} />
               <TripDetailContent key={latestTrip.id} trip={latestTrip} active={!!activeTrip} speed={activeTrip ? activeTrip.speedKmh : undefined} />
             </> : m.tripsLoading || m.ha.rangeLoading ? <p className="muted" role="status">正在读取行程…</p> : <EmptyRecords kind="行程" /> :
               latestCharge ? <>
@@ -319,46 +278,31 @@ export function RecordsPage({ previewTab }: { previewTab?: 0 | 1 }) {
           </> :
           tab === 0 ? <>
             <ManualTripCard />
-            {activeTrip && !(m.manualTrip.available && !m.simulated && phoneTrip) && <RecordingCard title="正在记录行程" metrics={[
+            {activeTrip && !showTripInRecorder && <RecordingCard title="正在记录行程" tripId={activeTrip.record.id} metrics={[
               ['实时车速', liveReading(activeTrip.speedKmh, 'km/h', 0)],
               ['已行驶里程', liveReading(activeTrip.distanceKm, 'km')],
             ]} />}
-            <TripSummary trips={trips} period={period} />
             {m.ha.rangePartial && <p className="tiny muted record-summary-note">部分行程历史暂不可用。</p>}
             {m.ha.rangeLoading && <p className="tiny muted record-summary-note" role="status">正在读取行程历史…</p>}
             {!trips.length && !!m.records.trips.length && <p className="muted record-period-empty">该时段暂无行程记录。</p>}
             {!m.records.trips.length && <EmptyRecords kind="行程" />}
-            <RecordDays key={JSON.stringify([m.tripScope, period])} rows={trips} unit="段" byMonth={period === 'all'} grid={tripView === 'cards'}
-              preview={tripView === 'thumbnail' ? group => ({ map: <TripThumbnail trips={group} mapStyle={mapStyle} daily />,
-                totals: <TripDayTotals trips={group} /> }) : undefined}
-              render={trip => <TripListLink key={trip.id} trip={trip} view={tripView} mapStyle={mapStyle}
-                onDelete={m.canDeleteTrip(trip.id) ? () => requestDelete(trip) : undefined} />} />
+            <RecordDays active={active} key={JSON.stringify([m.tripScope, kind, period])} rows={trips} unit="段" byMonth={period === 'all'} view={tripView} folds={folds}
+              render={row => <RecordRow key={row.id} row={row} view={tripView} mapStyle={mapStyle} places={tripPlaces(row)}
+                onExport={canExport ? () => setExportId(row.id) : undefined}
+                onDelete={m.canDeleteTrip(row.id) ? () => requestDelete(row) : undefined} />} />
           </> : <>
             <ManualTripCard charging metrics={showChargeInRecorder ? chargeMetrics : undefined} />
             {activeCharge && !showChargeInRecorder && <RecordingCard title="正在记录充电" metrics={chargeMetrics} />}
-            <RecordSummary kind="充电" period={period} primary={<>
-              <div><div className="tiny muted">{periodTitles[period]}充电</div><b className="num record-total">{charges.length} 次 · {measured.length && measured.length < charges.length ? '已知 ' : ''}{measured.length ? value(kwh, 1) : '—'} kWh</b></div>
-              <div><div className="tiny muted">有数据的平均单次</div><b className="num">{measured.length ? value(kwh / measured.length, 1) : '—'} kWh</b></div>
-            </>} secondary={<ExpenseTotals title={periodTitles[period] + (chargeCost.manualCount ? '电费' : '电费估算')} totals={chargeCost} />} />
             {m.ha.rangePartial && <p className="tiny muted record-summary-note">部分充电记录暂不可用。</p>}
             {m.ha.rangeLoading && <p className="tiny muted record-summary-note" role="status">正在读取充电历史…</p>}
             {!charges.length && !!m.records.charges.length && <p className="muted record-period-empty">该时段暂无充电记录。</p>}
             {!m.records.charges.length && (!cloudRecords ? <EmptyRecords kind="充电" /> : <div className="card empty"><div className="confirm-ic"><Icon name="plug" /></div>
               <b>{m.cloudRecords.loading ? '正在读取充电记录…' : m.cloudRecords.error && cloudRecords ? '无法读取充电记录' : '暂无充电记录'}</b>
               {cloudRecords && m.cloudRecords.error && <button className="btn secondary sm" onClick={() => void m.cloudRecords.refreshCharges()}>重试</button>}</div>)}
-            <RecordDays key={'charges-' + period} rows={charges} unit="次" collapsibleDays={false} byMonth={period === 'all'} grid={tripView === 'cards'}
-              render={row => {
-              const manual = m.chargeFees.get(row);
-              const fee = displayedChargeFee(row, m.tariff, manual);
-              return <Link key={row.id} className={'trip-row' + (tripView === 'cards' ? ' trip-card' : tripView === 'thumbnail' ? ' trip-row-with-map' : '')} to={'/charges/' + encodeURIComponent(row.id)} draggable={false}>
-              {tripView !== 'simple' && <ChargeThumbnail charge={row} />}
-              <span className="trip-time">{clock(row.startedAt)}<small>→ {row.active ? '充电中' : clock(row.endedAt)}</small></span>
-              <span className="trip-main"><b className="num">{value(row.kwh, 1)} kWh</b><small>{types[row.type]}</small>
-                {m.canSee('location') && <ChargePlace point={row.position} />}
-                <small className="charge-estimate">{fee.amount === null ? '预估费用 —' : <>
-                  {manual === undefined ? '约 ' : '实付 '}{costText(fee.amount)}{fee.unitPrice != null && ' · ' + fee.unitPrice.toFixed(2) + ' 元/kWh'}</>}</small></span>
-              <Badge source={row.source} />{tripView !== 'cards' && <Icon name="chevron" size={15} />}</Link>;
-            }} />
+            <RecordDays active={active} key={JSON.stringify([m.tripScope, kind, period])} rows={charges} unit="次" byMonth={period === 'all'} view={tripView} folds={folds}
+              render={row => <RecordRow key={row.id} row={row} view={tripView} mapStyle={mapStyle}
+                onExport={active && !row.active ? () => setExportId(row.id) : undefined}
+                onDelete={m.canDeleteCharge(row) ? () => requestDelete(row) : undefined} />} />
           </>}
       </div>
     </>}
@@ -370,16 +314,23 @@ function RecordDate({ row, date, showSoc = false }: { row: Trip | Charge; date: 
     {showSoc && (row.socStart != null || row.socEnd != null) && <span className="record-date-soc">电量 {socText(row.socStart)} → {socText(row.socEnd)}</span>}</span>;
 }
 
-function RecordMeta({ status, row }: { status?: string; row: Trip | Charge }) {
-  return <div className="record-meta"><RecordDate row={row} date={stamp(row.startedAt)} showSoc={'speeds' in row} />
-    {status && <span className="record-meta-status">{status}</span>}<Badge source={row.source} /></div>;
+function ExportButton({ open }: { open: () => void }) {
+  return <button type="button" className="iconbtn" aria-label="导出轨迹" onClick={open}><Icon name="download" size={20} /></button>;
 }
 
-function RecordMonth({ month, count, unit, children }: { month: string; count: number; unit: string; children: () => ReactNode }) {
-  const [open, setOpen] = useState(false);
+function RecordMeta({ status, row, tripId, onExport }: { status?: string; row: Trip | Charge; tripId?: string; onExport?: () => void }) {
+  return <div className="record-meta"><RecordDate row={row} date={stamp(row.startedAt)} showSoc={'speeds' in row} />
+    {status && <span className="record-meta-status">{status}</span>}<Badge source={row.source} />
+    {tripId && <EndTripButton key={tripId} id={tripId} />}{onExport && <ExportButton open={onExport} />}</div>;
+}
+
+function RecordMonth({ month, count, unit, fold, initiallyOpen, children }: {
+  month: string; count: number; unit: string; fold: string; initiallyOpen: boolean; children: () => ReactNode;
+}) {
+  const [open, setOpen] = useState(initiallyOpen);
   const id = useId();
   return <section className="record-month record-fold">
-    <button type="button" className="trip-day record-fold-toggle" aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)}>
+    <button type="button" className="trip-day record-fold-toggle" data-page-fold={fold} aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)}>
       <Icon name="calendar" size={16} /><b className="month-title">{month.slice(0, 4)} 年 {Number(month.slice(5))} 月</b>
       <span>{count} {unit}</span><Icon name="chevron" size={14} />
     </button>
@@ -387,11 +338,13 @@ function RecordMonth({ month, count, unit, children }: { month: string; count: n
   </section>;
 }
 
-function RecordDay({ summary, renderItems, lazy, initiallyOpen }: { summary: ReactNode; renderItems: () => ReactNode; lazy: boolean; initiallyOpen: boolean }) {
+function RecordDay({ summary, renderItems, lazy, fold, initiallyOpen }: {
+  summary: ReactNode; renderItems: () => ReactNode; lazy: boolean; fold: string; initiallyOpen: boolean;
+}) {
   const details = useRef<HTMLDetailsElement>(null);
   const body = useRef<HTMLDivElement>(null);
   const motion = useRef<Animation | null>(null);
-  const [visited, setVisited] = useState(false);
+  const [visited, setVisited] = useState(initiallyOpen);
   function toggle(event: MouseEvent<HTMLElement>) {
     const el = details.current, content = body.current;
     if (!el || !content) return;
@@ -400,6 +353,7 @@ function RecordDay({ summary, renderItems, lazy, initiallyOpen }: { summary: Rea
     if (!open && lazy && !visited) flushSync(() => setVisited(true));
     const from = el.open ? content.getBoundingClientRect().height : 0;
     motion.current?.cancel();
+    delete content.dataset.folding;
     delete el.dataset.closing;
     if (!event.detail || matchMedia('(prefers-reduced-motion: reduce)').matches || !content.animate) {
       el.open = !open;
@@ -408,44 +362,55 @@ function RecordDay({ summary, renderItems, lazy, initiallyOpen }: { summary: Rea
     el.open = true;
     if (open) el.dataset.closing = 'true';
     const to = open ? 0 : content.scrollHeight;
+    content.dataset.folding = 'true';
     const animation = content.animate([{ height: `${from}px`, opacity: open ? 1 : .55 },
       { height: `${to}px`, opacity: open ? .55 : 1 }], { duration: open ? 170 : 210, easing: 'cubic-bezier(.23,1,.32,1)' });
     motion.current = animation;
     animation.onfinish = () => {
       el.open = !open;
       delete el.dataset.closing;
+      delete content.dataset.folding;
       motion.current = null;
     };
   }
-  return <details className="record-fold record-day" ref={details} open={initiallyOpen} onToggle={event => { if (event.currentTarget.open) setVisited(true); }}>
+  return <details className="record-fold record-day" data-page-fold={fold} ref={details} open={initiallyOpen} onToggle={event => { if (event.currentTarget.open) setVisited(true); }}>
     <summary className="trip-day record-fold-toggle" onClick={toggle}>{summary}</summary>
     <div className="record-day-items" ref={body}>{(!lazy || visited) && renderItems()}</div>
   </details>;
 }
 
-function RecordDays<T extends { startedAt: number }>({ rows, unit, render, byMonth, grid = false, collapsibleDays = true, preview }: {
-  rows: T[]; unit: string; render: (row: T) => ReactNode; byMonth: boolean; grid?: boolean; collapsibleDays?: boolean; preview?: (group: T[]) => { map: ReactNode; totals: ReactNode };
+const shortDate = new Intl.DateTimeFormat('zh-CN', { month: 'long', day: 'numeric' });
+const longDate = new Intl.DateTimeFormat('zh-CN', { year: 'numeric', month: 'long', day: 'numeric' });
+
+function RecordDays<T extends Trip | Charge>({ rows, unit, render, byMonth, view, folds, active }: {
+  active: boolean;
+  rows: T[]; unit: string; render: (row: T) => ReactNode; byMonth: boolean; view: RecordView; folds?: Record<string, boolean>;
 }) {
-  const days = new Map<string, T[]>();
-  for (const row of rows) {
-    const day = localDay(row.startedAt);
-    const group = days.get(day);
-    if (group) group.push(row);
-    else days.set(day, [row]);
-  }
-  const today = localDay(Date.now());
-  const orderedDays = [...days].sort(([a], [b]) => b.localeCompare(a));
-  function renderDay([day, group]: [string, T[]]) {
-    const dateLabel = day === today ? '今天' : day;
-    const renderItems = () => grid ? <div className="trip-grid">{group.map(render)}</div> : group.map(render);
-    if (!collapsibleDays) return <section key={day} className="record-day">
-      <h3 className="trip-day charge-date"><time dateTime={day}>{dateLabel}</time><span>{group.length} {unit}</span></h3>
-      {renderItems()}
-    </section>;
-    const visual = preview?.(group);
-    return <RecordDay key={day} lazy={byMonth} initiallyOpen={!byMonth && day === orderedDays[0][0]} summary={<>{visual?.map}<div className="trip-day-heading">
-        <b>{dateLabel}</b>{visual?.totals}</div><span>{group.length} {unit}</span><Icon name="chevron" size={14} />
-      </>} renderItems={renderItems} />;
+  const orderedDays = useMemo(() => {
+    const days = new Map<string, T[]>();
+    for (const row of rows) {
+      const day = localDay(row.startedAt);
+      const group = days.get(day);
+      if (group) group.push(row);
+      else days.set(day, [row]);
+    }
+    return [...days].sort(([a], [b]) => b.localeCompare(a));
+  }, [rows]);
+  const now = new Date();
+  const today = localDay(+now);
+  const yesterday = localDay(now.setDate(now.getDate() - 1));
+  function renderDay([day, group]: [string, T[]], index: number) {
+    const relative = day === today ? '今天' : day === yesterday ? '昨天' : '';
+    const dateLabel = (day.slice(0, 4) === today.slice(0, 4) ? shortDate : longDate).format(group[0].startedAt);
+    const fold = 'record-' + unit + '-' + day;
+    return <RecordDay key={day} fold={fold} lazy={byMonth || index >= 7}
+      initiallyOpen={folds?.[fold] ?? (!byMonth && index < 7)} summary={<>
+        <time dateTime={day}><b>{relative || dateLabel}</b>{relative && <span>{dateLabel}</span>}</time>
+        <span className="day-count">{group.length} {unit}</span><DayTotals rows={group} />
+        <Icon name="chevron" size={14} />
+      </>} renderItems={() => <div className="record-rows" data-view={view}>
+        {rows.length < 24 ? group.map(render) : <VirtualRecordRows rows={group} render={render} view={view} active={active} />}
+      </div>} />;
   }
   if (!byMonth) return orderedDays.map(renderDay);
   const months = new Map<string, [string, T[]][]>();
@@ -455,8 +420,11 @@ function RecordDays<T extends { startedAt: number }>({ rows, unit, render, byMon
     if (monthDays) monthDays.push(entry);
     else months.set(month, [entry]);
   }
-  return [...months].map(([month, monthDays]) => <RecordMonth key={month} month={month} unit={unit}
-    count={monthDays.reduce((sum, [, group]) => sum + group.length, 0)}>{() => monthDays.map(renderDay)}</RecordMonth>);
+  return [...months].map(([month, monthDays]) => {
+    const fold = 'record-' + unit + '-' + month;
+    return <RecordMonth key={month} month={month} unit={unit} fold={fold} initiallyOpen={folds?.[fold] ?? false}
+      count={monthDays.reduce((sum, [, group]) => sum + group.length, 0)}>{() => monthDays.map(renderDay)}</RecordMonth>;
+  });
 }
 
 function EmptyRecords({ kind }: { kind: string }) {
@@ -468,11 +436,11 @@ function EmptyRecords({ kind }: { kind: string }) {
   const title = loading ? `正在同步${kind}记录…` : unavailable ? `${kind}记录暂不可用` : `暂无${kind}记录`;
   if (m.source === 'off' && (kind === '行程' ? m.tripsLoading : m.chargesLoading)) return <p className="muted" role="status">正在读取{kind}记录…</p>;
   if (m.source === 'off') return <div className="card empty"><b>{title}</b><p className="tiny muted">当前已关闭采样，可选择数据源开始记录。</p>
-    <Link className="btn secondary sm" to="/records-source">选择数据来源</Link></div>;
+    <ChildPageLink className="btn secondary sm" to="/records-source">选择数据来源</ChildPageLink></div>;
   return <div className="card empty"><div className="confirm-ic"><Icon name={kind === '行程' ? 'route' : 'plug'} /></div><b>{title}</b>
     {!loading && <p className="tiny muted">{ha ? unavailable ? '可在 HA 同步设置中重试并查看同步状态。' : '当前同步范围内没有可用记录。' :
       cloud ? '行程来自零跑云车况采样，车辆行驶后会生成记录。' : '手机记录需要登录零跑账号。'}</p>}
-    <Link className="btn secondary sm" to={m.source === 'ha' ? '/ha' : cloud ? '/records-source' : '/background-guide'}>{m.source === 'ha' ? '同步设置' : cloud ? '记录设置' : '手机记录设置'}</Link></div>;
+    <ChildPageLink className="btn secondary sm" to={m.source === 'ha' ? '/ha' : cloud ? '/records-source' : '/background-guide'}>{m.source === 'ha' ? '同步设置' : cloud ? '记录设置' : '手机记录设置'}</ChildPageLink></div>;
 }
 
 export function TariffSheet({ close }: { close: () => void }) {
@@ -527,6 +495,23 @@ export function TariffSheet({ close }: { close: () => void }) {
   </Sheet>;
 }
 
+function DetailHeader({ row, charging = false, loading, active, onExport }: {
+  row?: Trip | Charge; charging?: boolean; loading: boolean; active?: boolean; onExport?: () => void;
+}) {
+  const back = charging ? '/records?tab=charges' : '/records';
+  const title = charging ? '充电详情' : '行程详情';
+  if (!row) return <AppBar title={title} back={back} returnToOrigin sub={loading ? '正在读取日期…' : undefined} />;
+  const trip = 'distanceKm' in row;
+  const calendar = new Intl.DateTimeFormat('zh-CN', { year: 'numeric', month: 'long', day: 'numeric' });
+  const nextDay = row.endedAt != null && localDay(row.endedAt) !== localDay(row.startedAt);
+  return <AppBar className="record-detail-header" back={back} returnToOrigin action={onExport && <ExportButton open={onExport} />} title={<span className="record-detail-title">
+    <span className="sr-only">{title}，</span>
+    <b>{value(trip ? row.distanceKm : row.kwh, 1)}</b> {trip ? 'km' : 'kWh'} <span>·</span>
+    <b>{value(trip ? row.durationMin : chargeMinutes(row))}</b> 分钟
+  </span>} sub={<span className="record-detail-date">{calendar.format(row.startedAt)} · {clock(row.startedAt)} – {active ? '现在' :
+    <>{nextDay && calendar.format(row.endedAt!) + ' '}{clock(row.endedAt)}</>}</span>} />;
+}
+
 export function TripDetail({ restoringSession = false }: { restoringSession?: boolean }) {
   const m = useModelContext();
   const { id } = useParams();
@@ -537,25 +522,35 @@ export function TripDetail({ restoringSession = false }: { restoringSession?: bo
   const liveDistance = live ? live.distanceKm : null;
   const trip = useMemo(() => liveRecord ? { ...liveRecord, distanceKm: liveDistance } : saved, [liveRecord, liveDistance, saved]);
   const loading = restoringSession || (!trip && m.tripsLoading);
-  const startDay = trip ? localDay(trip.startedAt) : undefined;
-  const endDay = trip?.endedAt == null ? startDay : localDay(trip.endedAt);
-  const dateRange = endDay && endDay !== startDay ? `${startDay} 至 ${endDay}` : startDay;
-  const title = trip ? `${clock(trip.startedAt)} → ${live ? '现在' : clock(trip.endedAt)}` : '行程详情';
-  return <><AppBar title={title} back="/records" sub={trip && dateRange
-    ? <RecordDate row={trip} date={dateRange} showSoc={m.canSee('mileage')} /> : loading ? '正在读取日期…' : undefined} action={trip && <Badge source={trip.source} />} />
-    <div className="page no-nav record-detail">{!restoringSession && !m.canSee('mileage') ? <MileageNotice /> :
-      !trip && !loading ? <Hint>未找到这段行程。</Hint> : <TripDetailContent key={id} trip={trip} loading={loading} restoringSession={restoringSession} active={!!live} speed={live ? live.speedKmh : undefined} />}
+  const [exporting, setExporting] = useState<string>();
+  const swipe = useRef<{ x: number; y: number }>();
+  const key = JSON.stringify([m.profileScope, m.tripScope, id]);
+  const open = !loading && !live && trip && m.canSee('mileage') && m.canSee('location') ? () => setExporting(key) : undefined;
+  return <><DetailHeader row={trip} loading={loading} active={!!live} onExport={open} />
+    {open && exporting === key && trip && <ExportTrack key={key} trip={trip} close={() => setExporting(undefined)} />}
+    <div className="page no-nav record-detail" onTouchStart={event => {
+      const t = event.touches[0];
+      swipe.current = open && event.touches.length === 1 &&
+        !(event.target as Element).closest('button, a, input, dialog, .amap-view, .sample-timeline, [data-no-tab-swipe]')
+        ? { x: t.clientX, y: t.clientY } : undefined;
+    }} onTouchCancel={() => { swipe.current = undefined; }} onTouchEnd={event => {
+      const from = swipe.current, t = event.changedTouches[0];
+      swipe.current = undefined;
+      if (from && t && from.x - t.clientX > Math.max(65, Math.abs(t.clientY - from.y) * 2)) open?.();
+    }}>{!restoringSession && !m.canSee('mileage') ? <MileageNotice /> :
+      !trip && !loading ? <Hint>未找到这段行程。</Hint> : <TripDetailContent key={id} trip={trip} loading={loading} restoringSession={restoringSession} active={!!live} speed={live ? live.speedKmh : undefined} animateRoute />}
     </div></>;
 }
 
-function TripDetailContent({ trip, loading = false, restoringSession = false, active = false, speed }: {
-  trip?: Trip; loading?: boolean; restoringSession?: boolean; active?: boolean; speed?: number | null;
+function TripDetailContent({ trip, loading = false, restoringSession = false, active = false, speed, animateRoute = false }: {
+  trip?: Trip; loading?: boolean; restoringSession?: boolean; active?: boolean; speed?: number | null; animateRoute?: boolean;
 }) {
   const m = useModelContext();
   const [selectedAt, selectSample] = useState<number | null>(null);
+  const face = useRecordFace();
   const showRoute = m.canSee('location');
   const haId = trip?.id.startsWith('ha-trip-') ? trip.id.slice(8) : '';
-  const track = useQuery({ queryKey: ['ha', 'trip-track', m.ha.config?.localScope, m.ha.config?.url, m.ha.vin, haId, active, m.usesHA],
+  const track = useQuery({ queryKey: tripTrackKey(m, haId, active),
     queryFn: ({ signal }) => haTripTrack(m.ha.config!, m.ha.vin, haId, signal, 20_000, m.usesHA ? 'refresh' : 'saved-first'),
     networkMode: 'offlineFirst',
     enabled: !active && trip?.endedAt != null && m.canSee('mileage') && showRoute && !!haId && m.ha.connected && !!m.ha.vin, staleTime: 5 * 60_000 });
@@ -578,23 +573,31 @@ function TripDetailContent({ trip, loading = false, restoringSession = false, ac
   const routePending = !first && (loading || track.isFetching || !!haId && m.ha.identifying);
   const displayMap = restoringSession || showRoute;
   const liveTrip = trip?.source === 'live';
-  const routeDetails = <>
-      {displayMap && <><div className="divider" /><div className="trip-legs" aria-busy={routePending}>
-        {([['起点', first, 'start', firstAddress], [active ? '最新定位' : '终点', last, 'end', lastAddress]] as const).map(([label, point, pointClass, address]) => {
-          const place = address || (point ? `${point.lat.toFixed(5)}, ${point.lon.toFixed(5)}` : routePending ? '正在读取位置…' : '暂无定位');
-          return <div key={label} className="trip-leg"><i aria-hidden="true" className={'leg-dot ' + pointClass} />
-            <div className="trip-leg-body"><b>{label}</b><small title={place}>{place}</small></div><time>{clock(point?.at)}</time></div>;
-        })}
-      </div></>}
-    </>;
+  const showSamples = samples.some(row => row.value != null || row.soc != null) || temperatures.some(row => row.value != null);
+  const routeDetails = displayMap && <div className="trip-legs" aria-busy={routePending}>
+    {([['起点', first, 'start', firstAddress], [active ? '最新定位' : '终点', last, 'end', lastAddress]] as const).map(([label, point, pointClass, address]) => {
+      const place = address || (m.simulated && point && trip ? demoPlace(trip, pointClass === 'end') : undefined);
+      const coords = point ? point.lat.toFixed(5) + ', ' + point.lon.toFixed(5) : routePending ? '正在读取位置…' : '暂无定位';
+      return <div key={label} className="trip-leg"><i aria-hidden="true" className={'leg-dot ' + pointClass} />
+        <div className="trip-leg-body"><b>{label}</b><strong>{place || coords}</strong>{place && <small>{coords}</small>}</div>
+        <time>{clock(point?.at)}</time></div>;
+    })}
+  </div>;
   return <div className="record-detail-content">
       {trip?.reconstructed && <Hint>{trip.mileageRemainder ? '本段为手机记录中尚未被 HA 行程覆盖的里程。' : '本段里程来自两次总里程表读数之差。'}起止时间为观测范围，实际驾驶时间未知。</Hint>}
-      {displayMap && (first ? <AmapView lat={active && last ? last.lat : first.lat} lon={active && last ? last.lon : first.lon} height={recordMapHeight} route={route} live={active} selectedAt={selectedAt} onRouteSelect={selectSample} /> :
+      {displayMap && (first ? <AmapView lat={active && last ? last.lat : first.lat} lon={active && last ? last.lon : first.lon} height={recordMapHeight} route={route} live={active} illustrated={m.simulated}
+        animateRoute={animateRoute && !active} selectedAt={selectedAt} onRouteSelect={at => {
+          selectSample(at);
+          if (at !== null && showSamples) face.showChart();
+        }} /> :
         <div className="amap-view trip-map-placeholder" style={{ height: recordMapHeight }} role="status"><Icon name="map" size={22} />
           {loading ? '正在读取行程…' : routePending ? '正在读取 HA 轨迹…' : '暂无可用轨迹'}
         </div>)}
       {!displayMap && <Hint icon="shield">车辆定位未授权。</Hint>}
-      <div className={'card trip-info' + (trip ? ' trip-info-expandable' : '')} aria-busy={loading}><DetailMetrics items={[
+      {routeDetails}
+      <RecordFaces face={face} title="行程数据" chart={trip && showSamples && <Timeline title="行程采样" unit="km/h" temperatures={temperatures}
+        samples={samples} primarySamples={speedSamples} selectedAt={selectedAt} onSelect={selectSample} details={positionDetails} />}>
+      <div className="trip-info trip-info-expandable" aria-busy={loading}><DetailMetrics items={[
         { icon: 'route', label: '里程', reading: value(trip?.distanceKm, 1), unit: 'km' },
         { icon: 'clock', label: '耗时', reading: value(trip?.durationMin), unit: '分钟' },
         { icon: 'battery', label: liveTrip ? '估算耗电' : '耗电', reading: value(trip?.energyKwh, 1), unit: 'kWh' },
@@ -602,11 +605,13 @@ function TripDetailContent({ trip, loading = false, restoringSession = false, ac
         { icon: 'gauge', label: active ? '实时车速' : '平均速度', reading: value(active ? speed : trip?.avgSpeedKmh), unit: 'km/h' },
         { icon: 'locate', label: '轨迹点', reading: value(showRoute ? trip?.pointCount : null), unit: '个' },
       ]} />
-      {trip ? <MoreTripMetrics trip={trip} samples={samples}>{routeDetails}</MoreTripMetrics> : routeDetails}
+      {trip && <MoreTripMetrics trip={trip} samples={samples} footer={<div className="detail-source"><Badge source={trip.source} />
+        {trip.socStart != null || trip.socEnd != null ? <span>电量 {socText(trip.socStart)} → {socText(trip.socEnd)}</span> : null}
+        {trip.gap && <span>采样存在缺口</span>}</div>} />}
       </div>
-      {trip && <Timeline title="行程采样" unit="km/h" temperatures={temperatures} samples={samples} primarySamples={speedSamples} selectedAt={selectedAt} onSelect={selectSample} details={positionDetails} />}
+      </RecordFaces>
       {trip?.source === 'live' && trip.energyKwh === null && (m.energySettings.capacityKwh === null ?
-        <Hint>设置电池可用容量后，可按行程起止电量估算耗电。 <Link className="link" to="/vehicle-manage?setting=energy">设置容量</Link></Hint> :
+        <Hint>设置电池可用容量后，可按行程起止电量估算耗电。 <ChildPageLink className="link" to="/vehicle-manage/energy">设置容量</ChildPageLink></Hint> :
         <Hint>需要记录到行程起止电量下降才能估算耗电。</Hint>)}
     </div>;
 }
@@ -616,7 +621,7 @@ export function ChargeDetail({ restoringSession = false }: { restoringSession?: 
   const { id } = useParams();
   const charge = m.findCharge(id);
   const loadingCharge = restoringSession || (!charge && m.chargesLoading);
-  return <><AppBar title="充电详情" back="/records?tab=charges" sub={charge ? stamp(charge.startedAt) : loadingCharge ? '正在读取日期…' : undefined} action={charge && <Badge source={charge.source} />} />
+  return <><DetailHeader row={charge} charging loading={loadingCharge} active={charge?.active} />
     <div className="page no-nav record-detail">{!restoringSession && !m.canSee('mileage') ? <MileageNotice /> : !charge && !loadingCharge ?
       <Hint>未找到这次充电记录。</Hint> : <ChargeDetailContent key={id} charge={restoringSession ? undefined : charge} loading={loadingCharge} />}</div></>;
 }
@@ -624,6 +629,7 @@ export function ChargeDetail({ restoringSession = false }: { restoringSession?: 
 function ChargeDetailContent({ charge, loading = false }: { charge?: Charge; loading?: boolean }) {
   const m = useModelContext();
   const [selectedAt, selectSample] = useState<number | null>(null);
+  const face = useRecordFace();
   const temperatures = useRecordTemperatures(charge, charge?.active);
   const temperature = useMemo(() => temperatures.reduce<number | null>((lowest, sample) =>
     sample.value === null ? lowest : Math.min(lowest ?? sample.value, sample.value), charge?.minRecordedBatteryTempC ?? null),
@@ -632,45 +638,61 @@ function ChargeDetailContent({ charge, loading = false }: { charge?: Charge; loa
   const samples = useMemo(() => chargeTimeline(charge), [charge]);
   const hasPowerSamples = !!powerSamples?.length;
   const showSamples = hasPowerSamples || !!charge?.socSamples?.length || temperatures.some(sample => sample.value !== null);
-  const durationEnd = charge?.endedAt ?? charge?.powerTimeline?.at(-1)?.at;
   const manual = charge && m.chargeFees.get(charge);
-  const fee = charge && displayedChargeFee(charge, m.tariff, manual);
+  const fee = charge && displayedChargeFee(charge, m.tariff, manual, m.chargeFees.rate.get(charge));
   const average = charge?.powers.length ? charge.powers.reduce((s, p) => s + p.value, 0) / charge.powers.length : null;
   const peak = charge?.powers.length ? charge.powers.reduce((n, p) => Math.max(n, p.value), 0) : null;
   const point = m.canSee('location') && charge?.position;
   const pin = point && point.coordinate !== 'unknown' ? mapPoint(point) : null;
+  const rate = charge && m.chargeFees.rate.get(charge);
+  const editorKey = JSON.stringify([m.chargeFees.scope, charge?.id]);
+  const editable = charge && !charge.active;
+  const breakdown = <div className="charge-breakdown">
+    <div className="charge-cost-actions"><h3>费用明细</h3>
+      {charge?.source === 'live' && <ChildPageLink className="link" to="/vehicle-manage/energy">修改充电效率<Icon name="chevron" size={14} /></ChildPageLink>}
+    </div>
+    <DetailMetrics items={[
+      { icon: 'plug', label: '估算取电', reading: value(fee?.gridKwh, 1), unit: 'kWh' },
+      { icon: 'battery', label: '设定充电效率', reading: value(fee?.estimate && m.tariff[fee.estimate.type].efficiency), unit: '%' },
+      { icon: 'wallet', label: rate !== undefined ? '本次电价' : '平均电价', reading: value(fee?.estimate?.averagePrice, 3), unit: '元/kWh',
+        action: editable && <EditChargeFee key={editorKey} charge={charge} rate /> },
+    ]} />
+    {charge && fee?.amount === null && <p className="tiny muted">估算电费需要充电量、充电类型和完整时段。</p>}
+    {manual !== undefined && fee?.unitPrice != null && <p className="tiny muted">实付折合电价 {value(fee.unitPrice, 3)} 元/kWh</p>}
+    {charge && (hasPowerSamples || charge.active || temperature != null) && <><h3>充电采样</h3>
+      <DetailMetrics items={[
+        { icon: 'bolt', label: '平均采样功率', reading: value(average, 1), unit: 'kW' },
+        { icon: 'gauge', label: '最大功率', reading: value(peak, 1), unit: 'kW' },
+        { icon: 'thermometer', label: '电池最低温', reading: value(temperature, 1), unit: '°C' },
+        ...(charge.active ? [{ icon: 'bolt' as const, label: '充电功率', reading: value(powerSamples?.at(-1)?.value, 1), unit: 'kW' }] : []),
+      ]} />
+    </>}
+    {charge && m.canSee('location') && <ChargePlace detail point={charge.position} />}
+  </div>;
   return <div className="record-detail-content">
-      {pin && <AmapView lat={pin.lat} lon={pin.lon} height={recordMapHeight} marker="charge" />}
-      <div className="card trip-info charge-info" aria-busy={loading}>
+    {pin && <AmapView lat={pin.lat} lon={pin.lon} height={recordMapHeight} marker="charge" illustrated={m.simulated}
+      name={m.simulated && charge ? demoPlace(charge) : '充电位置'} selectedAt={selectedAt ?? charge?.startedAt} />}
+    <RecordFaces face={face} title="充电数据与费用" chart={charge && showSamples &&
+      <Timeline title="充电采样" unit="kW" samples={samples} primarySamples={powerSamples} temperatures={temperatures}
+        maxGap={900_000} selectedAt={selectedAt} onSelect={selectSample} />}>
+      <div className="trip-info charge-info" aria-busy={loading}>
         <DetailMetrics items={[
           { icon: 'battery', label: charge?.energyBasis === 'soc' ? '估算充入电量' : charge?.energyBasis === 'official' ? '官方充入电量' : '充入电量', reading: value(charge?.kwh, 1), unit: 'kWh' },
-          { icon: 'clock', label: '充电时长', reading: value(!charge || durationEnd == null ? null : (durationEnd - charge.startedAt) / 60_000), unit: '分钟' },
-          { icon: 'plug', label: '充电类型', reading: charge ? types[charge.type] : '—' },
+          { icon: 'clock', label: '充电时长', reading: value(charge && chargeMinutes(charge)), unit: '分钟' },
+          { icon: 'wallet', label: manual !== undefined ? '实付电费' : '预估电费', reading: value(fee?.amount, 2), unit: '元',
+            action: editable && <EditChargeFee key={editorKey} charge={charge} /> },
           { icon: 'batterybar', label: '开始电量', reading: value(charge?.socStart, 1), unit: '%' },
           { icon: 'battery', label: charge?.active ? '当前电量' : '结束电量', reading: value(charge?.socEnd, 1), unit: '%' },
-          { icon: 'thermometer', label: '电池最低温', reading: value(temperature, 1), unit: temperature === null && !loading ? '暂无记录' : '°C' },
-          ...(charge && (hasPowerSamples || charge.active) ? [
-            { icon: 'bolt' as const, label: '平均采样功率', reading: value(average, 1), unit: 'kW' },
-            { icon: 'gauge' as const, label: '最大功率', reading: value(peak, 1), unit: 'kW' },
-            charge.active ? { icon: 'bolt' as const, label: '充电功率', reading: value(powerSamples?.at(-1)?.value, 1), unit: 'kW' }
-              : { icon: 'signal' as const, label: '完整性', reading: charge.partial ? '存在缺口' : '完整' },
-          ] : []),
+          { icon: 'plug', label: '充电类型', reading: charge ? types[charge.type].replace(' · ', '') : '—' },
         ]} />
-        <div className="divider" />
-        <DetailMetrics items={[
-          { icon: 'wallet', label: manual !== undefined ? '本次实付电费' : '本次预估电费', reading: value(fee?.amount, 2), unit: '元' },
-          { icon: 'plug', label: '估算取电', reading: value(fee?.gridKwh, 1), unit: 'kWh' },
-          { icon: 'wallet', label: manual !== undefined ? '折合电价' : '平均电价', reading: value(fee?.unitPrice, 3), unit: '元/kWh' },
-        ]} />
-        {charge && fee?.amount === null && <p className="tiny muted">估算电费需要充电量、充电类型和完整时段。</p>}
-        <div className="charge-cost-actions">{charge && !charge.active && <EditChargeFee key={JSON.stringify([m.chargeFees.scope, charge.id])} charge={charge} estimated={fee?.estimate?.cost} />}
-          <Link className="link" to="/records-source?setting=tariff">修改电价</Link>{charge?.source === 'live' &&
-          <Link className="link" to="/vehicle-manage?setting=energy">修改充电效率</Link>}</div>
-        {charge && m.canSee('location') && <><div className="divider" /><ChargePlace detail point={charge.position} /></>}
+        <ExpandableMetrics blocks={[breakdown]} footer={charge && <div className="detail-source">
+          {m.simulated ? '演示记录' : <Badge source={charge.source ?? 'phone'} />}
+          <span>{charge.active ? '充电中' : charge.partial ? '存在缺口' : '已完成'}</span>
+          {!!samples.length && <span>{samples.length} 个采样点</span>}
+        </div>} />
       </div>
-      {charge && showSamples && <Timeline title="充电采样" unit="kW" samples={samples} primarySamples={powerSamples} temperatures={temperatures} maxGap={900_000}
-        selectedAt={selectedAt} onSelect={selectSample} />}
-    </div>;
+    </RecordFaces>
+  </div>;
 }
 
 const sources = [
@@ -682,7 +704,9 @@ const sources = [
 export function RecordsSource() {
   const m = useModelContext();
   const [settings, setSettings] = useSearchParams();
+  const { state } = useLocation();
   const navigate = useNavigate();
+  const openChild = useOpenChildPage();
   const [cleanup, setCleanup] = useState(false);
   const [confirm, setConfirm] = useState('');
   const [busy, setBusy] = useState(false);
@@ -693,14 +717,18 @@ export function RecordsSource() {
   const phoneAction = iosRecording
     ? (m.simulated ? '选择后开启演示记录' : m.mode === 'ha' ? '登录零跑账号后可申请后台记录' : '选择后向 iOS 申请后台记录')
     : m.background.supported ? '选择后自动开启手机后台记录' : '';
-  return <><AppBar title="记录与数据源" back="/records" sub="行程与充电记录的来源" /><div className="page no-nav">
+  function closeTariff() {
+    if (state?.tariffFromSettings) navigate(-1);
+    else setSettings({}, { replace: true, state });
+  }
+  return <><AppBar title="记录与数据源" back="/records" returnToOrigin sub="行程与充电记录的来源" /><div className="page no-nav">
     <Section title="选择数据源">{sources.filter(([key]) => key !== 'hybrid' || m.mode !== 'ha').map(([key, label, note]) => {
       const disabled = !m.phoneRecordingAvailable && sourceUsesPhone(key);
       const badge = disabled ? '无法使用' : key === defaultRecordSource ? '默认' : key === 'ha' ? '推荐' : '';
       const description = disabled ? harmonyPhoneRecordingIssue : phoneAction && sourceUsesPhone(key)
         ? phoneAction + (key === 'hybrid' ? '，与同车 HA 行程合并。' : '。') : note;
       return <button type="button" key={key} className={'source-opt' + (key === m.source ? ' on' : '')} aria-pressed={key === m.source} disabled={disabled}
-        onClick={() => { m.selectRecordSource(key); if (key === 'ha' || key === 'hybrid' && m.mode === 'cloud' && !m.ha.connected) navigate('/ha'); }}>
+        onClick={() => { m.selectRecordSource(key); if (key === 'ha' || key === 'hybrid' && m.mode === 'cloud' && !m.ha.connected) openChild('/ha'); }}>
         <span className="radio" /><span className="so-body"><b>{label}</b><small>{description}</small></span>{badge && <span className="pill">{badge}</span>}</button>;
     })}{m.phoneRecordingAvailable && <p className="tiny muted">使用手机记录（含 HA 同步）会持续查询车况，可能加快手机耗电。</p>}</Section>
     {m.usesPhone && (m.manualTrip.available ? <ManualTripCard settings /> : <Section title={ios ? '后台记录' : '后台常驻'}><p className="tiny muted" role="status">{m.mode !== 'cloud' ? '登录零跑账号后可采集车辆上报。' :
@@ -709,22 +737,22 @@ export function RecordsSource() {
         m.background.notice || (m.background.supported ? '手机后台记录未运行。' : '此平台在应用前台时查询车况。')}</p>
       {m.background.supported && !m.background.active && m.mode === 'cloud' && !m.expired && m.canSee('mileage') &&
         <button className="btn accent sm" disabled={m.background.busy} onClick={() => void m.background.setActive(true)}>继续记录</button>}
-      <Link className="btn secondary sm" to="/background-guide">{ios ? '查看 iPhone 后台记录指南' : '打开后台常驻设置'}</Link></Section>)}
+      <ChildPageLink className="btn secondary sm" to="/background-guide">{ios ? '查看 iPhone 后台记录指南' : '打开后台常驻设置'}</ChildPageLink></Section>)}
     {m.usesHA && <Section title="Home Assistant"><p className="tiny muted">{!m.ha.connected || m.ha.expired ? '未连接' :
       m.source === 'hybrid' && m.ha.error ? '等待连接 HA · 手机继续记录' : '已连接'}</p>
-      <Link className={m.ha.connected && !m.ha.expired ? 'btn secondary sm' : 'btn accent sm'} to="/ha">{m.ha.connected && !m.ha.expired ? '管理 HA 连接' : '登录 Home Assistant'}</Link></Section>}
+      <ChildPageLink className={m.ha.connected && !m.ha.expired ? 'btn secondary sm' : 'btn accent sm'} to="/ha">{m.ha.connected && !m.ha.expired ? '管理 HA 连接' : '登录 Home Assistant'}</ChildPageLink></Section>}
     {m.source === 'off' && <Hint>已关闭记录。已有行程和充电记录仍可查看。</Hint>}
       <Section title="充电费用">
-        <Row icon="bolt" title="电价设置" sub="交流峰谷 · 直流分时" onClick={() => setSettings({ setting: 'tariff' })} />
+        <Row icon="bolt" title="电价设置" sub="交流峰谷 · 直流分时" onClick={() => setSettings({ setting: 'tariff' }, { state: { ...state, tariffFromSettings: true } })} />
       </Section>
       <Section title="数据管理">
         <p className="tiny muted">旧版无法确认账号归属的删除标记和手工费用不再自动显示，部分已隐藏行程可能重新出现。Home Assistant 历史会重新同步。</p>
         <Row icon="clock" title="同步范围" sub={'Recorder 最近 ' + (m.ha.config?.days ?? 30) + ' 天'} right="修改"
-          onClick={() => m.ha.config ? setSelection(true) : navigate('/ha')} />
+          onClick={() => m.ha.config ? setSelection(true) : openChild('/ha')} />
         <Row icon="file" title="导出记录" label="导出记录" sub="CSV · 脱敏" onClick={() => setExportOpen(true)} disabled={!m.canSee('mileage')} />
         <Row icon="trash" title="清理本地记录" sub="本车的采样和同步副本" onClick={() => { setConfirm(''); setCleanup(true); }} />
       </Section>
-      {settings.get('setting') === 'tariff' && <TariffSheet close={() => setSettings({}, { replace: true })} />}
+      {settings.get('setting') === 'tariff' && <TariffSheet close={closeTariff} />}
       {exportOpen && m.canSee('mileage') && <ExportRecords {...m.records} key={m.tripScope}
         close={() => setExportOpen(false)} saved={() => { setExportOpen(false); m.setToast('已导出记录'); }} />}
       {selection && m.ha.config && <Sheet title="Recorder 同步范围" close={() => setSelection(false)} className="ha-range">

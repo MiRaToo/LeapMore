@@ -3,13 +3,14 @@ import { cabinMemoryKey, rememberCabin, rememberedCabin } from '../data/cabinMem
 import { recordingScope, recordingJournalScope, noteRecording, type RecordingEvent } from '../data/recordingDiagnostics';
 import { validFrameTime } from '../data/cloud/records';
 import { readRecordingOrCloud, supportsManualTrips, useDemoTripRecording, useIOSTripHistory, useIOSTripRecording } from '../platform/iosTrip';
-import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { createContext, memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { ReactNode } from 'react';
-import { focusManager, useQuery, useQueryClient } from '@tanstack/react-query';
+import { focusManager, useIsFetching, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useLocation } from 'react-router-dom';
-import { demoCabin, demoEnergy, demoLocation, demoRecords, demoTires, demoVehicles, haVehicle } from '../data/demo';
+import { demoActiveTrip, demoCabin, demoCapacityKwh, demoChargePowerKw, demoEnergy, demoInitialSoc, demoLocation, demoRecords, demoTires, demoVehicles, haVehicle } from '../data/demo';
 import { dailyEnergy, drivingOf, numberOf } from '../data/ha/measurements';
-import { periodTitles, type RecordPeriod } from '../data/recordPeriod';
+import type { Charge, Trip } from '../data/ha/measurements';
+import { normalizeRecordPeriod, type RecordPeriod } from '../data/recordPeriod';
 import { combineCharges, combineTrips } from '../data/combinedRecords';
 import { useChargeFees } from './records/useChargeFees';
 import { allGrants, defaultRecordSource, defaultTariff, sourceUsesHA, sourceUsesPhone, themeAccents, themeModes, useSetting } from '../data/preferences';
@@ -51,9 +52,12 @@ function sameCloudCredentials(a: LiveVehicles, b: LiveVehicles) {
   return a.car.accessToken === b.car.accessToken && a.car.hkdfKeyHex === b.car.hkdfKeyHex &&
     a.car.userId === b.car.userId && a.car.expiresAt === b.car.expiresAt && a.account.token === b.account.token;
 }
-type Demobar = { scenario: Scenario; driving: boolean; charging: ChargeState; chargeStopped?: boolean; chargeUnlocked?: boolean;
-  powertrain: Powertrain; account: 'normal' | 'expired' | 'empty'; grants: Record<Grant, boolean> };
-const normalDemo: Demobar = { scenario: 'normal', charging: 'unplugged', driving: false, powertrain: 'bev', account: 'normal', grants: allGrants };
+type RemovedNotice = { scope: string; label: '行程' | '充电'; restore: () => Promise<void> };
+type Demobar = { scenario: Scenario; updated?: number; driving: boolean; charging: Exclude<ChargeState, 'unknown'> | 'stopped';
+  chargeSoc?: number; chargeUnlocked?: boolean;
+  powertrain: Powertrain; account: 'normal' | 'expired' | 'empty'; grants: Record<Grant, boolean>; updateAvailable: boolean };
+const normalDemo: Demobar = { scenario: 'normal', charging: 'unplugged', driving: false, powertrain: 'bev', account: 'normal',
+  grants: allGrants, updateAvailable: false };
 const systemTheme = matchMedia('(prefers-color-scheme: dark)');
 const subscribeToSystemTheme = (onChange: () => void) => {
   systemTheme.addEventListener('change', onChange);
@@ -61,22 +65,31 @@ const subscribeToSystemTheme = (onChange: () => void) => {
 };
 const readSystemTheme = () => systemTheme.matches ? 'dark' : 'light';
 
-function useDeletedTrips(scope: string, ownedLegacyScope = '') {
-  return useQuery({ queryKey: ['deleted-trips', scope], enabled: !!scope, staleTime: Infinity, networkMode: 'always',
+function useRemovedRecords(keyPrefix: 'deleted-trips' | 'deleted-charges', scope: string, ownedLegacyScope = '') {
+  return useQuery({ queryKey: [keyPrefix, scope], enabled: !!scope, staleTime: Infinity, networkMode: 'always',
     queryFn: async () => {
-      const key = 'deleted-trips:' + scope;
+      const key = keyPrefix + ':' + scope;
       const current = await readDataset<string[]>(key);
       if (current !== undefined || !ownedLegacyScope) return current ?? [];
-      const legacy = await readDataset<string[]>('deleted-trips:' + ownedLegacyScope);
+      const legacy = await readDataset<string[]>(keyPrefix + ':' + ownedLegacyScope);
       return legacy ? updateDataset<string[]>(key, prior => prior ?? legacy) : [];
     } });
 }
 
-function useModel(widgetControl: boolean) {
+type Notice = string | RemovedNotice;
+const NoticeContext = createContext<Notice>('');
+export function useSystemTheme() {
+  return useSyncExternalStore(subscribeToSystemTheme, readSystemTheme);
+}
+
+function useModel(widgetControl: boolean, setToast: (notice: Notice) => void) {
   const route = useLocation();
   const viewingRecords = route.pathname === '/records';
-  const [storedPeriod, setRecordPeriod] = useSetting<RecordPeriod>('recordPeriod', 'month');
-  const recordPeriod = Object.hasOwn(periodTitles, storedPeriod) ? storedPeriod : 'month';
+  const [storedPeriod, setRecordPeriod] = useSetting<RecordPeriod>('recordPeriod', 'week');
+  const recordPeriod = normalizeRecordPeriod(storedPeriod);
+  useEffect(() => {
+    if (storedPeriod !== recordPeriod) setRecordPeriod(recordPeriod);
+  }, [storedPeriod, recordPeriod, setRecordPeriod]);
   const recordTab = viewingRecords ? (new URLSearchParams(route.search).get('tab') === 'charges' ? 'charges' : 'trips')
     : route.pathname.startsWith('/charges/') ? 'charges' : route.pathname.startsWith('/trips/') ? 'trips' : route.pathname === '/energy' ? 'energy' : null;
   const qc = useQueryClient();
@@ -102,7 +115,7 @@ function useModel(widgetControl: boolean) {
   const [savedAccent, setThemeAccent] = useSetting<ThemeAccent>('themeAccent', 'blue');
   const theme = Object.hasOwn(themeModes, savedTheme) ? savedTheme : 'system';
   const themeAccent = Object.hasOwn(themeAccents, savedAccent) ? savedAccent : 'blue';
-  const preferredTheme = useSyncExternalStore(subscribeToSystemTheme, readSystemTheme);
+  const preferredTheme = useSystemTheme();
   const colorScheme = theme === 'system' ? preferredTheme : theme;
   const [baseTariff, setTariff] = useSetting('tariff', defaultTariff);
   // A null entry records an explicit skip without fixing a calculated default.
@@ -112,13 +125,15 @@ function useModel(widgetControl: boolean) {
   const [tireRanges, setTireRanges] = useSetting<Record<string, { min: number; max: number }>>('tireRanges', {});
   const defaultPaint = { hex: '#C4C4BC', name: '苔原灰' };
   const [debug, setDebug] = useState(normalDemo);
-  const [toast, setToast] = useState('');
-  const [localRecords, setLocalRecords] = useState(true);
   useEffect(() => {
-    if (!toast) return;
-    const timer = setTimeout(() => setToast(''), 2500);
+    if (!debug.chargeUnlocked) return;
+    const timer = setTimeout(() => setDebug(s => ({ ...s, chargeUnlocked: false })), 60_000);
     return () => clearTimeout(timer);
-  }, [toast]);
+  }, [debug.chargeUnlocked]);
+  const [localRecords, setLocalRecords] = useState(true);
+  const [demoRun, setDemoRun] = useState<{ vehicle: string; at: number; ended: boolean }>();
+  const [finishedDemoTrips, setFinishedDemoTrips] = useState<Record<string, Trip[]>>({});
+
   useLayoutEffect(() => {
     const root = document.documentElement;
     root.dataset.theme = colorScheme;
@@ -132,7 +147,7 @@ function useModel(widgetControl: boolean) {
       root.style.setProperty('--icon-outline', accent);
       root.style.setProperty('--on-accent', colorScheme === 'dark' ? '#101820' : '#ffffff');
     }
-    document.querySelector('meta[name=theme-color]')?.setAttribute('content', colorScheme === 'dark' ? '#0e1114' : '#f4f6f8');
+    root.dataset.accent = themeAccent;
   }, [colorScheme, themeAccent]);
   useEffect(() => {
     if (mode !== 'cloud' || cloud) { setBooted(true); return; }
@@ -379,8 +394,9 @@ function useModel(widgetControl: boolean) {
     });
     return () => { mounted = false; unsubscribe(); };
   }, [cloudKey, qc, recovery, stateEnabled]);
-  const stateRecovering = mode === 'cloud' && !expired && cloudState.isFetching &&
-    transientVehicleStateFailure(cloudState.failureReason ?? cloudState.error);
+  const stateFailure = cloudState.failureReason ?? cloudState.error;
+  const stateRecovering = mode === 'cloud' && !expired && !!stateFailure &&
+    transientVehicleStateFailure(stateFailure) && cloudState.isFetching;
   const lastNativeScope = useRef('');
   useEffect(() => {
     const previous = lastNativeScope.current;
@@ -441,8 +457,12 @@ function useModel(widgetControl: boolean) {
     return cloud ? vinScope(car) || cloud.account.userId + ':' + car.id : '';
   }
   const energyScope = vehicleEnergyScope(vehicle);
-  const energySettings = useMemo(() => vehicleEnergySettings[energyScope] ?? defaultVehicleEnergy(batteryPacks.preset, baseTariff),
-    [vehicleEnergySettings, energyScope, batteryPacks.preset, baseTariff]);
+  const energySettings = useMemo(() => {
+    const saved = vehicleEnergySettings[energyScope];
+    if (saved) return saved;
+    const defaults = defaultVehicleEnergy(batteryPacks.preset, baseTariff);
+    return mode === 'demo' && !batteryPacks.preset ? { ...defaults, capacityKwh: demoCapacityKwh } : defaults;
+  }, [vehicleEnergySettings, energyScope, batteryPacks.preset, baseTariff, mode]);
   const tariff = useMemo(() => mode !== 'ha' ? {
     ac: { ...baseTariff.ac, efficiency: energySettings.acEfficiency },
     dc: { ...baseTariff.dc, efficiency: energySettings.dcEfficiency },
@@ -514,7 +534,9 @@ function useModel(widgetControl: boolean) {
   const vehicleReport = liveState?.reportedAt ?? liveState?.updatedAt;
   const statusTime = liveState?.updatedAt;
   const stale = !!statusTime && Date.now() - statusTime > 30 * 60_000;
-  const soc = simulated ? 42 : liveState?.soc ?? null;
+  const demoSoc = debug.chargeSoc ?? demoInitialSoc;
+  const demoRange = Math.round((debug.powertrain === 'reev' ? 362 : 195) * demoSoc / demoInitialSoc);
+  const soc = simulated ? demoSoc : liveState?.soc ?? null;
   const powertrain = simulated ? debug.powertrain : powertrainInfo.type;
   const ranges = liveState?.rangeReadings;
   const range = displayedRange(powertrain, ranges);
@@ -527,8 +549,8 @@ function useModel(widgetControl: boolean) {
   const current = {
     soc,
     powertrain,
-    range: simulated ? powertrain === 'reev' ? 782 : 195 : range.km,
-    electricRange: simulated ? powertrain === 'reev' ? 362 : 195 : powertrain === 'bev' ? range.km : ranges?.ev ?? ranges?.live ?? null,
+    range: simulated ? demoRange + (powertrain === 'reev' ? 420 : 0) : range.km,
+    electricRange: simulated ? demoRange : powertrain === 'bev' ? range.km : ranges?.ev ?? ranges?.live ?? null,
     rangeLabel: powertrain === 'reev' ? (simulated ? 'CLTC' : rangeCycle ?? '续航') : '续航',
     fuel: powertrain === 'bev' ? null : simulated ? 38 : liveState?.fuelPercent ?? null,
     fuelRange: powertrain === 'bev' ? null : simulated ? 420 : liveState?.fuelRangeKm ?? null,
@@ -540,11 +562,11 @@ function useModel(widgetControl: boolean) {
     sunshadeOpen: liveState?.sunshadeOpen ?? null,
     inside: simulated ? 24 : liveState?.insideTempC ?? null,
     batteryTemperature: simulated ? { celsius: 23, at: undefined, source: 'demo' as const, heating: false } : batteryTemperature,
-    charging: simulated ? debug.charging : liveState?.charging ?? 'unknown',
-    chargeStatusCode: simulated ? debug.charging === 'charging' ? 1 : debug.charging === 'done' ? 2 : debug.chargeStopped ? 6 : null : liveState?.chargeStatusCode,
+    charging: simulated ? debug.charging === 'stopped' ? 'plugged' as const : debug.charging : liveState?.charging ?? 'unknown',
+    chargeStatusCode: simulated ? debug.charging === 'charging' ? 1 : debug.charging === 'done' ? 2 : debug.charging === 'stopped' ? 6 : null : liveState?.chargeStatusCode,
     chargeType: simulated ? 'ac' as const : liveState?.chargeType,
     chargeConnectorLocked: simulated ? !debug.chargeUnlocked && debug.charging !== 'unplugged' : liveState?.chargeConnectorLocked,
-    power: simulated && debug.charging === 'charging' ? 6.3 : liveState?.chargingPowerKw ?? null,
+    power: simulated ? debug.charging === 'charging' ? demoChargePowerKw : 0 : liveState?.chargingPowerKw ?? null,
     healthCharging: liveState?.healthCharging ?? null,
     climateOn: simulated ? false : liveState?.climateOn ?? null,
     climateTemp: liveState?.climateTempC ?? null,
@@ -563,6 +585,22 @@ function useModel(widgetControl: boolean) {
     location: simulated ? demoLocation : mode === 'ha' ? ha.currentReading?.position ?? null : liveState?.latitude != null && liveState.longitude != null ?
       { lat: liveState.latitude, lon: liveState.longitude, at: liveState.reportedAt ?? liveState.updatedAt, coordinate: 'gcj02' as const } : null,
   };
+  const demoDrivingVehicle = simulated && current.driving && canSee('mileage') ? currentId : '';
+  useEffect(() => {
+    const at = Date.now();
+    setDemoRun(run => (run?.vehicle ?? '') === demoDrivingVehicle ? run :
+      demoDrivingVehicle ? { vehicle: demoDrivingVehicle, at, ended: false } : undefined);
+  }, [demoDrivingVehicle]);
+  const demoTrip = useMemo(() => demoRun && !demoRun.ended && demoRun.vehicle === demoDrivingVehicle
+    ? demoActiveTrip(current.soc, current.range, demoRun.at) : null, [current.soc, current.range, demoDrivingVehicle, demoRun]);
+  function endDemoTrip(id: string) {
+    if (!demoRun || demoTrip?.id !== id) return false;
+    const completed = { ...demoTrip, endedAt: demoRun.at, complete: true, manuallyEnded: true };
+    const vehicle = demoRun.vehicle;
+    setDemoRun(run => run === demoRun ? { ...run, ended: true } : run);
+    setFinishedDemoTrips(prior => ({ ...prior, [vehicle]: [completed, ...(prior[vehicle] ?? []).filter(row => row.id !== id)] }));
+    return true;
+  }
   const canResolveVehicleAddress = current.driving === false && (current.speedKmh ?? 0) <= 0 &&
     !(usesPhone && (cloudRecords.activeTrip || cloudRecords.restoringFrames)) &&
     !(usesHA && ha.connected && (ha.activeTrip || ha.restoringTrips || ha.currentReading && drivingOf(ha.currentReading) === true));
@@ -570,10 +608,13 @@ function useModel(widgetControl: boolean) {
   const combinedTrips = useMemo(() => combineTrips(cloudRecords.trips, ha.records.trips), [cloudRecords.trips, ha.records.trips]);
   const combinedCharges = useMemo(() => combineCharges(cloudRecords.charges, ha.records.charges), [cloudRecords.charges, ha.records.charges]);
   const rawRecords = useMemo(() => {
-    if (!grants.mileage || expired || !currentId || !localRecords && simulated) return { trips: [], charges: [] };
-    if (simulated) return demoRecords();
+    if (!grants.mileage || expired || !currentId) return { trips: [], charges: [] };
+    if (simulated) {
+      const sample = localRecords ? demoRecords() : { trips: [], charges: [] };
+      return { ...sample, trips: [...(finishedDemoTrips[currentId] ?? []), ...sample.trips] };
+    }
     return { trips: combinedTrips.trips, charges: combinedCharges.charges };
-  }, [grants.mileage, expired, currentId, simulated, localRecords, combinedTrips, combinedCharges]);
+  }, [grants.mileage, expired, currentId, simulated, localRecords, finishedDemoTrips, combinedTrips, combinedCharges]);
   const phoneTripScope = canSee('mileage') && (simulated || readCloudHistory) ?
     JSON.stringify(simulated ? ['demo', currentId] : ['phone', cloudKey]) : '';
   const haTripScope = canSee('mileage') && ha.config?.localScope && ha.vin ? JSON.stringify(['ha', ha.config.localScope, ha.vin]) : '';
@@ -585,32 +626,64 @@ function useModel(widgetControl: boolean) {
   const recordVehicleScope = (phoneTripScope || haTripScope) && favoriteKey ? JSON.stringify(['private-v2', favoriteKey]) : '';
   const ownedLegacyScope = mode === 'cloud' ? phoneTripScope : '';
   const chargeFees = useChargeFees(recordVehicleScope, combinedCharges?.aliases, ownedLegacyScope);
-  const removedLocal = useDeletedTrips(recordVehicleScope, ownedLegacyScope);
-  const restoringDeletions = removedLocal.isLoading;
-  const tripsLoading = restoringDeletions || cloudRecords.restoringFrames || ha.restoringTrips;
-  const chargesLoading = cloudRecords.restoringFrames || cloudRecords.loading || ha.restoringCharges;
+  const removedLocal = useRemovedRecords('deleted-trips', recordVehicleScope, ownedLegacyScope);
+  const removedCharges = useRemovedRecords('deleted-charges', recordVehicleScope);
+  const tripsLoading = removedLocal.isLoading || cloudRecords.restoringFrames || ha.restoringTrips;
+  const chargesLoading = removedCharges.isLoading || cloudRecords.restoringFrames || cloudRecords.loading || ha.restoringCharges;
+  const visibleCharges = useMemo(() => {
+    const removed = new Set(removedCharges.data);
+    return (rows: Charge[], aliases?: Map<string, string[]>) => removedCharges.isLoading ? [] : !removed.size ? rows : rows.filter(row =>
+      !removed.has(row.id) && !(row.sampledId && removed.has(row.sampledId)) && !aliases?.get(row.id)?.some(id => removed.has(id)));
+  }, [removedCharges.data, removedCharges.isLoading]);
   const records = useMemo(() => {
-    if (restoringDeletions) return { ...rawRecords, trips: [] };
-    if (!removedLocal.data?.length) return rawRecords;
-    const removed = new Set(removedLocal.data);
-    return { ...rawRecords, trips: rawRecords.trips.filter(trip => !removed.has(trip.id) && !trip.formerIds?.some(id => removed.has(id)) &&
-      !combinedTrips?.aliases.get(trip.id)?.some(id => removed.has(id))) };
-  }, [removedLocal.data, restoringDeletions, rawRecords, combinedTrips]);
-  const canDeleteTrip = (id: string) => !!recordVehicleScope &&
-    id !== cloudRecords.activeTrip?.id && !combinedTrips?.aliases.get(id)?.includes(cloudRecords.activeTrip?.id ?? '');
-  async function deleteTrip(id: string) {
-    if (!canDeleteTrip(id) || !records.trips.some(trip => trip.id === id)) throw new Error('这段行程暂时无法删除。');
-    const ids = [id, ...(records.trips.find(row => row.id === id)?.formerIds ?? []), ...(combinedTrips?.aliases.get(id) ?? [])];
-    const queryKey = ['deleted-trips', recordVehicleScope];
+    const trips = new Set(removedLocal.data);
+    return {
+      trips: removedLocal.isLoading ? [] : !trips.size ? rawRecords.trips : rawRecords.trips.filter(trip =>
+        !trips.has(trip.id) && !trip.formerIds?.some(id => trips.has(id)) && !combinedTrips?.aliases.get(trip.id)?.some(id => trips.has(id))),
+      charges: visibleCharges(rawRecords.charges, combinedCharges?.aliases),
+    };
+  }, [removedLocal.data, removedLocal.isLoading, visibleCharges, rawRecords, combinedTrips, combinedCharges]);
+  async function removeFromDevice(kind: 'deleted-trips' | 'deleted-charges', ids: string[]) {
+    const queryKey = [kind, recordVehicleScope];
     await qc.cancelQueries({ queryKey, exact: true });
-    const saved = await updateDataset<string[]>('deleted-trips:' + recordVehicleScope, prior => [...new Set([...(prior ?? []), ...ids])]);
+    const key = kind + ':' + recordVehicleScope;
+    // An alias may already have been hidden. Undo only what this operation added.
+    const added = new Set(ids);
+    const saved = await updateDataset<string[]>(key, (prior = []) => {
+      for (const id of prior) added.delete(id);
+      return [...prior, ...added];
+    });
     qc.setQueryData(queryKey, saved);
+    setToast({
+      scope: recordVehicleScope, label: kind === 'deleted-trips' ? '行程' : '充电',
+      restore: async () => {
+        await qc.cancelQueries({ queryKey, exact: true });
+        const restored = await updateDataset<string[]>(key, (prior = []) => prior.filter(id => !added.has(id)));
+        qc.setQueryData(queryKey, restored);
+      },
+    });
   }
-  const favorites = favoriteSets[favoriteKey] ?? (simulated ? [
+  const canDeleteTrip = (id: string) => !!recordVehicleScope && !removedLocal.isError &&
+    id !== cloudRecords.activeTrip?.id && id !== ha.activeTrip?.record.id &&
+    !combinedTrips?.aliases.get(id)?.includes(cloudRecords.activeTrip?.id ?? '');
+  async function deleteTrip(id: string) {
+    const trip = records.trips.find(row => row.id === id);
+    if (!trip || !canDeleteTrip(id)) throw new Error('这段行程暂时无法删除。');
+    await removeFromDevice('deleted-trips', [id, ...(trip.formerIds ?? []), ...(combinedTrips?.aliases.get(id) ?? [])]);
+  }
+  const canDeleteCharge = (charge: Charge) => !!recordVehicleScope && !removedCharges.isError && !charge.active &&
+    ![charge.id, charge.sampledId, ...(combinedCharges?.aliases.get(charge.id) ?? [])].some(id =>
+      !!id && (id === cloudRecords.activeCharge?.id || id === ha.activeCharge?.id));
+  async function deleteCharge(id: string) {
+    const row = records.charges.find(charge => charge.id === id);
+    if (!row || !canDeleteCharge(row)) throw new Error('这次充电暂时无法删除。');
+    await removeFromDevice('deleted-charges', [id, ...(row.sampledId ? [row.sampledId] : []), ...(combinedCharges?.aliases.get(id) ?? [])]);
+  }
+  const favorites = useMemo<Favorite[]>(() => favoriteSets[favoriteKey] ?? (simulated ? [
     { name: '家', address: '上海市浦东新区花木路 · 世纪公园', point: { lat: 31.2158, lon: 121.5506 } }, { name: '公司', address: '上海市浦东新区张江 · 集电港', point: { lat: 31.2116, lon: 121.6272 } },
     { name: '常用充电站', address: '上海市浦东新区 · 龙阳路充电站', point: { lat: 31.2033, lon: 121.5578 } },
-  ] : []);
-  const paint = paintSets[currentId] ?? defaultPaint;
+  ] : []), [favoriteSets, favoriteKey, simulated]);
+  const paint = paintSets[currentId] ?? (simulated && vehicle?.model === 'C10' ? { hex: '#ADCEE9', name: '冰川蓝' } : defaultPaint);
   const name = names[favoriteKey] || vehicle?.nickname || '我的车辆';
   const tireRangeKey = cloudKey || currentId;
   const tireRange = tireRanges[tireRangeKey] ?? { min: 200, max: 270 };
@@ -651,7 +724,11 @@ function useModel(widgetControl: boolean) {
       }
       return;
     }
-    if (simulated && scenario !== 'offline' && scenario !== 'pending') setDebug(s => ({ ...s, scenario: 'normal' }));
+    if (simulated && scenario !== 'pending' && (scenario !== 'offline' || notify)) {
+      const updated = Date.now();
+      setDebug(s => ({ ...s, scenario: 'normal', updated }));
+      if (notify) setToast('演示车况已更新');
+    }
     else if (mode === 'ha' && notify) setToast('请登录零跑账号查看实时车况。');
   }
   async function refreshVehicles() {
@@ -669,7 +746,7 @@ function useModel(widgetControl: boolean) {
       ...(currentId ? [clearLegacyPhoneRecording(currentId), deleteDataset('phone:' + currentId)] : [])]);
     qc.removeQueries({ queryKey: ['cloud'], predicate: q => ['charges', 'cached-charges', 'energy'].includes(String(q.queryKey[1])) });
     if (mode === 'cloud' && hasBackgroundRecorder()) noteRecording(cloudKey, ['historyCleared']);
-    if (simulated) setLocalRecords(false);
+    if (simulated) { setLocalRecords(false); setFinishedDemoTrips({}); }
   }
 
   return {
@@ -690,12 +767,13 @@ function useModel(widgetControl: boolean) {
         setVehicleEnergySettings(values => ({ ...values, [energyScope]: settings }));
       }
     },
-    demo: mode === 'demo', simulated, debug, setDebug, expired, canSee, grants, scenario, current, canResolveVehicleAddress, records, tripsLoading, chargesLoading, tripScope, canDeleteTrip, deleteTrip, ha, background, client, cloudKey, cloudRecords, manualTrip: demoRecorder.available ? demoRecorder : { ...manualTrip, issue: manualTrip.issue || historyIssue }, operationScope,
-    chargeFees,
+    demo: mode === 'demo', simulated, debug, setDebug, expired, canSee, grants, scenario, current, canResolveVehicleAddress, records, tripsLoading, chargesLoading, tripScope, canDeleteTrip, deleteTrip, canDeleteCharge, deleteCharge, ha, background, client, cloudKey, cloudRecords, manualTrip: demoRecorder.available ? demoRecorder : { ...manualTrip, issue: manualTrip.issue || historyIssue }, operationScope,
+    chargeFees, visibleCharges,
+    demoTrip, endDemoTrip,
     findTrip: (id?: string) => records.trips.find(row => row.id === id || !!id && (row.formerIds?.includes(id) || combinedTrips?.aliases.get(row.id)?.includes(id))),
     findCharge: (id?: string) => records.charges.find(row => row.id === id || !!id &&
       (row.sampledId === id || combinedCharges?.aliases.get(row.id)?.includes(id))),
-    recordPeriod, setRecordPeriod, favorites, paint, hasCustomPaint: !!paintSets[currentId], toast, setToast, refresh, refreshing: cloudState.isFetching,
+    recordPeriod, setRecordPeriod, favorites, paint, hasCustomPaint: !!paintSets[currentId], recordVehicleScope, setToast, refresh,
     stateRecovering, stateFailure: cloudState.isError ? failureLabels[failureFacts(cloudState.error).kind] : '',
     cloudDiagnostics: {
       listStatus: cloudVehicles.status, listLastSuccess: cloudVehicles.dataUpdatedAt, listFailure: () => readFailure(profileScope, 'list'),
@@ -719,15 +797,59 @@ function useModel(widgetControl: boolean) {
       if (key) setNames(values => ({ ...values, [key]: [...name.trim()].slice(0, 10).join('') }));
     },
     setPaint: (hex: string, name: string) => setPaintSets(values => ({ ...values, [currentId]: { hex, name } })),
-    setFavorites: (next: typeof favorites) => { if (favoriteKey) setFavoriteSets(values => ({ ...values, [favoriteKey]: next })); },
+    setFavorites: (next: Favorite[] | ((current: Favorite[]) => Favorite[])) => {
+      if (favoriteKey) setFavoriteSets(values => ({
+        ...values, [favoriteKey]: typeof next === 'function' ? next(values[favoriteKey] ?? favorites) : next,
+      }));
+    },
     energyPlaceholder: (days: number) => mode === 'ha' ? dailyEnergy(ha.frames, days) : simulated ? demoEnergy(days) : dailyEnergy([], days),
   };
 }
 type Model = ReturnType<typeof useModel>;
 const Context = createContext<Model | null>(null);
+export const ModelSnapshot = Context.Provider;
+// Notice expiry and the start of a background poll must not invalidate the
+// entire vehicle model. Only the notice host and refresh controls subscribe.
+const ModelState = memo(function ModelState({ children, widgetControl, setToast }: {
+  children: ReactNode; widgetControl: boolean; setToast: (notice: Notice) => void;
+}) {
+  return <Context.Provider value={useModel(widgetControl, setToast)}>{children}</Context.Provider>;
+});
+
 export function ModelProvider({ children, widgetControl = false }: { children: ReactNode; widgetControl?: boolean }) {
-  return <Context.Provider value={useModel(widgetControl)}>{children}</Context.Provider>;
+  const [notice, setToast] = useState<Notice>('');
+  useEffect(() => {
+    if (!notice) return;
+    const timer = setTimeout(() => setToast(''), typeof notice === 'string' ? 2500 : 6500);
+    return () => clearTimeout(timer);
+  }, [notice]);
+  return <NoticeContext.Provider value={notice}>
+    <ModelState widgetControl={widgetControl} setToast={setToast}>{children}</ModelState>
+  </NoticeContext.Provider>;
 }
+
+export function useVehicleRefreshing() {
+  const { cloudKey } = useModelContext();
+  return useIsFetching({ queryKey: ['cloud', 'state', cloudKey], exact: true }) > 0;
+}
+
+export function useNotice() {
+  const { recordVehicleScope, canSee, setToast } = useModelContext();
+  const notice = useContext(NoticeContext);
+  const removal = typeof notice !== 'string' && notice.scope === recordVehicleScope && canSee('mileage') ? notice : undefined;
+  const toast = typeof notice === 'string' ? notice : removal ? '已从本机删除' + removal.label + '记录' : '';
+  const undoRemoval = removal && (async () => {
+    setToast('');
+    try {
+      await removal.restore();
+      setToast('已恢复' + removal.label + '记录');
+    } catch {
+      setToast('恢复失败，删除标记仍保留在本机');
+    }
+  });
+  return { toast, undoRemoval };
+}
+
 export function useModelContext() {
   const context = useContext(Context);
   if (!context) throw new Error('缺少应用会话');

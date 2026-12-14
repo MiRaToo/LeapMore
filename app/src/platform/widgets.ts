@@ -26,6 +26,7 @@ interface DesktopState {
   trunkAction: string;
   findAction: string;
   simulated: boolean;
+  canLocate: boolean;
   canLock: boolean;
   canControl: boolean;
   canTrunk: boolean;
@@ -43,7 +44,7 @@ const plugin = registerPlugin<{
   takeDemo(): Promise<{effects: string}>;
   publishQuick(options: QuickCatalog): Promise<void>;
   addTile(options: { slot: string }): Promise<{ message: string }>;
-  openShortcuts(): Promise<void>;
+  controlCenterStatus(): Promise<{ available: boolean; kinds?: string[] }>;
   closeControl(): Promise<void>;
   directAvailable(): Promise<{ available: boolean }>;
 }>('LeapWidget');
@@ -56,7 +57,7 @@ export const widgetBridge = {
     if (['ios', 'android'].includes(Capacitor.getPlatform())) await plugin.publishQuick(catalog).catch(() => {});
   },
   async addTile(slot: string) { return (await plugin.addTile({ slot })).message; },
-  openShortcuts: () => plugin.openShortcuts(),
+  controlCenterStatus: () => plugin.controlCenterStatus(),
   async update(state: DesktopState) { if (Capacitor.isPluginAvailable('LeapWidget')) await plugin.update({ summary: state }).catch(() => {}); },
   async take(): Promise<WidgetLaunch> { return ['openharmony', 'ios'].includes(Capacitor.getPlatform()) ? plugin.take() : {}; },
   async clear() { if (Capacitor.isPluginAvailable('LeapWidget')) await plugin.clear().catch(() => {}); },

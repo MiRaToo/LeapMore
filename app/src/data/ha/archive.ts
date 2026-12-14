@@ -124,7 +124,7 @@ export async function entityRegistry(config: HAConfig, signal?: AbortSignal) {
 }
 
 export async function vehicleLedger<T extends { vin?: string }>(config: HAConfig, vin: string,
-  command: 'trips/list' | 'trips/track' | 'charging/history' | 'energy/daily' | 'energy/lastweek',
+  command: 'trips/list' | 'trips/track' | 'trips/end' | 'charging/history' | 'energy/daily' | 'energy/lastweek',
   parameters: Record<string, unknown>, signal?: AbortSignal): Promise<T> {
   return usingSocket(config, async socket => {
     const data = await socket.command<T>('leapmotor/' + command, { ...parameters, vin });

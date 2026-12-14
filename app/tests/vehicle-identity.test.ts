@@ -3,6 +3,8 @@ import { before, test } from 'node:test';
 import { resolve } from 'node:path';
 import { build } from 'vite';
 import type * as Cloud from '../src/data/cloud/LiveClient.ts';
+import { bluetoothKeyIssue, shareExpiry } from '../src/data/cloud/bluetoothAccess.ts';
+import type { Vehicle } from '../src/data/types.ts';
 
 let client: typeof Cloud;
 before(async () => {
@@ -163,4 +165,121 @@ test('shared B10 uses the login identity by default and can override each vehicl
   assert.equal((await configured.getState(vins[0],6000,true)).soc,61);
   assert.deepEqual(paths.map(x=>x.identity),['login','service','login','login']);
   assert.ok(paths.every(x=>x.contentType==='application/x-www-form-urlencoded'));
+});
+
+test('shared Bluetooth access is scoped to the door permission and current grant deadline', () => {
+  const deadline = Date.UTC(2030, 2, 4, 8, 5, 6);
+  for (const expireTime of [deadline, String(deadline / 1000), '2030-03-04 16:05:06', '2030-03-04T08:05:06Z']) {
+    assert.equal(shareExpiry({ expireTime, durationType: '1' }), deadline);
+  }
+  for (const expireTime of [undefined, '0', '0000000000', -1, 'bad', '2030-02-29 12:00:00']) {
+    assert.equal(shareExpiry({ expireTime, durationType: '1' }), -1);
+  }
+  const car: Vehicle = { id: 'car', vin: 'TEST0000000000000', model: 'C10', nickname: '', year: 2025, source: 'live',
+    shared: true, boundOwner: false, commandRights: ['110'], grants: { control: false, location: false, mileage: false },
+    shareExpiresAt: deadline };
+  assert.equal(bluetoothKeyIssue(car, deadline - 1), undefined);
+  assert.match(bluetoothKeyIssue(car, deadline)!, /到期/);
+  assert.equal(bluetoothKeyIssue({ ...car, shareExpiresAt: shareExpiry({ durationType: '0' }) }, deadline), undefined);
+  assert.match(bluetoothKeyIssue({ ...car, shareExpiresAt: undefined })!, /有效期/);
+  assert.match(bluetoothKeyIssue({ ...car, boundOwner: true })!, /未授权/);
+  assert.match(bluetoothKeyIssue({ ...car, commandRights: ['170'] })!, /车门/);
+});
+
+test('Bluetooth key sync uses the signed-in account and requires a matching key for an authorized vehicle', async t => {
+  const vin = 'TEST0000000000000';
+  const route = 'https://fixture.leapmotor.com';
+  let group = 'sharedcars', certVin = vin, keyResult = 0, keyType = 0;
+  let syncs = 0, metadataReads = 0;
+  let deviceVin = vin, mac = '123456789abc';
+  let grant: Record<string, unknown> = { moduleRights: '200', rightList: '170' };
+  t.mock.method(globalThis, 'fetch', async (input: string, options: RequestInit) => {
+    const url = new URL(input);
+    let data: object;
+    if (url.pathname.endsWith('/vehicle/list')) {
+      data = { [group]: group ? [{ carId: 'car', vin, carType: 'C10', ...grant }] : [] };
+    } else if (url.pathname.endsWith('/vehicleinfo/commonConfig')) {
+      metadataReads++;
+      data = { vin: deviceVin, config: { 4: { mac } } };
+    } else if (url.pathname.endsWith('/vehicle/getCarRoute')) {
+      data = { vin, appCenter: route };
+    } else if (url.pathname.endsWith('/syncBluetoothKeys')) {
+      syncs++;
+      assert.equal(url.origin, route);
+      assert.equal(new Headers(options.headers).get('XFX-CDN-CROSS-NODE'), 'fixture-token');
+      const form = new URLSearchParams(String(options.body));
+      assert.equal(form.get('vin'), vin);
+      assert.equal(form.get('deviceID'), 'fixture-device');
+      assert.match(form.get('signStr') ?? '', /^[a-f\d]{16}$/);
+      assert.equal(form.has('token'), false);
+      data = { bluetoothKey: { vin: certVin, keyType, ecdhPublicKey: 'fixture-point', passwordCard: 'fixture-card',
+        plainText: 'fixture-template', signResult: 'fixture-proof' } };
+    } else assert.fail('Unexpected fixture request');
+    return Response.json({ code: 0, data, ...(url.pathname.endsWith('/syncBluetoothKeys') ? { result: keyResult } : {}) });
+  });
+
+  const live = new client.LiveVehicleClient({ accessToken: 'fixture-car-token'.repeat(5), hkdfKeyHex: '00'.repeat(32), expiresAt: Date.now() + 60000 },
+    { token: 'fixture-token', userId: 'fixture-owner', expiresAt: Date.now() + 60000 }, 'fixture-device');
+  let remembered: string[] = [];
+  const fetchKey = () => live.getBluetoothKey('car', vin, new AbortController().signal, 'android',
+    async vehicles => { remembered = vehicles.map(vehicle => vehicle.vin); });
+  await assert.rejects(fetchKey, /车门解闭锁权限/);
+  grant = { moduleRights: '100', rightList: [110], durationType: '2', expireTime: '2020-01-02 03:04:05' };
+  await assert.rejects(fetchKey, /共享已到期/);
+  grant.expireTime = null;
+  await assert.rejects(fetchKey, /共享有效期/);
+  grant.expireTime = 'invalid';
+  await assert.rejects(fetchKey, /共享有效期/);
+  group = 'vehicleList';
+  await assert.rejects(fetchKey, /未授权此车辆/);
+  assert.equal(syncs, 0);
+  group = 'sharedcars';
+  grant = { moduleRights: '100', rightList: [110], durationType: '0' };
+  for (keyResult of [3, 39, 403]) await assert.rejects(fetchKey, client.BluetoothKeyDenied);
+  assert.equal(metadataReads, 0, 'vehicle address is only needed after successful issuance');
+  keyResult = 0;
+  certVin = '';
+  await assert.rejects(fetchKey, /蓝牙钥匙与当前车辆不匹配/);
+  certVin = 'OTHER000000000000';
+  await assert.rejects(fetchKey, /蓝牙钥匙与当前车辆不匹配/);
+  certVin = vin;
+  keyType = 2;
+  await assert.rejects(fetchKey, /未知的蓝牙钥匙类型/);
+  assert.equal(metadataReads, 0, 'unsupported keys are rejected before the vehicle address is requested');
+  keyType = 1;
+  const sm = await fetchKey();
+  assert.equal(sm.keyType, 1);
+  assert.equal(sm.sharedKey, true);
+  assert.equal(sm.address, '12:34:56:78:9A:BC');
+  const iosSm = await live.getBluetoothKey('car', vin, new AbortController().signal, 'ios');
+  assert.deepEqual(iosSm, sm);
+  keyType = 0;
+  const shared = await fetchKey();
+  assert.equal(shared.keyType, 0);
+  assert.equal(shared.sharedKey, true);
+  assert.equal(shared.address, '12:34:56:78:9A:BC');
+  assert.deepEqual(remembered, [vin]);
+  const previousReads = metadataReads;
+  deviceVin = 'OTHER000000000000';
+  await assert.rejects(live.getBluetoothKey('car', vin, new AbortController().signal, 'ios'), /设备与当前车辆不匹配/);
+  deviceVin = vin;
+  mac = '';
+  const ios = await live.getBluetoothKey('car', vin, new AbortController().signal, 'ios');
+  assert.equal(ios.address, undefined);
+  assert.equal(ios.sharedKey, true);
+  assert.equal(ios.ecdhPublicKey, 'fixture-point');
+  assert.equal(metadataReads, previousReads + 2, 'iOS can still enroll without an advertised address');
+  await assert.rejects(fetchKey, /未提供本车的蓝牙地址/);
+  mac = '123456789abc';
+  const previousSyncs = syncs;
+  group = '';
+  await assert.rejects(fetchKey, /未授权此车辆/);
+  assert.deepEqual(remembered, [], 'revocation reaches the session even when enrollment stops');
+  assert.equal(syncs, previousSyncs);
+  group = 'bindcars';
+  grant = {};
+  certVin = 'OTHER000000000000';
+  await assert.rejects(fetchKey, /蓝牙钥匙与当前车辆不匹配/);
+  certVin = vin;
+  assert.equal((await fetchKey()).sharedKey, false);
 });

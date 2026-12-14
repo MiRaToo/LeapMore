@@ -1,7 +1,9 @@
-import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import type { MouseEvent, ReactNode } from 'react';
 import { Capacitor } from '@capacitor/core';
 import { focusManager, useQueries, useQueryClient } from '@tanstack/react-query';
+import { ChildPageLink, useReturnToParent } from '../../ui/pageNavigation';
+import { SettingsPage } from './SettingsPage';
 import licenseText from '../../../../LICENSE?raw';
 import { readSetting } from '../../data/localDatabase';
 import { useSetting } from '../../data/preferences';
@@ -10,7 +12,7 @@ import { backupDownloads, checkUpdates, compareVersions, gitcodeRepository, gith
 import type { ReleaseUpdate } from '../../data/releases';
 import { checkLinkAccess } from '../../platform/linkAccess';
 import { useExternalLink } from './useExternalLink';
-import { Sheet, Switch } from '../../ui/components';
+import { asset, Sheet, Switch } from '../../ui/components';
 import { Icon } from '../../ui/Icon';
 import { disclaimer } from '../account/pages';
 
@@ -22,19 +24,33 @@ const repositories = {
   github: repository(import.meta.env.VITE_RELEASE_REPOSITORY, githubRepository),
   gitcode: repository(import.meta.env.VITE_GITCODE_RELEASE_REPOSITORY, gitcodeRepository),
 };
-const sources = [['github', 'GitHub'], ['gitcode', 'GitCode']] as const;
+const githubReleases = releaseRepositoryUrl('github', repositories.github) + '/releases';
+const gitcodeMirror = releaseRepositoryUrl('gitcode', repositories.gitcode);
 const platform = releasePlatform(Capacitor.getPlatform());
 const isNew = (release: ReleaseUpdate | null) => !!release && compareVersions(release.tag, __LEAPMORE_VERSION__) > 0;
+const [major, minor, patch] = __LEAPMORE_VERSION__.split('.');
+const simulatedRelease: ReleaseUpdate = {
+  tag: 'v' + major + '.' + minor + '.' + (Number.parseInt(patch, 10) + 1),
+  url: githubReleases, source: 'github', prerelease: false,
+  pages: { github: githubReleases, gitcode: gitcodeMirror },
+  githubNotes: '### 行程记录\n- **新增手动结束**，保存当前行程并继续后台记录。\n- 优化驶入地库后失联时的行程结束判断。\n\n### 交互优化\n- 从记录设置返回时，恢复原来的标签页。',
+};
+export const aboutPath = '/mine/about';
 const UpdateContext = createContext<{
   manualCheck: () => Promise<ReleaseUpdate | null>;
   notify: boolean; setNotify: (value: boolean) => void;
+  availableRelease: ReleaseUpdate | null;
+  notice: ReleaseUpdate | null;
+  dismiss: () => void;
+  skip: (tag: string) => void;
 } | null>(null);
 
 export function AppUpdateProvider({ children }: { children: ReactNode }) {
   const client = useQueryClient();
   const [notify, setNotify] = useSetting('notifyUpdates', true);
   const [skipped, setSkipped] = useSetting('skippedUpdate', '');
-  const [pending, setPending] = useState<ReleaseUpdate | null>(null);
+  const [availableRelease, setAvailableRelease] = useState<ReleaseUpdate | null>(null);
+  const [dismissed, setDismissed] = useState(false);
   const generation = useRef(0);
   const check = useCallback(() => {
     const source = readSetting<string>('updateSource', 'github') === 'gitcode' ? 'gitcode' : 'github';
@@ -50,10 +66,10 @@ export function AppUpdateProvider({ children }: { children: ReactNode }) {
       if (focused === active) return;
       active = focused;
       const attempt = ++generation.current;
-      setPending(null);
       if (!focused) return;
+      setDismissed(false);
       void check().then(result => {
-        if (attempt === generation.current && isNew(result)) setPending(result);
+        if (attempt === generation.current) setAvailableRelease(result);
       }).catch(() => { /* Only manual checks display network errors. */ });
     }
     const unsubscribe = focusManager.subscribe(onFocus);
@@ -61,83 +77,138 @@ export function AppUpdateProvider({ children }: { children: ReactNode }) {
     return () => { generation.current++; unsubscribe(); };
   }, [check]);
 
-  function manualCheck() {
-    generation.current++;
-    setPending(null);
-    return check();
+  async function manualCheck() {
+    const attempt = ++generation.current;
+    setDismissed(true);
+    const result = await check();
+    if (attempt === generation.current) setAvailableRelease(result);
+    return result;
   }
-  return <UpdateContext.Provider value={{ manualCheck, notify, setNotify }}>
-    {children}
-    {notify && pending && (!skipped || compareVersions(pending.tag, skipped) > 0) &&
-      <StartupNotice key={pending.tag} release={pending} close={() => setPending(null)}
-        skip={() => { setSkipped(pending.tag); setPending(null); }} />}
-  </UpdateContext.Provider>;
+  const notice = notify && !dismissed && availableRelease && isNew(availableRelease) &&
+    (!skipped || compareVersions(availableRelease.tag, skipped) > 0) ? availableRelease : null;
+  return <UpdateContext.Provider value={{ manualCheck, notify, setNotify, availableRelease, notice,
+    dismiss: () => setDismissed(true),
+    skip: tag => setSkipped(tag),
+  }}>{children}</UpdateContext.Provider>;
 }
 
 function downloadLinks(release: ReleaseUpdate | null) {
   const compare = release ? compareVersions(release.tag, __LEAPMORE_VERSION__) : 0;
   const url = (compare >= 0 ? release?.downloadUrl : undefined) ??
-    (compare <= 0 ? installedPackageUrl(__LEAPMORE_VERSION__, platform, repositories.github) : undefined);
+    (release && compare === 0 ? installedPackageUrl(__LEAPMORE_VERSION__, platform, repositories.github) : undefined);
   const tag = compare > 0 ? release!.tag : 'v' + __LEAPMORE_VERSION__;
-  const order = release?.source === 'gitcode' ? [sources[1], sources[0]] : sources;
   return [
     ...(url ? [{ label: '下载 ' + tag + ' · ' + packageFormats[platform], url, file: true }] : []),
-    ...order.map(([source, label]) => ({ label: label + ' 发布页',
-      url: release?.pages[source] ?? releaseRepositoryUrl(source, repositories[source]) + '/releases', file: false })),
+    { label: 'GitHub 发布页', url: release?.pages.github ?? githubReleases, file: false },
+    { label: 'GitCode 镜像仓库', url: gitcodeMirror, file: false },
     { label: '夸克网盘备用下载', url: backupDownloads, file: false },
   ];
 }
 
-function UpdateLink({ link, open, status }: {
-  link: ReturnType<typeof downloadLinks>[number]; open: (event: MouseEvent<HTMLAnchorElement>) => void; status?: string;
+function UpdateLink({ link, open }: {
+  link: ReturnType<typeof downloadLinks>[number]; open: (event: MouseEvent<HTMLAnchorElement>) => void;
 }) {
-  return <a className={'btn update-destination ' + (link.file ? 'accent' : 'secondary')} href={link.url}
-    onClick={open} target="_blank" rel="noreferrer">{link.label}{status && <small role="status">{status}</small>}</a>;
+  return <a className={'btn update-destination ' + (link.file ? 'secondary' : 'text-link')} href={link.url}
+    onClick={open} target="_blank" rel="noreferrer"><span>{link.label}</span><Icon name="external" size={15} /></a>;
 }
 
-function DownloadNotes({ release }: { release: ReleaseUpdate | null }) {
-  const mirrorBehind = release?.mirrorTag && compareVersions(release.mirrorTag, release.tag) < 0;
-  return <>
-    <p className="tiny muted">GitCode 是同步镜像，版本和安装包可能晚于 GitHub。
-      {mirrorBehind && '本次在镜像中查到的最新版本为 ' + release.mirrorTag + '。'}使用网盘时请核对文件版本。</p>
-    {platform !== 'android' && <p className="tiny muted">{platform === 'ios' ?
-      '使用 SideStore 安装 IPA 时选择保留扩展，即可同时安装桌面小组件。' : '未签名 HAP 需使用匹配的证书及 Profile 签名后安装。'}</p>}
-  </>;
+function noteText(text: string) {
+  return text.split(/(\*\*[^*]+\*\*|`[^`]+`|\*[^*]+\*)/g).map((part, index) => {
+    if (index % 2 === 0) return part;
+    if (part.startsWith('**')) return <strong key={index}>{part.slice(2, -2)}</strong>;
+    if (part.startsWith('`')) return <code key={index}>{part.slice(1, -1)}</code>;
+    return <em key={index}>{part.slice(1, -1)}</em>;
+  });
 }
 
-function StartupNotice({ release, close, skip }: { release: ReleaseUpdate; close: () => void; skip: () => void }) {
-  const [available, setAvailable] = useState(false);
-  const { open, error } = useExternalLink();
-  useEffect(() => {
-    // Leave onboarding, authorization and vehicle control dialogs uninterrupted.
-    const showWhenFree = () => {
-      if (document.querySelector('dialog[open]')) return;
-      observer.disconnect();
-      setAvailable(true);
-    };
-    const observer = new MutationObserver(showWhenFree);
-    observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['open'] });
-    showWhenFree();
+function ReleaseNotes({ body }: { body: string }) {
+  const id = useId();
+  const preview = useRef<HTMLDivElement>(null);
+  const [expanded, setExpanded] = useState(false);
+  const [overflow, setOverflow] = useState(false);
+  useLayoutEffect(() => {
+    const box = preview.current!;
+    if (expanded) return;
+    const measure = () => setOverflow(box.scrollHeight > box.clientHeight + 1);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(box);
+    observer.observe(box.firstElementChild!);
     return () => observer.disconnect();
+  }, [expanded, body]);
+  const content: ReactNode[] = [];
+  const lines = body.split(/\r?\n/);
+  const bullet = /^\s*[-+*]\s+/;
+  const heading = /^(#{1,6})\s+/;
+  let items: ReactNode[] = [];
+  for (const [index, raw] of lines.entries()) {
+    const line = raw.trim();
+    if (bullet.test(line)) {
+      items.push(<li key={index}>{noteText(line.replace(bullet, ''))}</li>);
+      continue;
+    }
+    if (items.length) {
+      content.push(<ul key={'list-' + index}>{items}</ul>);
+      items = [];
+    }
+    if (!line) continue;
+    content.push(heading.test(line) ? <h4 key={index}>{noteText(line.replace(heading, ''))}</h4> :
+      <p key={index}>{noteText(line)}</p>);
+  }
+  if (items.length) content.push(<ul key="last-list">{items}</ul>);
+  return <section className="about-release-notes" aria-label="更新说明">
+    <div className="about-notes-header">
+      <h3>更新说明</h3>
+      {overflow && <button type="button" className="link" aria-expanded={expanded} aria-controls={id}
+        onClick={() => setExpanded(value => !value)}>{expanded ? '收起' : '展开全部'}<Icon name="chevron" size={14} /></button>}
+    </div>
+    <div ref={preview} id={id} className={expanded ? '' : 'about-notes-preview'} data-overflow={overflow}>
+      <div className="about-notes-body">{content}</div>
+    </div>
+  </section>;
+}
+
+export function AppUpdateNotice() {
+  const { notice, dismiss } = useContext(UpdateContext)!;
+  return notice ? <AvailableUpdate release={notice} dismiss={dismiss} /> : null;
+}
+
+function AvailableUpdate({ release, dismiss }: { release: ReleaseUpdate; dismiss: () => void }) {
+  const [available, setAvailable] = useState(false);
+  useLayoutEffect(() => {
+    const update = () => setAvailable(!document.querySelector('dialog[open]') &&
+      !document.activeElement?.matches('input, select, textarea, [contenteditable]'));
+    const observer = new MutationObserver(update);
+    observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['open'] });
+    document.addEventListener('focusin', update);
+    document.addEventListener('focusout', update);
+    update();
+    return () => {
+      observer.disconnect();
+      document.removeEventListener('focusin', update);
+      document.removeEventListener('focusout', update);
+    };
   }, []);
   if (!available) return null;
-  return <Sheet title={'发现新版本 ' + release.tag} sub={'当前版本 ' + __LEAPMORE_VERSION__ + (release.prerelease ? ' · 可用更新为预发布版' : '')} close={close} showClose>
-    <div className="update-links">{downloadLinks(release).map(link => <UpdateLink key={link.url} link={link} open={open} />)}</div>
-    <DownloadNotes release={release} />
-    {error && <p role="status">{error}</p>}
-    <div className="confirm-btns"><button className="btn ghost" onClick={skip}>此版本不再提示</button>
-      <button className="btn secondary" onClick={close}>稍后提醒</button></div>
-  </Sheet>;
+  return <div className="app-update-notice">
+    <span role="status">发现新版本 {release.tag}</span>
+    <ChildPageLink className="link" to={aboutPath} onClick={dismiss}>查看更新</ChildPageLink>
+    <button type="button" className="iconbtn" aria-label="稍后提醒" onClick={dismiss}><Icon name="x" size={16} /></button>
+  </div>;
 }
 
-type ReleaseCheck = { status: 'idle' | 'checking' | 'unavailable' } | { status: 'ready'; release: ReleaseUpdate | null };
+type ReleaseCheck = 'idle' | 'checking' | 'unavailable' | 'ready';
 
-export function AboutSheet({ close }: { close: () => void }) {
-  const { manualCheck, notify, setNotify } = useContext(UpdateContext)!;
-  const [result, setResult] = useState<ReleaseCheck>({ status: 'idle' });
+export function AboutPage({ simulateUpdate }: { simulateUpdate: boolean }) {
+  const close = useReturnToParent('/mine');
+  const { manualCheck, notify, setNotify, availableRelease, dismiss, skip } = useContext(UpdateContext)!;
+  const onOpen = useRef(dismiss);
+  useEffect(() => onOpen.current(), []);
+  const [result, setResult] = useState<ReleaseCheck>('idle');
+  const [details, setDetails] = useState(false);
   const { open, error } = useExternalLink();
   const [checkedAt, setCheckedAt] = useState(0);
-  const latest = result.status === 'ready' ? result.release : null;
+  const latest = simulateUpdate ? simulatedRelease : availableRelease;
   const destinations = downloadLinks(latest);
   const installer = destinations.find(link => link.file);
   const website = { label: 'LeapMore 官网', url: officialWebsite, file: false };
@@ -148,35 +219,66 @@ export function AboutSheet({ close }: { close: () => void }) {
   })) });
   const access = checkedAt ? Object.fromEntries(targets.map(({ url }, index) =>
     [url, probes[index].data ?? (probes[index].isError ? '无法连接' : '正在检测…')])) : {};
-  const checking = result.status === 'checking' || probes.some(probe => probe.isFetching);
+  const checking = result === 'checking' || probes.some(probe => probe.isFetching);
   async function check() {
+    if (checking) return;
+    setCheckedAt(0);
+    setResult('checking');
+    try { await manualCheck(); setResult('ready'); }
+    catch { setResult('unavailable'); }
+    // Probe only the final URLs, after refreshing the release information.
     setCheckedAt(Date.now());
-    setResult({ status: 'checking' });
-    try { setResult({ status: 'ready', release: await manualCheck() }); }
-    catch { setResult({ status: 'unavailable' }); }
   }
-  const status = result.status === 'unavailable' ? '暂时无法查询发布版本，可按访问检测结果选择下载入口。' : result.status !== 'ready' ? '' :
-    !latest ? '发布源暂无 ' + packageFormats[platform] + ' 安装包。' :
-    isNew(latest) ? '发现新版本 ' + latest.tag + (latest.prerelease ? ' · 预发布' : '') : '当前已是最新版本。';
-  const versionLabel = '当前版本 v' + __LEAPMORE_VERSION__ + (__LEAPMORE_COMMIT__ ? ' · ' + __LEAPMORE_COMMIT__ : '');
-  return <Sheet className="about-sheet" title="关于 LeapMore" sub={versionLabel} close={close} showClose>
-    <div className="about-update-actions"><button className="btn secondary" onClick={() => void check()} disabled={checking}>{checking ? '正在检查…' : '检查更新'}</button>
-      {installer && <UpdateLink link={installer} open={open} status={access[installer.url]} />}</div>
-    {status && <p role="status">{status}</p>}
-    <div className="about-update-settings row"><span className="t">打开时提醒新版本</span><Switch label="打开时提醒新版本" checked={notify} action={() => setNotify(!notify)} /></div>
-    <section className="about-channels" aria-label="发布页和备用下载">
-      <h3>发布页和备用下载</h3>
+  const newer = latest && isNew(latest) ? latest : null;
+  const status = result === 'checking' ? '正在查询发布版本…' :
+    result === 'unavailable' ? '暂时无法查询发布版本' :
+    newer ? '发现新版本 ' + newer.tag + (simulateUpdate ? ' · 模拟' : newer.prerelease ? ' · 预发布' : '') :
+    result === 'idle' ? '' : latest ? compareVersions(latest.tag, __LEAPMORE_VERSION__) < 0
+      ? '当前版本高于公开版本' : '当前已是最新版本' : '暂无 ' + packageFormats[platform] + ' 安装包';
+  return <SettingsPage title="关于 LeapMore" className="about-sheet">
+    <div className="about-brand">
+      <img alt="" src={asset('leaplink-icon-simple.png')} width="66" height="66" />
+      <div><strong>LeapMore</strong><div>当前版本 v{__LEAPMORE_VERSION__} · {{ android: 'Android', ios: 'iOS', openharmony: 'HarmonyOS' }[platform]}</div>
+        {__LEAPMORE_COMMIT__ && <small>构建 {__LEAPMORE_COMMIT__}</small>}</div>
+    </div>
+    <div className="about-update-actions">
+      <button className="btn ink-button" aria-busy={checking} onClick={() => void check()} disabled={checking || simulateUpdate}>
+        {checking ? '正在检查…' : '检查更新'}
+      </button>
+      {installer && !simulateUpdate ? <UpdateLink link={installer} open={open} /> :
+        <button type="button" className="btn secondary update-destination" disabled>
+          {simulateUpdate ? '下载 ' + simulatedRelease.tag : '下载安装包'}
+        </button>}
+    </div>
+    <div className="about-check-result">
+      <span role="status">{status}</span>
+      {(newer || checkedAt > 0) && <button type="button" className="link" onClick={() => setDetails(true)}>查看详情</button>}
+    </div>
+    {details && <Sheet className="about-check-details" title="更新详情" showClose close={() => setDetails(false)}>
+      <p className="sub">{status}</p>
+      {newer?.githubNotes && <ReleaseNotes key={newer.tag} body={newer.githubNotes} />}
+      {checkedAt > 0 && <section aria-label="下载渠道检测">
+        <h3>下载渠道检测</h3>
+        {targets.map(({ url, label }) => <div className="about-probe" key={url}>
+          <span>{label}</span><small role="status">{access[url]}</small>
+        </div>)}
+      </section>}
+      {newer && notify && !simulateUpdate && <button type="button" className="link about-skip-update" onClick={() => {
+        skip(newer.tag); setDetails(false); close();
+      }}>此版本不再提示</button>}
+    </Sheet>}
+    <section className="about-channels" aria-label="下载渠道"><h2>下载渠道</h2>
       <div className="update-links">{destinations.filter(link => !link.file).map(link =>
-        <UpdateLink key={link.url} link={link} open={open} status={access[link.url]} />)}</div>
-      <DownloadNotes release={latest} />
+        <UpdateLink key={link.url} link={link} open={open} />)}</div>
     </section>
+    <div className="about-update-settings row"><span className="t">打开时提醒新版本</span><Switch label="打开时提醒新版本" checked={notify} action={() => setNotify(!notify)} /></div>
     <a className="btn about-website" href={website.url} onClick={open} target="_blank" rel="noreferrer">
-      <span>{website.label}</span>{access[website.url] && <small role="status">{access[website.url]}</small>}<Icon name="external" size={15} /></a>
+      <span>{website.label}</span><Icon name="external" size={15} /></a>
     {error && <p role="status">{error}</p>}
     <details className="about-license">
       <summary>应用说明与开源许可<Icon name="chevron" size={15} /></summary>
       <p className="tiny muted">{disclaimer}</p><b>GNU GPL v3.0</b>
       <pre className="about-license-text" tabIndex={0}>{licenseText}</pre>
     </details>
-  </Sheet>;
+  </SettingsPage>;
 }

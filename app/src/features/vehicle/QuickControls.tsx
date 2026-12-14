@@ -2,12 +2,14 @@ import { useEffect, useReducer, useRef, useState } from 'react';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { useModelContext } from '../context';
 import { useQuery } from '@tanstack/react-query';
+import { Icon } from '../../ui/Icon';
 import { AppBar, Row, Section, Sheet } from '../../ui/components';
 import { permitsCommand, preparationContent, allowsPreparationContent } from '../../data/cloud/preparation';
 import { readSetting, saveSetting } from '../../data/localDatabase';
 import { widgetBridge } from '../../platform/widgets';
 import { Capacitor } from '@capacitor/core';
-import { applyRecordingShortcut, supportsManualTrips, usePendingRecordingShortcut } from '../../platform/iosTrip';
+import { SettingsPage } from '../settings/SettingsPage';
+import { applyRecordingShortcut, usePendingRecordingShortcut } from '../../platform/iosTrip';
 import { loadPreparationPresets, presetSummary } from './PreparationPresets';
 import { useVehicleControls } from './controls';
 import { cabinCapabilities } from '../../data/cabin';
@@ -95,6 +97,40 @@ export function PublishQuickControls() {
   return null;
 }
 
+function ControlCenterGuide({ back }: { back: string }) {
+  const status = useQuery({
+    queryKey: ['control-center-status'], queryFn: widgetBridge.controlCenterStatus, retry: false,
+    refetchOnWindowFocus: true, staleTime: 0,
+  });
+  const added = status.data?.kinds;
+  return <SettingsPage title="控制中心" back={back} parent={back.startsWith('/widgets') ? '桌面卡片与控制中心' : '我的'}
+    className="widget-guide control-center-guide">
+    {status.data?.available === false ? <p>添加车辆控制需要 iOS 18 或更高版本。</p> : <>
+      <ol>
+        <li><span>1</span><div><b>打开控制中心</b><p>从屏幕右上角向下轻扫。有主屏幕按钮的机型从底部向上轻扫。</p></div></li>
+        <li><span>2</span><div><b>添加控制</b><p>轻点左上角的「+」，再点「添加控制」，搜索 LeapMore。</p></div></li>
+        <li><span>3</span><div><b>选择车辆</b><p>轻点想添加的控制，选择车辆或备车预设。轻点空白处完成。</p></div></li>
+      </ol>
+      <div className="control-catalog">
+        <b>车辆控制</b>
+        {added && <span role="status">已添加 {added.length} 项</span>}
+        <button type="button" className="iconbtn" aria-label="刷新控制中心状态" disabled={status.isFetching}
+          onClick={() => void status.refetch()}><Icon name="refresh" size={17} /></button>
+      </div>
+      {!added && !status.isFetching && <p role="status">暂时无法读取已添加的控制，请在控制中心查看。</p>}
+    </>}
+    {groups.map(group => <Section title={group.title} key={group.title}>
+      {group.slots.filter(slot => slot !== 'prepare-2').map(slot =>
+        <Row list key={slot} title={slots[slot]} icon={controlIcon(slot)}
+          right={added?.includes('com.leapmore.' + slot) ? '已添加' : undefined} />)}
+    </Section>)}
+    <p>控车时仍需确认操作。可在「桌面卡片与控制中心」管理本车的密码验证设置。</p>
+  </SettingsPage>;
+}
+
+const controlIcon = (slot: Slot) => prepareSlot(slot) ? 'spark' : slot === 'find' ? 'carHorn'
+  : slot === 'lock-only' ? 'doorLock' : slot.startsWith('window-') ? 'sideWindowOpen' : quickClimatePreset(slot)?.[1] ?? 'climateFan';
+
 export function QuickControlSettings() {
   const cars = useQuickTargets();
   const [params, setParams] = useSearchParams();
@@ -115,21 +151,18 @@ export function QuickControlSettings() {
     setBindings(next);
     window.dispatchEvent(new Event(changed));
   }
+  if (ios) return <ControlCenterGuide back={back} />;
   return <><AppBar title="快捷方式" back={back} /><div className="page no-nav">
-    {ios && <Section><Row icon="spark" title="打开快捷指令" sub="iOS 16 起，添加动作时搜索 LeapMore，选择车辆或备车预设。"
-      onClick={() => { void widgetBridge.openShortcuts().catch(() => setNotice('请先安装 Apple 的「快捷指令」App。')); }} /></Section>}
-    {groups.map(group => <Section key={group.title} title={group.title}>{group.slots.filter(slot => !ios || slot !== 'prepare-2').map(slot => {
+    {groups.map(group => <Section key={group.title} title={group.title}>{group.slots.map(slot => {
       const car = cars.find(car => supportsSlot(slot, car.car) &&
         (prepareSlot(slot) ? car.presets.some(p => p.id === bindings[slot]) : car.id === bindings[slot]));
       const preset = car?.presets.find(p => p.id === bindings[slot]);
-      return <Row key={slot} title={slots[slot]} sub={ios ? undefined : car ? [car.title, preset?.title].filter(Boolean).join(' · ') : '选择绑定车辆'}
-        icon={prepareSlot(slot) ? 'spark' : slot === 'find' ? 'carHorn' : slot === 'lock-only' ? 'doorLock' : slot.startsWith('window-') ? 'sideWindowOpen' : quickClimatePreset(slot)?.[1] ?? 'climateFan'}
-        onClick={ios ? undefined : () => { setNotice(''); editSlot(slot); }} />;
+      return <Row key={slot} title={slots[slot]} sub={car ? [car.title, preset?.title].filter(Boolean).join(' · ') : '选择绑定车辆'}
+        icon={controlIcon(slot)} onClick={() => { setNotice(''); editSlot(slot); }} />;
     })}</Section>)}
-    {ios && supportsManualTrips() && <Section title="手机记录"><Row icon="route" title="开始记录行程和充电" /><Row icon="route" title="结束记录行程和充电" /></Section>}
-    <p className="tiny muted">{ios ? '快捷指令和控制中心' : '系统快捷设置磁贴'}使用绑定车辆的密码设置。可在「桌面卡片与快捷方式」为车辆开启「快捷方式免密码控车」。</p>
+    <p className="tiny muted">系统快捷设置磁贴使用绑定车辆的密码设置。可在「桌面卡片与快捷方式」为车辆开启「快捷方式免密码控车」。</p>
     {notice && <p role="status">{notice}</p>}
-    {!ios && validSlot(editing) && <Sheet title={slots[editing]} close={() => editSlot()} showClose>
+    {validSlot(editing) && <Sheet title={slots[editing]} close={() => editSlot()} showClose>
       {availableCars.length === 0 && <p>{cars.length ? '当前车辆没有车窗控制权限。' : '请先登录并添加车辆。'}</p>}
       {availableCars.map(car => prepareSlot(editing) ? <Section key={car.id} title={car.title}>
         {car.presets.length === 0 && <p>请先为这辆车创建备车预设。</p>}

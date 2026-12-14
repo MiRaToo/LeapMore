@@ -120,7 +120,7 @@ export async function haTripHistory(config: HAConfig, vin: string, from: number,
 
 export async function syncLedger(config: HAConfig, vin: string, signal: AbortSignal) {
   const [travel, charging] = await Promise.allSettled([
-    vehicleLedger<{ vin: string; trips: unknown; active: unknown }>(config, vin, 'trips/list', { days: config.days, limit: 500 }, signal),
+    vehicleLedger<{ vin: string; trips: unknown; active: unknown; can_end_trip?: boolean }>(config, vin, 'trips/list', { days: config.days, limit: 500 }, signal),
     haChargeSessions(config, vin, Math.min(30, config.days), signal),
   ]);
   signal.throwIfAborted();
@@ -140,18 +140,20 @@ export async function syncLedger(config: HAConfig, vin: string, signal: AbortSig
   if (tripsRead) await rememberRows(config, vin, 'trips', trips, signal, trips.length >= 500
     ? Math.min(...trips.map(row => row.startedAt)) : chargeWindowStart(config.days));
   if (tripsRead || chargesRead) await saveDataset(ledgerKey(config, vin), result);
-  return { ...result, tripsRead, chargesRead, activeTrip };
+  return { ...result, tripsRead, chargesRead, activeTrip,
+    canEndTrip: travel.status === 'fulfilled' && travel.value.can_end_trip === true };
 }
 
 export const ledgerKeys = (config: HAConfig, vin: string) => [savedLedgerKey(config, vin),
   ...[7, 30, 90].flatMap(days => [ledgerKey({ ...config, days }, vin), legacyLedgerKey({ ...config, days }, vin)])];
 
 export async function haTripTrack(config: HAConfig, vehicle: string, tripId: string, signal: AbortSignal, maxPoints = 20_000,
-  policy: 'refresh' | 'saved-first' | 'saved-only' = 'refresh') {
+  policy: 'refresh' | 'saved-first' | 'saved-only' = 'refresh', allowPreviewFallback = true) {
   const prefix = trackPrefix(config, vehicle) + JSON.stringify(tripId) + ':';
   const key = prefix + maxPoints;
   const saved = () => readDataset<TrackSample[]>(key);
-  const alternate = () => readDataset<TrackSample[]>(prefix + (maxPoints === 120 ? 20_000 : 120));
+  const alternate = () => maxPoints === 120 || allowPreviewFallback
+    ? readDataset<TrackSample[]>(prefix + (maxPoints === 120 ? 20_000 : 120)) : undefined;
   if (policy !== 'refresh') {
     const existing = await saved();
     if (existing) return existing;

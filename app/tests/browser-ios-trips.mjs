@@ -5,15 +5,17 @@ import { browser, wait } from './cdp.mjs';
 
 const url = process.env.LEAPMORE_DEMO_ORIGIN ?? 'http://127.0.0.1:5175/';
 function installFixture() {
-  const vehicle = { id: 'review-c10', vin: 'REVIEWVIN00000001', nickname: '我的 C10', model: 'C10', source: 'live' };
+  const vehicle = { id: 'review-c10', vin: 'REVIEWVIN00000001', nickname: '我的 C10', model: 'C10', source: 'live', carType: 'C10', seatLayout: 0, boundOwner: true,
+    abilities: ['6','12','21','30','32','42','43','50','60','88','89'], abilitySource: 'abilities' };
   const second = { ...vehicle, id:'review-b10', vin:'REVIEWVIN00000002', nickname:'家里的 B10', model:'B10' };
   const cars = [vehicle, second];
   const account = sessionStorage.getItem('trip-fixture-account') ?? crypto.randomUUID();
   sessionStorage.setItem('trip-fixture-account', account);
   const scope = JSON.stringify([account, vehicle.id, vehicle.vin]);
-  for (const [key, value] of Object.entries({ mode: 'cloud', activeVehicle: vehicle.id, ...(!sessionStorage.getItem('android') && {source:'phone'}), theme: 'light', recordListViews: { trips: 'simple', charges: 'simple' } })) {
+  for (const [key, value] of Object.entries({ mode: 'cloud', activeVehicle: vehicle.id, ...(!sessionStorage.getItem('android') && {source:'phone'}), theme: 'light', recordPeriod: 'week', recordListViews: { trips: 'simple', charges: 'simple' } })) {
     localStorage.setItem('leapmore.' + key, JSON.stringify(value));
   }
+  localStorage.setItem('leapmore.experimentalLiquidGlass', sessionStorage.getItem('android') ? 'true' : 'false');
   const creds = { account: { userId: account, token: 'fixture', expiresAt: Date.now() + 86400000 },
     car: { accessToken: 'fixture'.repeat(12), hkdfKeyHex: 'ab'.repeat(16), expiresAt: Date.now() + 86400000 },
     deviceId: 'fixture', vehicles: cars };
@@ -44,7 +46,7 @@ function installFixture() {
     Browser: ['addListener','removeListener','close'], LeapSettings: ['setEdgeBackEnabled'],
     LeapGlassNavigation: ['update','addListener','removeListener'] };
   window.webkit = { messageHandlers: { bridge: {} } };
-  if (sessionStorage.getItem('older-ios')) { delete methods.LeapTrip; delete methods.LeapGlassNavigation; }
+  if (sessionStorage.getItem('older-ios')) delete methods.LeapTrip;
   const listeners = new Map();
   if (sessionStorage.getItem('android')) {
     window.androidBridge = {};
@@ -55,6 +57,7 @@ function installFixture() {
   const emitNative = (event, payload) => {
     for (const listener of listeners.values()) if (listener.event === event) listener.cb(payload);
   };
+  window.openLauncher = action => emitNative('appUrlOpen', { url: 'com.leapmore.app://widget/launcher?action=' + action });
   window.glassNavigationUpdates = [];
   window.selectSystemTab = index => emitNative('systemTabSelected', { index });
   let shortcut;
@@ -77,6 +80,7 @@ function installFixture() {
     if (notify) emitNative('sample', {scope:sessionStorage.getItem('android-running'),report:androidReport});
   };
   window.androidForeground = () => emitNative('appStateChange', {isActive:true});
+  window.androidBack = () => emitNative('backButton', { canGoBack: true });
   window.androidTimeout = () => {
     emitNative('appStateChange', {isActive:false});
     const scope = sessionStorage.getItem('android-running');
@@ -139,12 +143,12 @@ function installFixture() {
       if (plugin === 'CapacitorHttp') {
         const path = new URL(opts.url).pathname;
         let data = [];
-        if (path.endsWith('/vehicle/list')) data = { bindcars: cars.map(c=>({carId:c.id,vin:c.vin,nickName:c.nickname,seriesName:c.model})) };
+        if (path.endsWith('/vehicle/list')) data = { bindcars: cars.map(c=>({carId:c.id,vin:c.vin,nickName:c.nickname,seriesName:c.model,carType:c.model,abilities:c.abilities})) };
         if (path.endsWith('/signal/info/query')) {
           const car = cars.find(c => c.vin === opts.headers.carvin) ?? vehicle;
           count(v => v.web[car.id] = (v.web[car.id] ?? 0) + 1);
           if (window.holdTripQuery) await new Promise(resolve => { window.releaseTripQuery = () => { window.holdTripQuery = false; resolve(); }; });
-          data = {vin:car.vin,signalMap:{sts:Date.now(),1010:0,100003:car === second ? 34 : 65}};
+          data = {vin:car.vin,signalMap:{sts:Date.now(),1010:0,644:0,865:0,645:0,866:0,100003:car === second ? 34 : 65}};
           if (window.androidOdometer) Object.assign(data.signalMap, {1318:window.androidOdometer,1010:1,1319:45});
         }
         return {status:200, data:{code:0,data}};
@@ -226,37 +230,63 @@ async function capture(name) {
   await writeFile(join(process.env.LEAP_TRIP_SCREENSHOTS, name+'.png'),Buffer.from(data,'base64'));
 }
 const touch = (type, point) => b.send('Input.dispatchTouchEvent', { type, touchPoints: point ? [point] : [] });
+async function revealFixtureRecord() {
+  // The iOS history starts 18 minutes ago, the restored Android snapshot 29 minutes ago.
+  await until('!!document.querySelector(".record-day, .record-period-empty, .record-month")');
+  if (await b.run('!!document.querySelector(".record-period-empty")')) {
+    await b.click('.record-range-toggle');
+    await b.click('.range-menu button:last-child');
+    await until('!!document.querySelector(".record-month")');
+  }
+  if (await b.run('!!document.querySelector(".record-month")')) {
+    if (!await b.run('!!document.querySelector(".record-day")')) await b.click('.record-month > button');
+    if (!await b.run('document.querySelector(".record-day").open')) await b.click('.record-day summary');
+  }
+}
 async function dragFromTitle(distance) {
-  const y = await b.run(`(() => { const title = document.querySelector('.appbar .title').getBoundingClientRect(); return title.top + title.height / 2; })()`);
+  const y = await b.run(`(() => { const title = document.querySelector('.settings-title, .appbar .title').getBoundingClientRect(); return title.top + title.height / 2; })()`);
   await touch('touchStart', { x: 132, y });
   for (const fraction of [.25, .5, .75, 1]) await touch('touchMove', { x: 132 + distance * fraction, y });
 }
 try {
   await b.send('Page.addScriptToEvaluateOnNewDocument',{source:'('+ installFixture.toString() +')()'});
   await b.navigate(url+'#/records');
-  await phase('idle'); await until('document.body.innerText.includes("10.4 km")');
+  await phase('idle'); await revealFixtureRecord(); await until('document.body.innerText.includes("10.4 km")');
   assert.ok(await b.run('document.querySelector(".manual-trip").getBoundingClientRect().height <= 72'), '待记录控件应保持紧凑');
   assert.ok(await b.run('document.querySelector(".manual-trip button").getBoundingClientRect().height >= 44'), '缩小记录卡后仍应保留按钮的触控区域');
   await capture('trip-idle');
   const route = async path => { await b.run('location.hash=' + JSON.stringify(path)); };
   await route('/home'); await until(`!!document.querySelector('.hero-tools button[aria-label="刷新"]:not(:disabled)')`);
-  assert.equal(await b.run('!!document.querySelector(".tabbar.nav-glass")'), false, 'The iOS native shell uses the shared navigation by default');
-  assert.deepEqual(await b.run('window.glassNavigationUpdates'), [], 'The default navigation does not call the native glass plugin');
   assert.equal(await b.run('!!document.querySelector("[data-gesture-diagnostics]")'), false, 'The temporary gesture overlay is no longer installed');
-  await route('/mine/experiments');
-  await b.click('[aria-label="液态玻璃底栏"]');
-  await route('/home');
-  await until('!!document.querySelector(".tabbar[data-native-glass]")');
+  await until('!document.querySelector(".tabbar") && window.glassNavigationUpdates.at(-1)?.visible === true');
   const nativeIcons = await b.run('window.glassNavigationUpdates.find(update => update.visible && update.systemTabBar)?.iconMasks');
   assert.equal(new Set(nativeIcons).size, 4, 'The system tab bar receives a distinct original icon for each tab');
   assert.ok(nativeIcons.every(icon => icon.startsWith('iVBORw0KGgo')), 'The original icons are encoded as PNG masks');
+  for (const trigger of ['[aria-label=空调预设]', '.hero-actions [aria-label^=车窗]']) {
+    const count = await b.run('window.glassNavigationUpdates.length');
+    await until('!!document.querySelector(' + JSON.stringify(trigger + ':not(:disabled)') + ')');
+    await b.click(trigger);
+    await until('!!document.querySelector("dialog[open].anchored-dialog") && window.glassNavigationUpdates.at(-1)?.blocked === true');
+    assert.equal(await b.run('!!document.querySelector(".tabbar")'), false);
+    await b.run('window.selectSystemTab(1)');
+    assert.equal(await b.run('location.hash'), '#/home');
+    await b.click('dialog.anchored-dialog');
+    await until('!document.querySelector("dialog[open]") && window.glassNavigationUpdates.at(-1)?.blocked === false');
+    assert.ok(await b.run('window.glassNavigationUpdates.slice(' + count + ').every(update => update.visible && update.systemTabBar)'));
+  }
+  await b.click('[aria-label=座椅与加热]');
+  await until('!!document.querySelector("dialog[open]") && window.glassNavigationUpdates.at(-1)?.visible === false');
+  assert.equal(await b.run('!!document.querySelector(".tabbar")'), false);
+  await b.click('dialog[open] [aria-label=关闭]');
+  await until('!document.querySelector("dialog[open]") && window.glassNavigationUpdates.at(-1)?.visible === true');
   await b.run('window.selectSystemTab(1)');
   await until('location.hash === "#/records"');
   await b.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-transparency', value: 'reduce' }] });
-  await until('!!document.querySelector(".tabbar:not([data-native-glass])") && window.glassNavigationUpdates.at(-1)?.visible === false');
-  assert.equal(await b.run('getComputedStyle(document.querySelector(".tabbar")).backdropFilter'), 'none', 'Reduced transparency disables the glass blur');
+  await until('!document.querySelector(".tabbar") && window.glassNavigationUpdates.at(-1)?.selected === 1');
+  assert.ok(await b.run('window.glassNavigationUpdates.at(-1).systemTabBar'), 'UIKit handles reduced transparency');
   await route('/mine/experiments');
-  await b.click('[aria-label="液态玻璃底栏"]');
+  await until('!!document.querySelector("[role=switch][aria-label=自动签到]")');
+  assert.equal(await b.run('!!document.querySelector("[aria-label=液态玻璃底栏]")'), false, 'iOS no longer exposes a glass experiment switch');
   await b.send('Emulation.setEmulatedMedia', { features: [] });
   await route('/home');
   const edge = (edgePhase, distance = 0) => b.run(`window.dispatchEvent(Object.assign(new Event('leapmore:edgeback'), ${JSON.stringify({ edgePhase, distance })}))`);
@@ -264,15 +294,37 @@ try {
   await until('window.edgeBackEnabled === false');
   await edgeBack();
   assert.equal(await b.run('location.hash'), '#/home', 'Edge back ignores hidden return links');
-  for (const tab of ['/records', '/energy', '/mine']) {
-    await b.click(`.tabbar [aria-label="${{ '/records': '记录', '/energy': '统计', '/mine': '我的' }[tab]}"]`);
+  for (const [tab, index] of [['/records', 1], ['/energy', 2], ['/mine', 3]]) {
+    await until('!document.querySelector(".tabbar") && window.glassNavigationUpdates.at(-1)?.visible === true');
+    await b.run('window.selectSystemTab(' + index + ')');
     await until(`location.hash === ${JSON.stringify('#' + tab)}`);
     await until('window.edgeBackEnabled === false');
     assert.equal(await b.run(`Array.from(document.querySelectorAll('a[aria-label="返回"]')).some(a => a.getClientRects().length > 0)`), false, 'Root tabs have no page back button');
   }
   await until(`!!document.querySelector('a[href="#/mine/appearance"]')`);
-  await b.click('a[href="#/mine/appearance"]');
+  await b.run(`(() => {
+    window.appearanceEntered = false;
+    const observer = new MutationObserver(() => {
+      if (document.querySelector('.page-entering > .app-view')) {
+        window.appearanceEntered = true;
+        observer.disconnect();
+      }
+    });
+    observer.observe(document.querySelector('.app-screen'), { attributes:true, attributeFilter:['class'] });
+    document.querySelector('a[href="#/mine/appearance"]').click();
+  })()`);
   await until('!!document.querySelector(".swipe-back-enabled") && location.hash === "#/mine/appearance"');
+  await until('window.appearanceEntered');
+  await until('!document.querySelector(".page-entering")');
+  const edgeY = await b.run('document.querySelector(".settings-title, .appbar .title").getBoundingClientRect().top + 8');
+  await touch('touchStart', { x: 5, y: edgeY });
+  for (const x of [25, 65, 140]) await touch('touchMove', { x, y: edgeY });
+  await until('!!document.querySelector(".swipe-back-previewing > .swipe-back-snapshot")');
+  assert.match(await b.run('document.querySelector(".swipe-back-snapshot").style.transform'), /translateX\(-/);
+  await touch('touchMove', { x: 96, y: edgeY });
+  await touch('touchEnd');
+  await until('!document.querySelector(".swipe-back-snapshot")');
+  assert.equal(await b.run('location.hash'), '#/mine/appearance', 'Pulling back after a long edge drag cancels the swipe');
   await dragFromTitle(60);
   await until(`document.querySelector('.swipe-back-snapshot .appbar .title')?.textContent === '我的'`);
   assert.match(await b.run(`document.querySelector('.swipe-back-previewing > .app-view').style.transform`), /translateX\([1-9]/, 'Appearance preview follows the finger before navigation');
@@ -289,13 +341,13 @@ try {
   await until('location.hash === "#/mine" && !document.querySelector(".swipe-back-snapshot")');
   await until(`!!document.querySelector('a[href="#/mine/experiments"]')`);
   await b.click('a[href="#/mine/experiments"]');
-  await until('location.hash === "#/mine/experiments" && document.querySelector(".appbar .title")?.textContent === "实验功能"');
+  await until('location.hash === "#/mine/experiments" && document.querySelector(".settings-title")?.textContent === "实验功能"');
   await dragFromTitle(145);
   assert.equal(await b.run('!!document.querySelector(".swipe-back-snapshot .settings-page")'), true, 'A secondary page outside the pilot previews its actual back destination');
   await touch('touchEnd');
   await until('location.hash === "#/mine" && !document.querySelector(".swipe-back-snapshot")');
   await b.click('a[href="#/mine/experiments"]');
-  await until('document.querySelector(".appbar .title")?.textContent === "实验功能" && window.edgeBackEnabled === true');
+  await until('document.querySelector(".settings-title")?.textContent === "实验功能" && window.edgeBackEnabled === true');
   await edge('began', 12);
   await edge('moved', 96);
   assert.equal(await b.run(`document.querySelector('.swipe-back-previewing > .app-view')?.style.transform`), 'translateX(96px)', 'Native left-edge progress drives the same preview without changing route');
@@ -372,6 +424,7 @@ try {
   const stamp = await b.run('document.querySelector(".manual-trip time").dateTime');
   await route('/records?tab=charges'); await phase('recording');
   await until('document.body.innerText.includes("7.2 kW")');
+  await revealFixtureRecord();
   await capture('charging-history-recording');
   const chargeEntry = 'a.trip-row[href^="#/charges/"]';
   await until(`!!document.querySelector('${chargeEntry}')`);
@@ -409,6 +462,10 @@ try {
   assert.match(await b.run('document.querySelector(".manual-trip time").innerText'),/\d{2}:\d{2}:\d{2}/);
   await until("document.querySelector('.manual-trip-metrics')?.innerText.includes('0.7 km')");
   await capture('trip-recording');
+  await b.click('.manual-trip .trip-end-action');
+  await until('document.querySelector(".app-toast")?.innerText.includes("后台继续记录")');
+  await phase('recording');
+  await until('!document.querySelector(".manual-trip .trip-end-action")');
   await b.run('interruptTripFixture()'); await phase('interrupted');
   const timestamp = await b.run('document.querySelector(".manual-trip time").dateTime');
   await until('document.querySelector(".manual-trip-note")?.textContent.includes("中断")');
@@ -423,7 +480,7 @@ try {
   };
   const starts = await b.run('tripCounts().start');
   await selectSource('关闭记录');
-  await route('/records'); await until('document.body.innerText.includes("10.4 km")');
+  await route('/records'); await revealFixtureRecord(); await until('document.body.innerText.includes("10.4 km")');
   assert.equal(await b.run('!!document.querySelector(".manual-trip,.recording")'), false);
   await b.run('requestRecordingShortcut(0, true)'); await until('window.shortcutResult?.includes("启用手机记录")');
   await selectSource('手机记录');
@@ -451,11 +508,164 @@ try {
   await b.run('requestRecordingShortcut(0, false)'); await until('window.shortcutResult === "ok"');
   await b.run("sessionStorage.setItem('older-ios','1')"); await b.reload();
   await until('!!document.querySelector(".period-summary")'); assert.equal(await b.run('!!document.querySelector(".manual-trip")'),false);
+  await until('window.glassNavigationUpdates.at(-1)?.systemTabBar === true && !document.querySelector(".tabbar")');
+  await route('/mine/appearance');
+  await until('!!document.querySelector(".theme-page")');
+  assert.equal(await b.run('!!document.querySelector("[aria-label=底栏样式]")'), false);
   await route('/charging'); await until('!!document.querySelector(".charging-status")');
   assert.equal(await b.run('!!document.querySelector(".manual-trip")'),false);
   await route('/records?tab=charges'); await until('!!document.querySelector(".period-summary")');
   assert.equal(await b.run('!!document.querySelector(".manual-trip")'),false);
-  await b.run("sessionStorage.removeItem('older-ios');sessionStorage.setItem('android','1');localStorage.removeItem('leapmore.source');localStorage.removeItem('leapmore.chosePhoneRecording')"); await b.reload();
+  await b.run("sessionStorage.removeItem('older-ios');sessionStorage.setItem('android','1');localStorage.removeItem('leapmore.source');localStorage.removeItem('leapmore.chosePhoneRecording');localStorage.removeItem('leapmore.androidGlassNavigation')"); await b.reload();
+  await until('!!document.querySelector(".period-summary")');
+  await route('/vehicles');
+  await until('!!document.querySelector(".vcard.selected")');
+  const selectionHistoryLength = await b.run('history.length');
+  await b.run('[...document.querySelectorAll("button")].find(button => button.textContent === "进入车辆").click()');
+  await until('!!document.querySelector(".vehicle-energy-sheet") || location.hash === "#/home"');
+  if (await b.run('!!document.querySelector(".vehicle-energy-sheet")')) {
+    await b.run('[...document.querySelectorAll(".vehicle-energy-sheet button")].find(button => button.textContent === "稍后设置").click()');
+  }
+  await until('location.hash === "#/home" && !!document.querySelector(".tabbar")');
+  assert.equal(await b.run('history.length'), selectionHistoryLength, 'Entering a vehicle replaces the selection page');
+  const checkLite = async () => {
+    await until('!!document.querySelector(".tabbar:not(.nav-glass)")');
+    assert.equal(await b.run('getComputedStyle(document.querySelector(".tabbar")).backdropFilter'), 'none');
+    assert.equal(await b.run('!!document.querySelector(".tabbar .glass-filter-defs, .tabbar[data-edge-refraction]")'), false);
+  };
+  await checkLite();
+  const liteTabs = await b.run(`Array.from(document.querySelectorAll('.tabbar button'), button => {
+    const r = button.getBoundingClientRect(); return {x:r.left + r.width / 2, y:r.top + r.height / 2};
+  })`);
+  await touch('touchStart', liteTabs[0]);
+  await touch('touchMove', liteTabs[1]);
+  await until('!!document.querySelector(".tabbar[data-dragging] [aria-label=记录][data-highlighted=true]")');
+  await touch('touchEnd');
+  await until('location.hash === "#/records"');
+  await checkLite();
+  await b.click('.tabbar [aria-label=我的]');
+  await until(`location.hash === "#/mine" && !!document.querySelector('a[href="#/mine/appearance"]')`);
+  await b.click('a[href="#/mine/appearance"]');
+  await until('!!document.querySelector("[aria-label=底栏样式] button:first-child[aria-pressed=true]")');
+  await b.click('[aria-label=底栏样式] button:last-child');
+  await until('localStorage.getItem("leapmore.androidGlassNavigation") === "true"');
+  await route('/home');
+  await b.reload();
+  await until('!!document.querySelector(".tabbar.nav-glass")');
+  await until('!!document.querySelector(".tabbar[data-edge-refraction]")');
+  assert.equal(await b.run('document.querySelectorAll(".tabbar feDisplacementMap").length'), 1);
+  assert.match(await b.run('getComputedStyle(document.querySelector(".tabbar")).backdropFilter'), /^url\(.*#glass-edge-.*\)$/);
+  // On Android a zero-size SVG can shift the entire backdrop, even when the
+  // filter URL resolves. Check the viewport and the actual texture on resize.
+  const checkRim = async () => {
+    await until(`(() => {
+      const bar = document.querySelector('.tabbar'), svg = bar.querySelector('.glass-filter-defs');
+      return svg.clientWidth === bar.offsetWidth && svg.clientHeight === bar.offsetHeight;
+    })()`);
+    const [center, left, right, top, bottom, nearLeft, nearRight] = await b.run(`(async () => {
+      const map = new Image();
+      map.src = document.querySelector('.tabbar feImage').getAttribute('href');
+      await map.decode();
+      const canvas = document.createElement('canvas');
+      const w = canvas.width = map.naturalWidth, h = canvas.height = map.naturalHeight;
+      const ctx = canvas.getContext('2d');
+      ctx.drawImage(map, 0, 0);
+      return [[w/2,h/2],[2,h/2],[w-3,h/2],[w/2,2],[w/2,h-3],[w/4,2],[3*w/4,2]]
+        .map(([x,y])=>Array.from(ctx.getImageData(x,y,1,1).data));
+    })()`);
+    assert.ok(Math.abs(center[0]-128)<=1 && Math.abs(center[1]-128)<=1);
+    assert.ok(left[0] > 165 && right[0] < 91 && top[1] > 165 && bottom[1] < 91);
+    assert.ok(nearLeft[0] > 140 && nearRight[0] < 116, 'The long edge bends towards the centre');
+  };
+  await checkRim();
+  for (const width of [340, 390]) {
+    await b.send('Emulation.setDeviceMetricsOverride', { width, height: 844, deviceScaleFactor: 1, mobile: true });
+    await checkRim();
+  }
+  const centers = await b.run(`Array.from(document.querySelectorAll('.tabbar button'), button => {
+    const r = button.getBoundingClientRect(); return {x:r.left + r.width / 2, y:r.top + r.height / 2};
+  })`);
+  const lensAtRest = `!document.querySelector('.tabbar:is([data-dragging],[data-lens-travel])') &&
+    !document.querySelector('.tab-indicator').getAnimations().some(animation => animation.transitionProperty === 'translate') &&
+    getComputedStyle(document.querySelector('.tab-indicator'),'::before').opacity === '0'`;
+  await b.run(`(() => {
+    const bar = document.querySelector('.tabbar'), lens = bar.querySelector('.tab-indicator');
+    window.lensSamples = [];
+    bar.addEventListener('transitionrun', e => {
+      if (e.target !== lens || e.propertyName !== 'opacity' || e.pseudoElement !== '::before') return;
+      const glass = getComputedStyle(lens, '::before'), tint = getComputedStyle(lens, '::after');
+      function measure() {
+        const zoom = +glass.opacity;
+        if (zoom > 0 && zoom < 1)
+          window.lensSamples.push([bar.hasAttribute('data-dragging'), zoom, +tint.opacity, glass.scale, tint.scale]);
+        if (lens.getAnimations({subtree:true}).some(t => t.transitionProperty === 'opacity')) requestAnimationFrame(measure);
+      }
+      measure();
+    });
+  })()`);
+  await touch('touchStart', centers[0]);
+  await until(`parseFloat(getComputedStyle(document.querySelector('.tab-indicator'),'::before').scale) > 1.1`);
+  await touch('touchMove', centers[2]);
+  await until(`parseFloat(getComputedStyle(document.querySelector('.tabbar [aria-label="统计"]')).scale) > 1.1`);
+  assert.equal(await b.run('document.querySelector(".tabbar [aria-current]").ariaLabel'), '车辆');
+  assert.equal(await b.run('getComputedStyle(document.querySelector(".tab-indicator"),"::before").backdropFilter'), 'none',
+    'Android zooms a single set of glyphs. Nested SVG backdrops can double the text.');
+  await touch('touchCancel');
+  await until(lensAtRest);
+  assert.equal(await b.run('location.hash'), '#/home');
+  const samples = await b.run('window.lensSamples');
+  for (const held of [true, false]) {
+    assert.ok(samples.some(([pressed]) => pressed === held), 'The lens interpolates on both press and release');
+  }
+  for (const [, glass, tint, glassScale, tintScale] of samples) {
+    assert.ok(Math.abs(glass + tint - 1) < .001, 'Tint stays visible until the lens takes over');
+    assert.equal(glassScale, tintScale);
+  }
+  await touch('touchStart', centers[2]);
+  await until('!!document.querySelector(".tabbar[data-lens-held][data-lens-travel]")');
+  await touch('touchCancel');
+  await until(lensAtRest);
+  assert.equal(await b.run('location.hash'), '#/home');
+  await b.run(`document.querySelector('.tabbar').addEventListener('transitionrun', event => {
+    if (event.propertyName === 'translate') window.sawLensTravel = !!document.querySelector('.tabbar[data-lens-travel]');
+  });`);
+  await b.click('.tabbar [aria-label="记录"]');
+  await until('location.hash === "#/records" && window.sawLensTravel === true');
+  await until(lensAtRest);
+  await b.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
+  await b.click('.tabbar [aria-label="车辆"]');
+  await until('location.hash === "#/home"');
+  assert.equal(await b.run('getComputedStyle(document.querySelector(".tab-indicator")).transitionDuration'), '0s');
+  await b.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-transparency', value: 'reduce' }] });
+  await until('!document.querySelector(".tabbar[data-edge-refraction]")');
+  assert.equal(await b.run('getComputedStyle(document.querySelector(".tabbar")).backdropFilter'), 'none');
+  await b.send('Emulation.setEmulatedMedia', { features: [] });
+  await until('!!document.querySelector(".tabbar[data-edge-refraction]")');
+  await b.run('window.climateRequest = "climate&request=" + crypto.randomUUID(); window.openLauncher(window.climateRequest)');
+  await until('location.hash === "#/climate" && !document.querySelector("dialog[open]")');
+  await b.run('window.openLauncher("walk")');
+  await until('location.hash === "#/location" && !!document.querySelector(".location-page") && !history.state?.usr?.walkToCar');
+  await b.run('window.openLauncher("lock")');
+  assert.equal(await b.run('location.hash'), '#/location', 'The launcher does not expose a two-way lock toggle');
+  await b.run('window.openLauncher(window.climateRequest)');
+  await wait(120);
+  assert.equal(await b.run('location.hash'), '#/location', 'A retained iOS launch request is consumed only once');
+  await route('/mine/experiments');
+  await until('!!document.querySelector("[role=switch][aria-label=自动签到]")');
+  assert.equal(await b.run('!!document.querySelector("[aria-label=液态玻璃底栏]")'), false, 'Android no longer exposes a glass experiment switch');
+  await route('/home');
+  await until('!!document.querySelector(".tabbar")');
+  await b.click('.tabbar [aria-label="记录"]');
+  await until('location.hash === "#/records"');
+  await b.click('[aria-label="记录设置"]');
+  await until('location.hash === "#/records-source"');
+  await b.run('androidBack()');
+  await until('location.hash === "#/records"');
+  await b.run('androidBack()');
+  await until('location.hash === "#/home"');
+  await b.run('androidBack()');
+  assert.equal(await b.run('location.hash'), '#/home', 'Android back stops at the vehicle home tab');
+  await route('/records?tab=charges');
   await until('!!document.querySelector(".period-summary")');
   assert.equal(await b.run("sessionStorage.getItem('android-starts')"), null);
   // Older releases wrote their hybrid default even before the first source selection.
@@ -536,7 +746,8 @@ try {
     await saveDataset('cloud-frames:' + sessionStorage.getItem('trip-fixture-account') + ':review-c10', frames);
   })()`);
   await route('/records?tab=trips'); await b.reload();
-  await until('document.querySelector(".record-total")?.textContent === "1 段 · 14.0 km"');
+  await revealFixtureRecord();
+  await until('[...document.querySelectorAll(".record-summary-top .record-reading")].slice(0,2).map(x=>x.textContent).join("/") === "14.0 km/1 段"');
   assert.equal(await b.run('document.querySelectorAll(".trip-row").length'), 1);
   await b.click('.trip-row');
   await until('document.querySelector(".trip-info")?.innerText.includes("14.0")');
@@ -544,7 +755,8 @@ try {
   await selectSource('关闭记录');
   await until('!sessionStorage.getItem("android-running")');
   await route('/records'); await b.reload();
-  await until('document.querySelector(".record-total")?.textContent === "1 段 · 14.0 km"');
+  await revealFixtureRecord();
+  await until('[...document.querySelectorAll(".record-summary-top .record-reading")].slice(0,2).map(x=>x.textContent).join("/") === "14.0 km/1 段"');
   assert.equal(await b.run('!!document.querySelector(".recording,.manual-trip")'), false);
   assert.equal(await b.run('!!document.querySelector(".record-range-toggle")'), true);
   await b.click('.trip-row'); await until('document.querySelector(".trip-info")?.innerText.includes("14.0")');

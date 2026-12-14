@@ -158,22 +158,42 @@ export function useCloudRecords(key: string, vehicle: string, client: LiveVehicl
   const frames = readable && saved?.key === frameKey ? saved.frames : empty;
   const localCharges = useMemo(() => sampledCharges(frames, settings.capacityKwh, Date.now()),
     [frames, settings.capacityKwh, observedAt]);
-  const latestFrame = frames.at(-1);
-  const tripFrame = useMemo(() => {
-    if (!manualTrips) return frames.at(-1);
-    for (let i = frames.length - 1; i >= 0; i--) if (!frames[i].chargeOnly) return frames[i];
+  const { latestFrame, tripFrame } = useMemo(() => {
+    let latestFrame: Frame | undefined;
+    for (let i = frames.length - 1; i >= 0; i--) {
+      const frame = frames[i];
+      if (frame.tripBoundary === 'manual') continue;
+      latestFrame ??= frame;
+      if (!manualTrips || !frame.chargeOnly) return { latestFrame, tripFrame: frame };
+    }
+    return { latestFrame, tripFrame: undefined };
   }, [frames, manualTrips]);
-  const trips = useMemo(() => deriveTrips(frames, 'live', settings.capacityKwh, Date.now()), [frames, settings.capacityKwh, observedAt]);
+  const [tripClock, setTripClock] = useState(0);
+  const trips = useMemo(() => deriveTrips(frames, 'live', settings.capacityKwh, Date.now()), [frames, settings.capacityKwh, tripClock]);
   const completedTrips = useMemo(() => trips.filter(record => record.endedAt !== null), [trips]);
   const liveTripFrame = tripFrame && Date.now() - tripFrame.at <= 90_000 ? tripFrame : undefined;
   const liveFrame = latestFrame && Date.now() - latestFrame.at <= 90_000 ? latestFrame : undefined;
   const trip = trips[0];
+  const expiresAt = trip?.expiresAt;
+  useEffect(() => {
+    if (expiresAt === undefined) return;
+    const check = () => { if (Date.now() >= expiresAt) setTripClock(Date.now()); };
+    const timer = setTimeout(check, Math.max(0, expiresAt - Date.now()));
+    document.addEventListener('visibilitychange', check);
+    return () => { clearTimeout(timer); document.removeEventListener('visibilitychange', check); };
+  }, [expiresAt]);
   const activeTrip = recording && tripFrame && trip?.endedAt === null ? {
     id: trip.id,
     record: { ...trip, durationMin: (tripFrame.at - trip.startedAt) / 60_000 },
     speedKmh: numberOf(liveTripFrame?.data.speed),
     distanceKm: trip.distanceKm ?? (trip.startedAt === tripFrame.at && numberOf(tripFrame.data.odometer) !== null ? 0 : null),
   } : null;
+  async function endTrip(id: string) {
+    if (!tripFrame || !activeTrip || activeTrip.id !== id) return false;
+    await importFrames([{ at: Math.max(Date.now(), tripFrame.at + 1), data: {}, changed: [],
+      tripBoundary: 'manual', tripStartedAt: activeTrip.record.startedAt }]);
+    return true;
+  }
   const session = localCharges.at(-1);
   const activeCharge = recording && liveFrame?.data.charge === 'charging' && session?.active ? {
     id: session.id,
@@ -205,7 +225,8 @@ export function useCloudRecords(key: string, vehicle: string, client: LiveVehicl
       if (scope.current === frameKey) setSaved({ key: frameKey, frames: empty });
     } finally { if (scope.current === frameKey) blocked.current = false; }
   }
-  return { trips: completedTrips, charges: rows, frames, activeTrip, activeCharge, loading: readable && (cachedCharges.isLoading || charges.isFetching),
+  return { trips: completedTrips, charges: rows, frames, activeTrip, activeCharge, endTrip, loading: readable && (cachedCharges.isLoading || charges.isFetching),
+    awaitingOfficialCharges: readable && !!client && charges.isPending && !charges.isPaused,
     restoringFrames: readable && saved?.key !== frameKey && !issue && !blocked.current,
     error: charges.error, issue: writeIssue || issue, clear, importFrames, loadCharges, refreshCharges: refetch };
 }

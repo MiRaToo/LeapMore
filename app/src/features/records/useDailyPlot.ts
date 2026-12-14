@@ -2,12 +2,12 @@ import { useEffect, useRef, useState } from 'react';
 import type { KeyboardEvent } from 'react';
 import { usePlotScrub } from './usePlotScrub';
 
-export function useDailyPlot(rows: { day: string }[], width: number, left: number, right: number, active: boolean) {
+export function useDailyPlot(rows: { day: string }[], width: number, left: number, right: number, active: boolean, initialIndex = rows.length - 1) {
   const [day, setDay] = useState<string | null>(null);
   const [guide, setGuide] = useState(false);
   const plot = useRef<HTMLDivElement>(null);
   const selected = rows.findIndex(row => row.day === day);
-  const index = selected >= 0 ? selected : rows.length - 1;
+  const index = selected >= 0 ? selected : initialIndex;
   const spacing = (right - left) / Math.max(1, rows.length);
   const x = (i: number) => left + (i + .5) * spacing;
 

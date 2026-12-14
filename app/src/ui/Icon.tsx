@@ -1,34 +1,60 @@
-const tailgateSide = '<path d="M2 16v-2a2 2 0 0 1 1.4-1.9L6.5 11l2.3-3.3A2 2 0 0 1 10.5 7h5.8M2 16h2.5m3.8 0h7.4m3.8 0H22v-2.5M6.5 11h8.2"/><circle cx="6.4" cy="16.1" r="1.9"/><circle cx="17.6" cy="16.1" r="1.9"/>';
-const sideWindowFrame = '<path d="M4 14 9.5 6h9a1.5 1.5 0 0 1 1.5 1.5v9a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 16.5V14Z"/>';
+import { memo } from 'react';
+
+const tailgateRear = '<path d="M3.5 6.8h8.6c4 2.2 8.4 5.4 8.4 8.1q0 1.4-1.5 1.4h-4.4M3.5 16.3h5.9"/><path d="M9.4 16.3a2.6 2.6 0 1 0 5.2 0 2.6 2.6 0 1 0 -5.2 0Z"/>';
+const sideWindowOutline = 'M4 13.7 8.8 6.5h9.7A1.5 1.5 0 0 1 20 8v8a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 16Z';
+const sideWindowFrame = `<path d="${sideWindowOutline}"/>`;
+const roofShadeFrame = '<rect x="5.5" y="3.5" width="13" height="17" rx="3.5"/>';
 const mirrorOutline = '<path d="M3 15V9.5c0-2.5 2-4 4.5-4h4.3c3.4 0 6 2.4 6 5.4v2.3c0 1.8-1.5 3.3-3.3 3.3H6c-1.7 0-3-1-3-1.5Z"/><path d="m17.5 14 3 2.1v2.4h-3L14 16.5"/>';
-const fanBlades = '<circle cx="12" cy="12" r="2.2"/><path d="M10.2 10.8C7.8 7.4 8.9 3.7 12.7 3.7c3 0 3.3 3.9.9 6.6M14.1 11.3c4.3-.4 7 2.4 5.1 5.6-1.5 2.6-5 .9-6.2-2.5M11.6 14.2c-1.8 3.8-5.7 4.8-7.5 1.6-1.5-2.6 1.8-4.9 5.4-4.2"/>';
+const fanBlades = [
+  '<path d="M11.4 10.3C10.65 9.95 9.9 9.1 9.35 8.35C8.25 6.85 7.85 5.05 8.9 3.8C10 2.5 12.8 2.6 14.7 3.5C15.5 3.9 15.7 4.8 14.9 5.4C13.7 6.3 12.6 7.2 12.45 8.55Q12.32 9.65 11.4 10.3Z"/>',
+  '<path d="M13.77 12.33C14.45 11.86 15.56 11.63 16.49 11.53C18.34 11.33 20.09 11.88 20.65 13.42C21.23 15.02 19.74 17.39 18.01 18.59C17.26 19.08 16.39 18.8 16.27 17.81C16.09 16.32 15.86 14.92 14.76 14.11Q13.88 13.45 13.77 12.33Z"/>',
+  '<path d="M10.83 13.37C10.9 14.19 10.54 15.27 10.16 16.12C9.41 17.82 8.06 19.07 6.45 18.78C4.77 18.48 3.46 16.01 3.29 13.91C3.24 13.02 3.91 12.4 4.83 12.79C6.21 13.38 7.54 13.88 8.79 13.34Q9.8 12.9 10.83 13.37Z"/>',
+].join('');
 const wheelSpokes = '<path d="M3.7 11.3c2.6-.9 5.4-1.4 8.3-1.4s5.7.5 8.3 1.4M5 13.2l3.6 1.5c1.2.5 1.9 1.4 2.1 2.7l.4 2.8m7.9-7-3.6 1.5c-1.2.5-1.9 1.4-2.1 2.7l-.4 2.8"/>';
 const icons = {
+    more: '<path d="M4.5 12h.01M12 12h.01M19.5 12h.01" stroke-width="3.5"/>',
+    cache: '<path d="m12 2 9 5v10l-9 5-9-5V7l9-5ZM3 7l9 5 9-5m-9 5v10M7.5 4.5l9 5"/>',
+    donut: '<path d="M12 3a9 9 0 1 0 9 9h-5a4 4 0 1 1-4-4V3Zm3 .5V9h5.5A9 9 0 0 0 15 3.5Z"/>',
+    statsEdit: '<path d="M3.5 6.5h6m-6 5h4m-4 5h3M12 17l7-7a1.8 1.8 0 0 1 2.5 2.5l-7 7-3.6 1.1Z"/>',
+    barChart: '<path d="M5 19V9m7 10V4m7 15v-7" stroke-width="2"/>',
+    lineChart: '<path d="m3 17 6-7 5 4 7-9" stroke-width="2"/>',
+    listView: '<path d="M8 6h12M8 12h12M8 18h12"/><path d="M4 6h.02M4 12h.02M4 18h.02" stroke-width="2.5"/>',
+    thumbView: '<rect x="3" y="4" width="6" height="6" rx="1"/><rect x="3" y="14" width="6" height="6" rx="1"/><path d="M13 5.5h8M13 8.5h5M13 15.5h8M13 18.5h5"/>',
+    cardView: '<rect x="3" y="3.5" width="18" height="17" rx="3"/><path d="M3.5 13.5h17M7 17h5"/>',
+    periodFilter: '<path d="M3 6h5m5 0h8M3 18h8m5 0h5"/><circle cx="10.5" cy="6" r="2.5"/><circle cx="13.5" cy="18" r="2.5"/>',
+    carFill: '<path fill="currentColor" stroke="none" fill-rule="evenodd" d="M1.7 14.2c0-1.7.7-2.9 2-4.55l1.8-4.7a2.95 2.95 0 0 1 2.9-1.8h7.2c1.3 0 2.35.6 2.9 1.8l1.8 4.7c1.3 1.65 2 2.85 2 4.55v4.7a1.65 1.65 0 0 1-1.65 1.65h-1.2a1.4 1.4 0 0 1-1.4-1.4v-.8H5.95v.8a1.4 1.4 0 0 1-1.4 1.4h-1.2A1.65 1.65 0 0 1 1.7 18.9ZM6 9.25h12L16.8 6a1.25 1.25 0 0 0-1.3-.85h-7c-.7 0-1.1.3-1.3.85ZM5 13.5q0-.8 1-.7l2.55.5q.8.2.8 1a.8.8 0 0 1-.9.85L6 15q-1-.1-1-1.5Zm14 0q0-.8-1-.7l-2.55.5q-.8.2-.8 1a.8.8 0 0 0 .9.85L18 15q1-.1 1-1.5Z"/>',
+    routeFill: '<path d="M8 5.6h8.2a3.2 3.2 0 1 1 0 6.4H7.8a3.2 3.2 0 1 0 0 6.4H16" stroke-width="2.3"/><circle cx="5.5" cy="5.6" r="2.35" fill="currentColor"/><circle cx="18.5" cy="18.4" r="2.35" fill="currentColor"/>',
+    statsFill: '<g fill="currentColor" stroke="none"><rect x="2.5" y="11" width="4.8" height="10" rx="1.25"/><rect x="9.6" y="3" width="4.8" height="18" rx="1.25"/><rect x="16.7" y="7" width="4.8" height="14" rx="1.25"/></g>',
+    userFill: '<g fill="currentColor" stroke="none"><circle cx="12" cy="7" r="4.6"/><path d="M2.8 19.3c0-3.2 4.1-6.1 9.2-6.1s9.2 2.9 9.2 6.1c0 1.4-1.5 1.8-3.8 1.8H6.6c-2.3 0-3.8-.4-3.8-1.8Z"/></g>',
+    presetList: '<path d="m3.5 6.2 1.8 1.9 3.2-3.7M11.5 6.2h9M11.5 12h9M11.5 17.8h9M4 12h3M4 17.8h3"/>',
     navCar: '<path d="m5 10 1.6-4.2A2 2 0 0 1 8.5 4.5h7a2 2 0 0 1 1.9 1.3L19 10m-14 0h14l1.4 2.2c.4.6.6 1.3.6 2v2.1c0 1-.8 1.7-1.7 1.7H4.7c-.9 0-1.7-.7-1.7-1.7v-2.1c0-.7.2-1.4.6-2L5 10Zm.3 8v1.5m13.4-1.5v1.5M6.2 13.6l2.3.4m7 0 2.3-.4"/>',
     thermometer: '<path d="M9 14.5V6a3 3 0 0 1 6 0v8.5a5 5 0 1 1-6 0Z"/><path d="M12 8v9"/><circle cx="12" cy="18" r="1.3" fill="currentColor"/>',
     calendar: '<rect x="3.5" y="5" width="17" height="16" rx="3"/><path d="M7.5 3v4m9-4v4m-13 3.5h17m-13 4H10m3.5 0H16"/>',
     trophy: '<path d="M7 4h10v5a5 5 0 0 1-10 0V4Zm0 2H3v2a4 4 0 0 0 4.7 4M17 6h4v2a4 4 0 0 1-4.7 4M12 14v5m-4 1h8"/>',
     wallet: '<rect x="3" y="5" width="18" height="15" rx="3"/><path d="M21 10h-5a2.5 2.5 0 0 0 0 5h5"/><circle cx="16.5" cy="12.5" r=".6" fill="currentColor"/>',
+    paperPlane: '<path d="M21 3 3.5 10.4l7.2 2.9 2.9 7.2L21 3ZM10.7 13.3 21 3"/>',
+    eyeOpen: '<path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/>',
+    eyeClosed: '<path d="M3 9.5c2.3 3.4 5.3 5 9 5s6.7-1.6 9-5M5.5 12.5l-2 2.7M12 14.7V18M18.5 12.5l2 2.7"/>',
     edit: '<path d="m14 6 4 4M4 20l4.5-.8L20 7.7 16.3 4 4.8 15.5 4 20Z"/>',
     power: '<path d="M12 3v9m-5.4-5.4a8 8 0 1 0 10.8 0"/>',
     lock: '<rect x="5" y="11" width="14" height="9.5" rx="2.5"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>',
     unlock: '<rect x="5" y="11" width="14" height="9.5" rx="2.5"/><path d="M8 11V8a4 4 0 0 1 7.4-2.2"/>',
     doorLock: '<rect x="4.5" y="10.5" width="15" height="10" rx="2.8"/><path d="M7.5 10.5V8a4.5 4.5 0 1 1 9 0v2.5M12 14v3"/>',
     doorUnlock: '<rect x="4.5" y="10.5" width="15" height="10" rx="2.8"/><path d="M7.5 10.5V8a4.5 4.5 0 0 1 8.6-1.8M12 14v3"/>',
-    tailgate: tailgateSide + '<path d="M16.3 7 20 9l2 4.5"/>',
-    tailgateOpen: tailgateSide + '<path d="M16.3 7 21 4.3"/><path d="M21 10.5v1"/>',
+    tailgate: tailgateRear,
+    tailgateOpen: tailgateRear + '<path d="M12.1 6.8l3.1-3.6h5.3"/>',
     heatWaves: '<path d="M6.5 20c2.7-4.1-2.7-7-.2-11.5L7.5 5M11.5 20c2.7-4.1-2.7-7-.2-11.5L12.5 5M16.5 20c2.7-4.1-2.7-7-.2-11.5L17.5 5"/>',
     windshieldHeat: '<path d="M3 6.5Q12 2.5 21 6.5l-2.8 11Q12 15.5 5.8 17.5Z"/><path d="M8.7 20c2-3-1.7-4.3.1-7.5m3.1 7.5c2-3-1.7-4.3.1-7.5m3.2 7.5c2-3-1.7-4.3.1-7.5"/>',
     fridge: '<rect x="6" y="2.5" width="12" height="18.5" rx="2.6"/><path d="M6 9h12M8.8 5.3v1.3m0 5.1v2.4M8 21v1m8-1v1"/>',
     sideMirror: mirrorOutline,
     heatedMirror: mirrorOutline + '<path d="M7 13c1.5-2-1.2-3.1.3-5m3.8 5c1.5-2-1.2-3.1.3-5" />',
-    sideWindow: sideWindowFrame + '<path d="M4 15h16M14 6v9m-5-2.5 2.5-3.5"/>',
-    sideWindowVent: sideWindowFrame + '<path d="M6 11.1h14M9 14.5l1.5-2"/>',
-    sideWindowHalf: sideWindowFrame + '<path d="M4 14h16"/>',
-    sideWindowFull: sideWindowFrame + '<path d="M12 9v5m-2-2 2 2 2-2"/>',
-    sideWindowOpen: sideWindowFrame + '<path d="M6.5 12.5h5m4 0H20"/>',
-    roofShade: '<rect x="5" y="3.5" width="14" height="17" rx="3.5"/><path d="M5 11h14M8 6.5h8M8 8.75h8M10 14.5h4"/>',
-    roofShadeOpen: '<rect x="5" y="3.5" width="14" height="17" rx="3.5"/><path d="M5 16h14M9 18.5h6m-3-12v5m-2-2 2 2 2-2"/>',
+    sideWindow: `<path d="${sideWindowOutline}" transform="translate(-0.5 0)"/><path d="m9.5 14 4-4"/>`,
+    sideWindowVent: sideWindowFrame + '<path d="M7 9.2h13"/>',
+    sideWindowHalf: sideWindowFrame + '<path d="M5.1 12h14.9"/>',
+    sideWindowFull: sideWindowFrame,
+    sideWindowOpen: sideWindowFrame + '<path d="M7.5 12h3m2.5 0h3"/>',
+    roofShade: roofShadeFrame + '<path d="M5.5 15h13M10 12h4"/>',
+    roofShadeOpen: roofShadeFrame + '<path d="M5.5 9h13M10 6h4"/>',
     climateFan: fanBlades,
     fanOff: fanBlades + '<path d="m3 3 18 18" stroke="var(--tile-face)" stroke-width="4.5"/><path d="m3 3 18 18"/>',
     seatHeater: '<path d="m3.5 5 2.3 8.5a4 4 0 0 0 3.8 3h8.8a2 2 0 0 1 0 4H10"/><path class="seat-wave wave-one" d="M9.4 12c2.7-3.5-2.1-4.9.5-8.5"/><path class="seat-wave wave-two" d="M13.8 12c2.7-3.5-2.1-4.9.5-8.5"/><path class="seat-wave wave-three" d="M18.2 12c2.7-3.5-2.1-4.9.5-8.5"/>',
@@ -36,7 +62,7 @@ const icons = {
     seatComfort: '<path d="m5 5 2 8.5a3 3 0 0 0 3 2.3h7a2 2 0 0 1 0 4h-6m.5-15c-2 2 2 3 0 5m4-5c-2 2 2 3 0 5"/>',
     carHorn: '<path d="M3.5 11h4L15 7v10l-7.5-4h-4v-2Zm14.2-1.4a3.5 3.5 0 0 1 0 4.8m2.1-6.8a6.5 6.5 0 0 1 0 8.8"/>',
     tirePressure: '<path d="M6.2 5.2a9 9 0 0 0-2.7 6.4v5.1A2.3 2.3 0 0 0 5.8 19h12.4a2.3 2.3 0 0 0 2.3-2.3v-5.1a9 9 0 0 0-2.7-6.4M12 8v4.5m0 3v.2"/>',
-    fan: '<circle cx="12" cy="12" r="2"/><path d="M12 10c0-3 1-5 3-5s2 3-1 5M14 12c3 0 5 1 5 3s-3 2-5-1M12 14c0 3-1 5-3 5s-2-3 1-5M10 12c-3 0-5-1-5-3s3-2 5 1"/>',
+    fan: fanBlades,
     window: '<rect x="4" y="5" width="16" height="14" rx="2.5"/><path d="M12 5v14M4 12h16"/>',
     blinds: '<path d="M4 4h16M4 8h16M4 12h16M4 16h16M6 20h12"/><path d="M8 4v16M16 4v16"/>',
     find: '<path d="M4 9v6l4-1 8 4V6L8 10 4 9Z"/><path d="M18.5 9.5c1.4 1.1 1.4 3.9 0 5"/>',
@@ -68,7 +94,7 @@ const icons = {
     chevron: '<path d="m9 6 6 6-6 6"/>',
     chevrond: '<path d="m6 9 6 6 6-6"/>',
     back: '<path d="m15 6-6 6 6 6"/>',
-    route: '<circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="18" r="2.5"/><path d="M8.5 6H14a4 4 0 0 1 0 8H9a4 4 0 0 0 0 8h6.5"/>',
+    route: '<circle cx="5.5" cy="5.5" r="2.5"/><circle cx="18.5" cy="18.5" r="2.5"/><path d="M8 5.5h8.2a3.3 3.3 0 1 1 0 6.6H7.8a3.2 3.2 0 1 0 0 6.4H16"/>',
     fuel: '<path d="M4 20V6a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2v14M4 20h12M7 10h6"/><path d="M14 8h3l3 3v8a2 2 0 0 0 2 2"/>',
     home: '<path d="m4 11 8-7 8 7"/><path d="M6 10v10h12V10"/>',
     server: '<rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 7.5h.01M7 16.5h.01"/>',
@@ -108,13 +134,14 @@ const icons = {
     globe: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18"/>',
     trash: '<path d="M4 7h16M9 7V5h6v2M6 7l1 14h10l1-14M10 11v6M14 11v6"/>',
     shield: '<path d="M12 3 5 6v5c0 4 3 7 7 9 4-2 7-5 7-9V6l-7-3Z"/>',
+    briefcase: '<rect x="3" y="7" width="18" height="13" rx="3"/><path d="M8 7V5a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2M3 11q9 4 18 0M12 12v3"/>',
     star: '<path d="m12 3 2.6 5.6 6.1.8-4.5 4.2 1.2 6-5.4-3-5.4 3 1.2-6L3.3 9.4l6.1-.8L12 3Z"/>',
     key: '<circle cx="8" cy="15" r="4"/><path d="m11 12 8-8 2 2-2 2 1.5 1.5L18 12l-1.5-1.5"/>',
     fingerprint: '<path d="M4 12a8 8 0 0 1 16 0m-2 7a25 25 0 0 0 1-5M5 18a17 17 0 0 0 1-5 6 6 0 0 1 12-1M8 20a19 19 0 0 0 2-8 2 2 0 1 1 4 0c0 3-.7 6-2 9m3.5.1a22 22 0 0 0 1.5-5.1"/>',
     dot: '<circle cx="12" cy="12" r="4" fill="currentColor"/>'
   };
 export type IconName = keyof typeof icons;
-export function Icon({ name, size = 20 }: { name: IconName; size?: number }) {
+export const Icon = memo(function Icon({ name, size = 20 }: { name: IconName; size?: number }) {
   return <svg aria-hidden="true" viewBox="0 0 24 24" width={size} height={size} fill="none" stroke="currentColor" strokeWidth={1.65}
     strokeLinecap="round" strokeLinejoin="round" dangerouslySetInnerHTML={{ __html: icons[name] }} />;
-}
+});

@@ -1,6 +1,11 @@
-export const recordPeriods = [['recent', '最近'], ['week', '周'], ['month', '月'], ['all', '全']] as const;
-export type RecordPeriod = typeof recordPeriods[number][0];
-export const periodTitles = { recent: '最近', week: '本周', month: '本月', all: '全部' };
+export const periodTitles = { recent: '最近一次', week: '本周', month: '本月', all: '全部' } as const;
+export type RecordPeriod = keyof typeof periodTitles;
+export const recordPeriods = Object.keys(periodTitles) as RecordPeriod[];
+
+// The former rolling “days” setting now uses the same Monday-based week as the picker.
+export function normalizeRecordPeriod(value: unknown): RecordPeriod {
+  return recordPeriods.find(period => period === value) ?? 'week';
+}
 
 export function periodStart(period: RecordPeriod | 'year', now = Date.now()) {
   if (period === 'all' || period === 'recent') return 0;

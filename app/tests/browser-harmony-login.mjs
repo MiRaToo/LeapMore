@@ -43,6 +43,14 @@ try {
   await tab.click('[aria-label=同意条款]');
   await fill('手机号', '13800001234'); await click('获取验证码');
   await until("document.body.innerText.includes('验证码已发送')");
+  await fill('验证码', '123');
+  assert.equal(await tab.run('document.querySelector(".login form [type=submit]").disabled'), true);
+  await tab.click('.login-back');
+  await until('!!document.querySelector("#login-phone")');
+  await fill('手机号', '13800005678');
+  await click('获取验证码');
+  await until("document.body.innerText.includes('**** 5678')");
+  assert.equal(await tab.run('document.querySelector("#login-code").value'), '');
   await fill('验证码', '654321'); await click('登录');
   await until("document.body.innerText.includes('域名解析失败（鸿蒙 2300006）')");
   await tab.run('window.testVehicleFailure=true');
@@ -60,13 +68,20 @@ try {
   assert.match(report, /lastLoginFailure[^\r\n]*"stage":"vehicle-auth"/);
   assert.match(report, /lastLoginFailure[^\r\n]*"activeNetwork":true/);
   assert.match(report, /lastLoginFailure[^\r\n]*"nativeCode":2300060/);
-  assert.doesNotMatch(report, /test-secret|test-user-id|13800001234|654321|private-network-message/);
+  assert.doesNotMatch(report, /test-secret|test-user-id|13800001234|13800005678|654321|private-network-message/);
   await tab.run('location.hash="/login"');
   await until("document.body.innerText.includes('使用演示账号')");
   await click('使用演示账号');
   await until("document.body.innerText.includes('进入车辆')");
   await click('进入车辆');
   await until("location.hash === '#/home'");
+  await tab.run("localStorage.setItem('leapmore.experimentalLiquidGlass', 'true')");
+  await tab.reload();
+  await until('!!document.querySelector(".tabbar")');
+  assert.equal(await tab.run('!!document.querySelector(".tabbar.nav-glass")'), false, 'HarmonyOS ignores the previously enabled glass experiment');
+  await tab.run('location.hash="/mine/experiments"');
+  await until('!!document.querySelector("[role=switch][aria-label=自动签到]")');
+  assert.equal(await tab.run('!!document.querySelector("[aria-label=液态玻璃底栏]")'), false, 'HarmonyOS no longer exposes a glass experiment switch');
   await tab.run('location.hash="/records-source"');
   for (const [stored, expected] of [['phone','off'],['hybrid','ha']]) {
     await tab.run(`localStorage.setItem('leapmore.source', ${JSON.stringify(JSON.stringify(stored))})`);

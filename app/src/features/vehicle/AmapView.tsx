@@ -1,16 +1,17 @@
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { memo, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { CSSProperties } from 'react';
-import { useSetting } from '../../data/preferences';
+import { favoriteIcon, useSetting } from '../../data/preferences';
 import { kmBetween } from '../../data/ha/measurements';
 import { Icon } from '../../ui/Icon';
-import { useModelContext } from '../context';
+import { useSystemTheme } from '../context';
 import { useAmapKey } from './AmapKey';
+import type { Favorite } from '../../data/preferences';
+import { AppleMap } from './AppleMap';
 import { AmapWebMap } from './AmapWebMap';
+import { DemoRoads } from './DemoRoads';
 import { maxTileZoom, project, tileSize as TILE, tileZoomFor, unproject } from './amapProjection';
 
-const VECTOR = 'https://webrd0{s}.is.autonavi.com/appmaptile?lang=zh_cn&size=1&scale=1&style=8&x={x}&y={y}&z={z}';
-const SATELLITE = 'https://webst0{s}.is.autonavi.com/appmaptile?style=6&x={x}&y={y}&z={z}';
-const FALLBACK = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
+import { mapTiles } from './mapSources';
 
 export type MapStyle = 'vector' | 'satellite' | 'dark';
 const mapChoices = ['vector', 'satellite', 'dark', 'system'] as const;
@@ -19,7 +20,7 @@ const mapLabels: Record<MapChoice, string> = { vector: '日间', satellite: '卫
 
 export function useMapStyle() {
   const [choice, setChoice] = useSetting<MapChoice>('mapStyle', 'system');
-  const { systemColorScheme } = useModelContext();
+  const systemColorScheme = useSystemTheme();
   const style = choice === 'system' ? systemColorScheme === 'dark' ? 'dark' : 'vector' : choice;
   return { choice, setChoice, style };
 }
@@ -32,8 +33,11 @@ function spanBetween([a, b]: ScreenPoint[]) {
   return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, length: Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)) };
 }
 const speedColors = ['#2b86ae', '#229486', '#9fa14a', '#dd9545', '#cc6355'];
+const defaultLocationZoom = 16.35;
+const detailRouteZoomOffset = .35;
+const reducedMotionQuery = '(prefers-reduced-motion: reduce)';
 
-function fitRoute(route: RoutePoint[], w: number, h: number, padX = 47, padY = 36) {
+function fitRoute(route: { lat: number; lon: number }[], w: number, h: number, { padX = 47, padY = 36, zoomOffset = 0 } = {}) {
   let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
   for (const point of route) {
     const { x, y } = project(point.lat, point.lon, 0);
@@ -41,26 +45,9 @@ function fitRoute(route: RoutePoint[], w: number, h: number, padX = 47, padY = 3
     top = Math.min(top, y); bottom = Math.max(bottom, y);
   }
   const scale = Math.min(Math.max(1, w - 2 * padX) / Math.max(1e-8, right - left), Math.max(1, h - 2 * padY) / Math.max(1e-8, bottom - top));
-  return { center: unproject((left + right) / 2, (top + bottom) / 2, 0), zoom: Math.max(3, Math.min(17, Math.floor(Math.log2(scale)))) };
-}
-
-function tileUrl(tpl: string, z: number, x: number, y: number) {
-  const s = ((x + y) % 4) + 1;
-  return tpl.replace('{s}', String(s)).replace('{z}', String(z)).replace('{x}', String(x)).replace('{y}', String(y));
-}
-
-function mapTiles(mapStyle: MapStyle, z: number, originX: number, originY: number, w: number, h: number) {
-  const n = 2 ** z;
-  const tiles = [];
-  const tpl = mapStyle === 'satellite' ? SATELLITE : VECTOR;
-  for (let x = Math.floor(originX / TILE); x <= Math.floor((originX + w) / TILE); x++) {
-    for (let y = Math.max(0, Math.floor(originY / TILE)); y <= Math.min(n - 1, Math.floor((originY + h) / TILE)); y++) {
-      const tx = ((x % n) + n) % n;
-      tiles.push({ key: z + '/' + x + '/' + y, left: x * TILE - originX, top: y * TILE - originY,
-        src: tileUrl(tpl, z, tx, y), fallback: tileUrl(FALLBACK, z, tx, y) });
-    }
-  }
-  return tiles;
+  const fitZoom = Math.log2(scale);
+  const zoom = Math.max(3, Math.min(17, fitZoom, Math.floor(fitZoom) + zoomOffset));
+  return { center: unproject((left + right) / 2, (top + bottom) / 2, 0), zoom };
 }
 
 function MapTile({ tile, style }: { tile: ReturnType<typeof mapTiles>[number]; style: CSSProperties }) {
@@ -72,9 +59,17 @@ function MapTile({ tile, style }: { tile: ReturnType<typeof mapTiles>[number]; s
   }} />;
 }
 
-export function RouteThumbnail({ runs, mapStyle }: { runs: RoutePoint[][]; mapStyle: MapStyle }) {
+function tileClass(style: MapStyle, apple: boolean, illustrated: boolean, soft: boolean) {
+  if (illustrated) return 'amap-tiles';
+  if (apple) return 'amap-tiles apple-tiles';
+  return soft && style !== 'satellite' ? 'amap-tiles amap-paper' : 'amap-tiles';
+}
+
+export const RouteThumbnail = memo(function RouteThumbnail({ runs, mapStyle, illustrated }: { runs: RoutePoint[][]; mapStyle: MapStyle; illustrated?: boolean }) {
   const w = 160, h = 90;
-  const { center, zoom } = fitRoute(runs.flat(), w, h, 12, 12);
+  const { key, useKeyForMap, appleMaps, ready, revision, palette } = useAmapKey();
+  const demo = !!illustrated && !key && mapStyle !== 'satellite';
+  const { center, zoom } = fitRoute(runs.flat(), w, h, { padX: 12, padY: 12 });
   const p = project(...center, zoom);
   const x = p.x - w / 2, y = p.y - h / 2;
   const tileZoom = tileZoomFor(zoom, window.devicePixelRatio || 1);
@@ -83,41 +78,55 @@ export function RouteThumbnail({ runs, mapStyle }: { runs: RoutePoint[][]; mapSt
     const pixel = project(point.lat, point.lon, zoom);
     return `${index && !point.gapBefore ? 'L' : 'M'}${(pixel.x - x).toFixed(1)} ${(pixel.y - y).toFixed(1)}`;
   }).join('')).join('');
+  const view = { x, y, width: w, height: h, zoom };
+  const tiles = () => mapTiles(mapStyle, tileZoom, x / scale, y / scale, w / scale, h / scale).map(tile =>
+    <MapTile key={tile.src} tile={tile} style={{
+      left: 100 * tile.left * scale / w + '%', top: 100 * tile.top * scale / h + '%',
+      width: 100 * TILE * scale / w + '%', height: 100 * TILE * scale / h + '%',
+    }} />);
   return <div className={'trip-thumbnail-map' + (mapStyle === 'dark' ? ' is-dark' : '')} aria-hidden="true">
-    <div className="amap-tiles">
-      {mapTiles(mapStyle, tileZoom, x / scale, y / scale, w / scale, h / scale).map(tile => <MapTile key={tile.src} tile={tile} style={{
-        left: 100 * tile.left * scale / w + '%', top: 100 * tile.top * scale / h + '%',
-        width: 100 * TILE * scale / w + '%', height: 100 * TILE * scale / h + '%',
-      }} />)}
+    <div className={tileClass(mapStyle, appleMaps, demo, !useKeyForMap || palette === 'soft')}>
+      {demo ? <DemoRoads /> : !ready ? null :
+        appleMaps ? <AppleMap thumbnail view={view} dark={mapStyle === 'dark'} satellite={mapStyle === 'satellite'} /> :
+        key && useKeyForMap && mapStyle !== 'satellite' ?
+          <AmapWebMap key={revision} preview dragging={false} view={view} apiKey={key} fallback={tiles} /> : tiles()}
     </div>
-    <svg className="amap-route trip-thumbnail-route" viewBox={`0 0 ${w} ${h}`} fill="none" strokeLinecap="round" strokeLinejoin="round">
+    <svg className="amap-route trip-thumbnail-route" preserveAspectRatio="none" viewBox={`0 0 ${w} ${h}`} fill="none" strokeLinecap="round" strokeLinejoin="round">
       <path d={paths} stroke="white" strokeWidth="5" />
       <path d={paths} stroke="#137cc5" strokeWidth="3" />
     </svg>
   </div>;
-}
+});
 
-export const homeMapAnchor = { x: .26, y: .44 };
+export const homeMapAnchor = { x: .65, y: .48 };
+export type FavoriteMarker = { place: Favorite; point: { lat: number; lon: number } };
 
-export function AmapView({ lat, lon, height = 240, marker = 'car', name = marker === 'charge' ? '充电位置' : '车辆位置', live = false, preview = false, illustrated = false, route, selectedAt, onRouteSelect }: {
-  lat: number; lon: number; height?: number | '100%'; name?: string; live?: boolean; preview?: boolean; illustrated?: boolean;
-  marker?: 'car' | 'charge'; route?: RoutePoint[]; selectedAt?: number | null; onRouteSelect?: (at: number | null) => void;
+// Store local coordinates relative to the first point. Subtracting the
+// origin before handing values to SVG avoids float precision loss at high zoom.
+const routeZoom = 18;
+export const AmapView = memo(function AmapView({ lat, lon, height = 240, marker = 'car', name = marker === 'charge' ? '充电位置' : '车辆位置', live = false, preview = false, illustrated: demo = false, favorites, locationTarget, onLocateVehicle, route, animateRoute = false, selectedAt, onRouteSelect }: {
+  lat: number; lon: number; height?: CSSProperties['height']; name?: string; live?: boolean; preview?: boolean; illustrated?: boolean;
+  favorites?: FavoriteMarker[]; locationTarget?: FavoriteMarker | 'vehicle'; onLocateVehicle?: () => void;
+  marker?: 'car' | 'charge'; route?: RoutePoint[]; animateRoute?: boolean; selectedAt?: number | null; onRouteSelect?: (at: number | null) => void;
 }) {
   const box = useRef<HTMLDivElement | null>(null);
   const pointers = useRef(new Map<number, ScreenPoint>());
   const drag = useRef<{ start: ScreenPoint; camera: Camera; picking: boolean; moved: boolean; fromPinch?: boolean } | null>(null);
   const pinch = useRef<{ world: ScreenPoint; zoom: number; length: number } | null>(null);
   const [size, setSize] = useState({ w: 360, h: typeof height === 'number' ? height : 240 });
-  const [view, setView] = useState<Camera>({ center: [lat, lon], zoom: route && !live ? 13 : 16 });
+  const [view, setView] = useState<Camera>({ center: [lat, lon], zoom: route && !live ? 13 : defaultLocationZoom });
   const camera = useRef(view);
   camera.current = view;
   const [follow, setFollow] = useState(true);
   const { choice: mapChoice, setChoice: setMapChoice, style: mapStyle } = useMapStyle();
-  const { key: apiKey, revision: keyRevision, useKeyForMap } = useAmapKey();
+  const { key: apiKey, revision: keyRevision, useKeyForMap, appleMaps, ready: keyReady, palette } = useAmapKey();
+  const illustrated = demo && !apiKey && mapStyle !== 'satellite';
+  const supportsKeyMap = !illustrated && mapStyle !== 'satellite';
   const [dragging, setDragging] = useState(false);
-  const [opacity, setOpacity] = useSetting('tripMapControlOpacity', 88);
   const [toolsOpen, setToolsOpen] = useState(false);
   const toolsId = useId();
+  const routeMaskId = useId().replace(/:/g, '');
+  const [routeIntro, setRouteIntro] = useState(() => animateRoute && !matchMedia(reducedMotionQuery).matches);
 
   const toolBox = useRef<HTMLDivElement>(null);
   const toolButton = useRef<HTMLButtonElement>(null);
@@ -130,20 +139,34 @@ export function AmapView({ lat, lon, height = 240, marker = 'car', name = marker
     return () => document.removeEventListener('pointerdown', outside, true);
   }, [toolsOpen]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const el = box.current;
     if (!el) return;
-    const ro = new ResizeObserver(() => setSize({ w: el.clientWidth, h: el.clientHeight }));
+    const measure = () => {
+      const w = el.clientWidth, h = el.clientHeight;
+      if (w && h) setSize(previous => previous.w === w && previous.h === h ? previous : { w, h });
+    };
+    const ro = new ResizeObserver(measure);
     ro.observe(el);
-    setSize({ w: el.clientWidth, h: el.clientHeight });
+    measure();
     return () => ro.disconnect();
-  }, [height]);
+  }, [height, preview, illustrated]);
 
-  const fit = useMemo(() => !live && route?.length ? fitRoute(route, size.w, size.h) : null, [live, route, size.w, size.h]);
-  useEffect(() => {
+  const focused = locationTarget === 'vehicle' ? undefined : locationTarget;
+  const pins = focused && !favorites?.some(pin => pin.place === focused.place) ? [...(favorites ?? []), focused] : favorites;
+  const fit = useMemo(() => !live && route?.length
+    ? fitRoute(route, size.w, size.h, { zoomOffset: detailRouteZoomOffset })
+    : !locationTarget && favorites?.length ? fitRoute([{ lat, lon }, ...favorites.map(pin => pin.point)],
+      size.w, size.h, { padX: 72, padY: 56, zoomOffset: .35 }) : null, [live, route, size.w, size.h, favorites, locationTarget, lat, lon]);
+  useLayoutEffect(() => {
+    if (!favorites) return;
+    setFollow(true);
+    if (locationTarget || !favorites.length) setView(current => ({ ...current, zoom: defaultLocationZoom }));
+  }, [favorites, locationTarget]);
+  useLayoutEffect(() => {
     if (!follow) return;
-    setView(current => ({ center: fit?.center ?? [lat, lon], zoom: fit?.zoom ?? current.zoom }));
-  }, [lat, lon, follow, fit]);
+    setView(current => ({ center: fit?.center ?? [focused?.point.lat ?? lat, focused?.point.lon ?? lon], zoom: fit?.zoom ?? current.zoom }));
+  }, [lat, lon, follow, fit, focused]);
 
   const isDark = mapStyle === 'dark';
   const { zoom: z, center } = view;
@@ -153,31 +176,38 @@ export function AmapView({ lat, lon, height = 240, marker = 'car', name = marker
   const pixelRatio = window.devicePixelRatio || 1;
   const tileZoom = tileZoomFor(z, pixelRatio);
   const tileScale = 2 ** (z - tileZoom);
-  const tiles = illustrated ? [] : mapTiles(mapStyle, tileZoom, originX / tileScale, originY / tileScale, size.w / tileScale, size.h / tileScale);
-  const alignPixel = (position: number) => Math.round(position * pixelRatio) / pixelRatio;
-  const publicMap = tiles.map(tile => {
-    const left = alignPixel(tile.left * tileScale), top = alignPixel(tile.top * tileScale);
-    return <MapTile key={tile.key + mapStyle} tile={tile} style={{ left, top,
-      width: alignPixel((tile.left + TILE) * tileScale) - left,
-      height: alignPixel((tile.top + TILE) * tileScale) - top }} />;
-  });
+  function publicMap() {
+    const tiles = illustrated || appleMaps ? [] : mapTiles(mapStyle, tileZoom, originX / tileScale, originY / tileScale, size.w / tileScale, size.h / tileScale);
+    const alignPixel = (position: number) => Math.round(position * pixelRatio) / pixelRatio;
+    return tiles.map(tile => {
+      const left = alignPixel(tile.left * tileScale), top = alignPixel(tile.top * tileScale);
+      return <MapTile key={tile.key + mapStyle} tile={tile} style={{ left, top,
+        width: alignPixel((tile.left + TILE) * tileScale) - left,
+        height: alignPixel((tile.top + TILE) * tileScale) - top }} />;
+    });
+  }
   const trajectory = useMemo(() => {
+    const anchor = route?.[0] ? project(route[0].lat, route[0].lon, routeZoom) : { x: 0, y: 0 };
+    const timeIndex = new Map<number, number>();
     let lo = Infinity, hi = -Infinity;
     const segments = route?.map((point, i) => {
       if (point.speed != null) { lo = Math.min(lo, point.speed); hi = Math.max(hi, point.speed); }
-      const projected = project(point.lat, point.lon, z);
+      if (!timeIndex.has(point.at)) timeIndex.set(point.at, i);
+      const projected = project(point.lat, point.lon, routeZoom);
       const previous = route[i - 1];
       const gap = !!previous && (point.gapBefore || point.at - previous.at > 180_000 || kmBetween(previous, point) > 2);
-      return { x: projected.x - originX, y: projected.y - originY, at: point.at, speed: point.speed, gap };
+      return { x: projected.x - anchor.x, y: projected.y - anchor.y, at: point.at, speed: point.speed, gap };
     }) ?? [];
     const withSpeed = Number.isFinite(lo);
     if (withSpeed && hi - lo < 10) { lo = Math.max(0, lo - 5); hi += 5; }
     const paths = new Map<string, string>();
-    let solid = '', gaps = '';
+    let solid = '', gaps = '', trace = '';
     segments.forEach((point, i) => {
+      const end = point.x.toFixed(1) + ' ' + point.y.toFixed(1);
+      if (animateRoute) trace += (i ? 'L' : 'M') + end;
       const last = segments[i - 1];
       if (!last) return;
-      const line = 'M' + last.x.toFixed(1) + ' ' + last.y.toFixed(1) + 'L' + point.x.toFixed(1) + ' ' + point.y.toFixed(1);
+      const line = 'M' + last.x.toFixed(1) + ' ' + last.y.toFixed(1) + 'L' + end;
       if (point.gap) { gaps += line; return; }
       solid += line;
       const speed = point.speed != null && last.speed != null ? (point.speed + last.speed) / 2 : null;
@@ -185,12 +215,30 @@ export function AmapView({ lat, lon, height = 240, marker = 'car', name = marker
       const color = t === null ? withSpeed ? '#858b94' : '#0ca1ee' : speedColors[t < .2 ? 0 : t < .45 ? 1 : t < .7 ? 2 : t < .9 ? 3 : 4];
       paths.set(color, (paths.get(color) ?? '') + line);
     });
-    return { segments, solid, gaps, paths: [...paths], withSpeed, lo, hi };
-  }, [route, z, originX, originY]);
-  const { segments } = trajectory;
-  const picked = selectedAt == null ? undefined : segments.find(point => point.at === selectedAt);
-  const selectedPoint = selectedAt == null ? undefined : route?.find(point => point.at === selectedAt);
+    return { anchor, segments, timeIndex, solid, gaps, trace, paths: [...paths], withSpeed, lo, hi,
+      hasLength: segments.some(point => point.x !== 0 || point.y !== 0) };
+  }, [route, animateRoute]);
+  // Mercator zoom is a uniform scale. Pan and pinch reuse the same SVG paths.
+  const { segments, anchor, timeIndex } = trajectory;
+  const scale = 2 ** (z - routeZoom);
+  const tx = anchor.x * scale - originX, ty = anchor.y * scale - originY;
+  const transform = `translate(${tx} ${ty}) scale(${scale})`;
+  const onScreen = (point: ScreenPoint) => ({ x: tx + point.x * scale, y: ty + point.y * scale });
+  const end = segments.length ? onScreen(segments[segments.length - 1]) : null;
+  const drawingRoute = animateRoute && routeIntro && selectedAt == null && trajectory.hasLength;
   useEffect(() => {
+    if (!drawingRoute) return;
+    const motion = matchMedia(reducedMotionQuery);
+    const finishIfReduced = () => { if (motion.matches) setRouteIntro(false); };
+    finishIfReduced();
+    motion.addEventListener('change', finishIfReduced);
+    return () => motion.removeEventListener('change', finishIfReduced);
+  }, [drawingRoute]);
+  const selectedIndex = selectedAt == null ? undefined : timeIndex.get(selectedAt);
+  const picked = selectedIndex == null ? undefined : onScreen(segments[selectedIndex]);
+  const selectedPoint = selectedIndex == null ? undefined : route?.[selectedIndex];
+  useEffect(() => {
+    if (selectedAt != null) setRouteIntro(false);
     if (!selectedPoint) return;
     setView(current => {
       const focus = project(selectedPoint.lat, selectedPoint.lon, current.zoom);
@@ -198,10 +246,17 @@ export function AmapView({ lat, lon, height = 240, marker = 'car', name = marker
       return Math.abs(focus.x - from.x) > size.w / 2 - 14 || Math.abs(focus.y - from.y) > size.h / 2 - 14
         ? { ...current, center: [selectedPoint.lat, selectedPoint.lon] } : current;
     });
-  }, [selectedPoint, size.w, size.h]);
+  }, [selectedAt, selectedPoint, size.w, size.h]);
   const car = project(lat, lon, z);
   const carLeft = car.x - originX;
   const carTop = car.y - originY;
+  const illustrationCenter = illustrated && focused ? project(focused.point.lat, focused.point.lon, z) :
+    illustrated && fit ? project(...fit.center, z) : car;
+  const pinTime = selectedAt == null ? '' : new Date(selectedAt).toLocaleTimeString('zh-CN', {
+    hour: '2-digit', minute: '2-digit', second: marker === 'charge' ? '2-digit' : undefined, hourCycle: 'h23',
+  });
+
+  function finishRouteIntro() { setRouteIntro(false); }
 
   function updateCamera(next: Camera) {
     camera.current = next;
@@ -215,8 +270,8 @@ export function AmapView({ lat, lon, height = 240, marker = 'car', name = marker
   function routeSampleAt(clientX: number, clientY: number, radius = 22) {
     const rect = box.current?.getBoundingClientRect();
     if (!rect || !onRouteSelect) return undefined;
-    const x = clientX - rect.left, y = clientY - rect.top;
-    let best = radius ** 2, time: number | undefined;
+    const x = (clientX - rect.left - tx) / scale, y = (clientY - rect.top - ty) / scale;
+    let best = (radius / scale) ** 2, time: number | undefined;
     const check = (px: number, py: number, at: number) => {
       const distance = (px - x) ** 2 + (py - y) ** 2;
       if (distance <= best) { best = distance; time = at; }
@@ -250,44 +305,70 @@ export function AmapView({ lat, lon, height = 240, marker = 'car', name = marker
   }
 
   return (
+    preview && illustrated ? <div className="amap-preview" data-map-zoom={z.toFixed(3)}><DemoRoads /></div> :
     <div className={'amap-view' + (isDark ? ' is-dark' : '') + (preview ? ' amap-preview' : '') + (preview ? '' : ' amap-record') + (route ? ' amap-trip' : '')}
       data-map-style={mapChoice} data-map-zoom={z.toFixed(3)}
-      style={{ height, '--map-control-opacity': opacity / 100 } as CSSProperties} ref={box}>
-      <div className="amap-tiles">
-        {illustrated && <div className="map-bg" style={preview ? undefined : {
-          transform: `translate(${carLeft - size.w / 2}px, ${carTop - size.h / 2}px) scale(${Math.max(1, 2 ** (z - 16))})`,
-        }} />}
-        {!illustrated && useKeyForMap && apiKey && mapStyle !== 'satellite' ? <AmapWebMap key={keyRevision} apiKey={apiKey}
-          view={{ zoom: z, x: originX, y: originY, width: size.w, height: size.h }} dragging={dragging} fallback={publicMap} /> : publicMap}
+      onPointerDownCapture={drawingRoute ? finishRouteIntro : undefined} onKeyDownCapture={drawingRoute ? finishRouteIntro : undefined}
+      style={{ height }} ref={box}>
+      <div className={tileClass(mapStyle, appleMaps, illustrated, !useKeyForMap || palette === 'soft')}>
+        {illustrated && <div className="illustrated-map" style={preview ? undefined : {
+          transform: `translate(${illustrationCenter.x - p.x}px, ${illustrationCenter.y - p.y}px) scale(${Math.max(.55, 2 ** (z - (fit?.zoom ?? defaultLocationZoom)))})`,
+        }}><DemoRoads /></div>}
+        {appleMaps && !illustrated ? <AppleMap view={{ zoom: z, x: originX, y: originY, width: size.w, height: size.h }}
+          dark={isDark} satellite={mapStyle === 'satellite'} dragging={dragging} /> :
+        apiKey && useKeyForMap && supportsKeyMap ? <AmapWebMap key={keyRevision} apiKey={apiKey}
+          view={{ zoom: z, x: originX, y: originY, width: size.w, height: size.h }} preview={preview} dragging={dragging} fallback={publicMap} />
+          : keyReady && publicMap()}
       </div>
       <div className="amap-tint" />
-      {segments.length > 0 && <svg className="amap-route" viewBox={`0 0 ${size.w} ${size.h}`} aria-label="行程轨迹">
-        <path d={trajectory.solid} fill="none" stroke="white" strokeOpacity=".9" strokeWidth="6.5" strokeLinecap="round" />
-        {trajectory.paths.map(([color, path]) => <path className="amap-speed-path" key={color} d={path} fill="none" stroke={color} strokeWidth="4" strokeLinecap="round" />)}
-        {trajectory.gaps && <path d={trajectory.gaps} fill="none" stroke="#727781" strokeWidth="2.5" strokeDasharray="4 4" />}
-        <circle aria-label="起点" cx={segments[0].x} cy={segments[0].y} r="6" fill="var(--trip-origin)" stroke="white" strokeWidth="2" />
-        <circle aria-label={live ? '最新定位' : '终点'} data-sample-at={segments.at(-1)!.at} cx={segments.at(-1)!.x} cy={segments.at(-1)!.y} r="6" fill="var(--trip-destination)" stroke="white" strokeWidth="2" />
-        {picked && <circle className="amap-route-cursor" data-sample-at={picked.at} cx={picked.x} cy={picked.y} r="7" fill="var(--accent)" stroke="white" strokeWidth="3" />}
+      {end && <svg className="amap-route" preserveAspectRatio="none" viewBox={`0 0 ${size.w} ${size.h}`} aria-label="行程轨迹">
+        {drawingRoute && <defs><mask id={routeMaskId} maskUnits="userSpaceOnUse" x="0" y="0" width={size.w} height={size.h}>
+          <path className="amap-route-trace" d={trajectory.trace} transform={transform} pathLength="1" fill="none" stroke="white" strokeWidth={9 / scale} strokeLinejoin="round" />
+        </mask></defs>}
+        <g mask={drawingRoute ? `url(#${routeMaskId})` : undefined}>
+          <g transform={transform}>
+            <path vectorEffect="non-scaling-stroke" d={trajectory.solid} fill="none" stroke="white" strokeOpacity=".9" strokeWidth="6.5" strokeLinecap="round" />
+            {trajectory.paths.map(([color, path]) => <path vectorEffect="non-scaling-stroke" className="amap-speed-path" key={color} d={path} fill="none" stroke={color} strokeWidth="4" strokeLinecap="round" />)}
+            {trajectory.gaps && <path vectorEffect="non-scaling-stroke" d={trajectory.gaps} fill="none" stroke="#727781" strokeWidth="2.5" strokeDasharray="4 4" />}
+          </g>
+        </g>
+        <circle aria-label="起点" cx={tx} cy={ty} r="6" fill="var(--trip-origin)" stroke="white" strokeWidth="2" />
+        <circle className={drawingRoute ? 'amap-route-arrival' : undefined} onAnimationEnd={drawingRoute ? finishRouteIntro : undefined}
+          aria-label={live ? '最新定位' : '终点'} data-sample-at={segments.at(-1)!.at} cx={end.x} cy={end.y} r="6" fill="var(--trip-destination)" stroke="white" strokeWidth="2" />
+        {picked && <circle className="amap-route-cursor" data-sample-at={selectedAt} cx={picked.x} cy={picked.y} r="7" fill="var(--accent)" stroke="white" strokeWidth="3" />}
       </svg>}
+      {picked && <span aria-hidden="true" className="map-sample-time" style={{ left: picked.x, top: picked.y }}>{pinTime}</span>}
       {trajectory.withSpeed && segments.length > 1 && <div className="amap-speed-legend" aria-label="轨迹速度范围">
         <span>{Math.round(trajectory.lo)}</span><i /><span>{Math.round(trajectory.hi)} km/h</span>
       </div>}
+      {pins?.map((favorite, i) => {
+        const pin = project(favorite.point.lat, favorite.point.lon, z);
+        const near = Math.hypot(pin.x - car.x, pin.y - car.y) < 36;
+        const active = favorite.place === focused?.place;
+        const type = favorite.place.locationPin ? 'amap-favorite' : 'amap-focus-pin';
+        return <span key={i} className={type + (active ? ' is-focused' : '') + (near ? ' near-car' : '')}
+          role="img" aria-label={favorite.place.name} style={{ left: pin.x - originX, top: pin.y - originY }}>
+          <span><Icon name={favoriteIcon(favorite.place)} size={17} /></span>
+        </span>;
+      })}
       {!route && !preview && <button
-        className="amap-car"
+        className={marker === 'charge' ? 'amap-car record-station' : 'amap-car'}
         style={{ left: carLeft, top: carTop }}
-        onClick={() => { setFollow(true); updateCamera({ center: [lat, lon], zoom: z }); }}
+        onClick={() => { onLocateVehicle?.(); setFollow(true); updateCamera({ center: [lat, lon], zoom: z }); }}
         aria-label={name}
         title={name}
       >
-        <Icon name={marker === 'charge' ? 'plug' : 'car'} size={14} />
+        <Icon name={marker === 'charge' ? 'bolt' : 'car'} size={15} />
+        {marker === 'charge' && <span>{name}<time>{pinTime}</time></span>}
       </button>}
       {!preview && (
         <>
           <div className="amap-ctl" ref={toolBox} onKeyDown={e => {
             if (toolsOpen && e.key === 'Escape') { setToolsOpen(false); toolButton.current?.focus(); }
           }} onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget)) setToolsOpen(false); }}>
-            <button type="button" className={follow ? 'on' : ''} onClick={() => {
-              setFollow(true); updateCamera(fit ?? { center: [lat, lon], zoom: 16 }); setToolsOpen(false);
+            <button type="button" className={follow && !focused && (!favorites || !fit) ? 'on' : ''} onClick={() => {
+              onLocateVehicle?.();
+              setFollow(true); updateCamera(route && fit ? fit : { center: [lat, lon], zoom: defaultLocationZoom }); setToolsOpen(false);
             }} aria-label={live ? '跟随车辆' : route ? '回到路线' : marker === 'charge' ? '回到充电位置' : '跟随车辆'}><Icon name="locate" size={16} /></button>
             <button type="button" ref={toolButton} aria-label="地图设置" aria-expanded={toolsOpen} aria-controls={toolsId}
               onClick={() => setToolsOpen(!toolsOpen)}><Icon name="layers" size={16} /></button>
@@ -300,12 +381,9 @@ export function AmapView({ lat, lon, height = 240, marker = 'car', name = marker
                 aria-label="切换底图" title={mapChoice === 'system' ? '跟随系统颜色' : undefined}>
                 <span>底图</span>{mapLabels[mapChoice]}
               </button>
-              <label className="amap-opacity"><span>控件不透明度</span><output>{opacity}%</output>
-                <input type="range" aria-label="地图控件不透明度" min={35} max={100} value={opacity} onChange={e => setOpacity(e.currentTarget.valueAsNumber)} />
-              </label>
             </div>}
           </div>
-          {!illustrated && <span className="amap-attrib">© 高德地图</span>}
+          <span className="amap-attrib">{illustrated ? '示意地图' : appleMaps ? 'Apple 地图' : '© 高德地图'}</span>
           <div
             className={'amap-drag' + (dragging ? ' active' : '')}
             tabIndex={onRouteSelect ? 0 : undefined}
@@ -315,7 +393,7 @@ export function AmapView({ lat, lon, height = 240, marker = 'car', name = marker
               if (!onRouteSelect || !segments.length || !['ArrowLeft', 'ArrowRight', 'Home', 'End', 'Escape'].includes(e.key)) return;
               e.preventDefault();
               if (e.key === 'Escape') { onRouteSelect(null); return; }
-              const current = segments.findIndex(point => point.at === selectedAt);
+              const current = selectedIndex ?? -1;
               const index = e.key === 'Home' ? 0 : e.key === 'End' ? segments.length - 1 :
                 Math.max(0, Math.min(segments.length - 1, current + (e.key === 'ArrowLeft' ? -1 : 1)));
               onRouteSelect(segments[index].at);
@@ -379,4 +457,4 @@ export function AmapView({ lat, lon, height = 240, marker = 'car', name = marker
       )}
     </div>
   );
-}
+});
