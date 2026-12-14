@@ -171,7 +171,8 @@ function ChargingControls() {
   const plan = chargingConfig.data;
   const storedLimit = simulated ? s.limit : plan?.percent ?? null;
   const health = simulated ? s.health : model.canSee('control') ? current.healthCharging : null;
-  const limitDisabled = blocked || storedLimit === null || health === true;
+  const healthPending = c.pendingHealth !== null;
+  const limitDisabled = blocked || storedLimit === null || health === true || healthPending;
   useEffect(() => {
     if (panel !== 'limit' || !limitDisabled) return;
     setPanel(undefined);
@@ -232,8 +233,10 @@ function ChargingControls() {
           <span>充电上限</span><small>{health && '健康充电中 · '}{storedLimit === null ? '—' : storedLimit + '%'}</small>
           <Icon name={health ? 'lock' : 'chevron'} size={14} />
         </button>
-        <div className="charge-option"><span>健康充电</span>{health === null ? <small>—</small> :
-          <Switch checked={health} label="健康充电" disabled={blocked} action={() => c.charging({ health: !health }, health ? '关闭健康充电' : '开启健康充电')} />}</div>
+        <div className="charge-option"><span>健康充电</span>
+          {healthPending && <small role="status">{c.pendingHealth ? '正在开启' : '正在关闭'} · 等待车端</small>}
+          {health === null ? <small>—</small> :
+            <Switch checked={health} label="健康充电" disabled={blocked || healthPending} action={() => c.charging({ health: !health }, health ? '关闭健康充电' : '开启健康充电')} />}</div>
         <ChargeScheduleOption label="预约充电" checked={scheduled} disabled={scheduleDisabled}
           summary={scheduled === null ? '—' : !hasChargeSchedule(saved) ? '未设置' : scheduled ? saved.start + ' – ' + saved.end : '已关闭'}
           edit={() => setPanel('schedule')} toggle={toggleSchedule} />

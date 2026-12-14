@@ -45,6 +45,7 @@ const upgradeOnly = process.argv.includes('--cloud-upgrade-019-only');
 const doorLockTimeoutOnly = process.argv.includes('--door-lock-timeout-only');
 const foregroundRecoveryOnly = process.argv.includes('--foreground-recovery-only');
 const chargeCycleOnly = process.argv.includes('--charge-cycle-only');
+const healthOnly = process.argv.includes('--health-charging-only');
 const widgetDirectOnly = process.argv.includes('--widget-direct-only');
 const amapWeatherOnly = process.argv.includes('--amap-weather-only');
 const cacheOnly = process.argv.includes('--cache-only');
@@ -104,6 +105,7 @@ const fuelRequests = [];
 let soc = 73, reportedAt = Date.now() - 3_600_000, emptySignals = false, minExchange = 0, collectedAt = null;
 if (sentryOnly) reportedAt = Date.now();
 let recordSignals = {};
+if (healthOnly) { reportedAt = Date.now(); recordSignals[48] = 0; }
 let rejectSession = false;
 let openings = { 1298: 0, 1281: 1, 1693: 2, 1694: 0, 1695: 0, 1696: 0, 1724: 100 };
 if (b01ControlOnly) openings[1298] = 1;
@@ -529,6 +531,33 @@ sessionTests: try {
     signatureRejections = 0;
   }
   await click(tab, '进入车辆');
+  if (healthOnly) {
+    await text(tab, /选择电池容量|73%/);
+    if (await tab.run('!!document.querySelector(".vehicle-energy-sheet")')) await click(tab, '稍后设置');
+    await text(tab, /73%/);
+    await tab.run('location.hash="/charging"');
+    const health = '.charge-options [aria-label=健康充电]';
+    for (const target of [true, false]) {
+      await until(tab, `!!document.querySelector('${health}[aria-checked=${!target}]:enabled')`);
+      const before = remoteWrites.length;
+      await tab.click(health);
+      await until(tab, '!!document.querySelector("dialog[open] [aria-label=零跑操作密码],dialog[open] .confirm-btns button:last-child:enabled")');
+      if (await tab.run('!!document.querySelector("dialog[open] [aria-label=零跑操作密码]")')) await fill(tab, '零跑操作密码', '654321');
+      await click(tab, '确认发送');
+      await until(tab, '!!document.querySelector(".charge-option [role=status]") && !document.querySelector(".cmd-sheet")');
+      await wait(1500);
+      assert.ok(await tab.run(`!!document.querySelector('${health}[aria-checked=${!target}]:disabled')`));
+      assert.ok(await tab.run('!!document.querySelector(".charge-options [aria-label=充电上限]:disabled")'));
+      await tab.click(health);
+      recordSignals[48] = Number(target); // Collection time advances, sts stays unchanged.
+      await until(tab, `!!document.querySelector('${health}[aria-checked=${target}]:enabled')`);
+      assert.equal(await tab.run('document.querySelector(".charge-options [aria-label=充电上限]").disabled'), target);
+      assert.deepEqual(remoteWrites.slice(before), [['healthyCharging', String(Number(target))]]);
+    }
+    assert.deepEqual(tab.errors, []);
+    console.log('健康充电延迟回传、开关防重、上限联动和双向切换通过。');
+    break sessionTests;
+  }
   if (sentryOnly) {
     await text(tab, /选择电池容量|73%/);
     if (await tab.run('!!document.querySelector(".vehicle-energy-sheet")')) await click(tab, '稍后设置');

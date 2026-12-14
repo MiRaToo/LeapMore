@@ -215,6 +215,18 @@ export function preparationSeatTargets(setting: unknown) {
 }
 
 export function matchesReportedCommand(command: RemoteCommand, before: CarState, frame: CarState, sentAt: number) {
+  if (command.kind === 'charge' && 'health' in command) {
+    if (frame.vehicleId !== before.vehicleId || !matchesRemoteState(command, frame)) return false;
+    const previous = before.reportedAt ?? 0;
+    const reported = frame.reportedAt ?? 0;
+    if (reported && reported < previous) return false;
+    if (reported > previous && reported >= sentAt) return true;
+    // Some vehicles update signal 48 and the collection time without advancing sts.
+    // A collection timestamp alone cannot prove that a setting changed.
+    return before.healthCharging === !command.health &&
+      (reported > previous && reported >= sentAt - 5_000 ||
+        frame.updatedAt > before.updatedAt && frame.updatedAt >= sentAt);
+  }
   if (command.kind === 'lock') {
     const at = frame.reportedAt ?? frame.recordingFallbackAt ?? 0;
     return at >= sentAt && at > (before.reportedAt ?? before.recordingFallbackAt ?? 0) && matchesRemoteState(command, frame);

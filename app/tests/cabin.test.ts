@@ -8,6 +8,22 @@ import { chargeControlReady, permitsChargeControl } from '../src/data/cloud/char
 import { marketFamily, modelYear, pictureUrls, vehiclePicture } from '../src/data/vehiclePicture.ts';
 import type { Vehicle, CarState } from '../src/data/types.ts';
 
+test('健康充电只采信同车的新报告或带有开关变化的新采集结果', () => {
+  const command = { kind: 'charge', health: true } as const;
+  const before = { vehicleId: 'A', healthCharging: false, reportedAt: 5000, updatedAt: 6000 } as CarState;
+  const frame = { ...before, healthCharging: true, updatedAt: 12000 };
+  const matches = (update: Partial<CarState>) => matchesReportedCommand(command, before, { ...frame, ...update }, 10000);
+  assert.equal(matches({}), true);
+  assert.equal(matches({ reportedAt: 11000 }), true);
+  assert.equal(matches({ reportedAt: 4000 }), false);
+  assert.equal(matches({ updatedAt: 9000 }), false);
+  assert.equal(matches({ vehicleId: 'B' }), false);
+  assert.equal(matches({ healthCharging: null }), false);
+  assert.equal(matches({ healthCharging: false }), false);
+  assert.equal(matchesReportedCommand(command, { ...before, healthCharging: true }, frame, 10000), false);
+  assert.equal(matchesReportedCommand(command, { ...before, reportedAt: null }, { ...frame, reportedAt: null }, 10000), true);
+});
+
 const owner: Vehicle = { id: 'demo', vin: 'demo', model: '零跑', carType: 'C16', nickname: '', year: 2025, source: 'fixture',
   abilitySource: 'abilities', abilities: ['21','22','43','67','85'], seatLayout: 1 };
 const report = readCabin({ '1879': '0', '3727': '0', '2119': '1', '10707': '5', '10708': '0', '10709': '1' });
