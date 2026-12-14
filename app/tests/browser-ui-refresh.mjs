@@ -259,15 +259,24 @@ try {
   await click('放大', '.parking-heading button');
   assert.ok(await b.run('document.querySelector(".parking-view").scrollLeft > 0'));
   await click('还原', '.parking-heading button');
-  await b.run(`(() => {
-    const picker = document.querySelector('.parking-photo-sheet input');
-    const file = new File([Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII='), c => c.charCodeAt(0))], 'sample.png', {type: 'image/png'});
-    const data = new DataTransfer();
-    data.items.add(file);
-    picker.files = data.files;
-    picker.dispatchEvent(new Event('change', {bubbles: true}));
-  })()`);
-  await until('document.querySelector(".parking-view img")?.src.startsWith("blob:") && document.querySelector(".parking-view img").naturalWidth === 1');
+  assert.equal(await b.run('document.querySelectorAll(".parking-photo-sheet input[type=file]").length'), 0);
+  for (const [width, height] of [[1600, 600], [600, 600], [600, 1200]]) {
+    await b.run(`(() => {
+      const canvas = document.createElement('canvas');
+      canvas.width = ${width};
+      canvas.height = ${height};
+      document.querySelector('.parking-view img').src = canvas.toDataURL();
+    })()`);
+    await until(`(() => {
+      const view = document.querySelector('.parking-view');
+      const img = view.querySelector('img');
+      const box = view.getBoundingClientRect();
+      return img.naturalWidth === ${width} && img.naturalHeight === ${height}
+        && box.width > 0 && box.height <= innerHeight * 0.62 + 1
+        && Math.abs(box.height - box.width * ${height / width}) < 1
+        && view.scrollWidth === view.clientWidth && view.scrollHeight === view.clientHeight;
+    })()`);
+  }
   await b.click('.parking-photo-sheet [aria-label=关闭]');
   await until('!document.querySelector(".parking-photo-sheet")');
   assert.equal(await b.run('document.querySelectorAll(".location-favorites").length'), 1, 'Closing a parking photo must keep exactly one address list');
@@ -287,7 +296,7 @@ try {
   assert.deepEqual(await addressHeights(), beforeEdit);
   await route('home', '.home-entries');
   await b.click('.map-pills [aria-label=驻车照片]');
-  await click('恢复示例');
+  assert.equal(await b.run('document.querySelectorAll(".parking-photo-sheet input[type=file]").length'), 0);
   await until('document.querySelector(".parking-view img")?.naturalWidth === 960');
   await b.click('.parking-photo-sheet [aria-label=关闭]');
   await route('appearance', '.appearance-sheet');
