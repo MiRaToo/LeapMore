@@ -1,4 +1,5 @@
 import { copyFileSync, existsSync, lstatSync, mkdirSync, symlinkSync, unlinkSync } from 'node:fs';
+import scenes from '../src/data/scenes.json' with { type: 'json' };
 import { resolve } from 'node:path';
 const app = resolve(import.meta.dirname, '..');
 const root = resolve(app, '..');
@@ -22,6 +23,6 @@ if (localDemo) {
     for (const name of ['C10_2026', 'models', 'textures', 'FBX.worker.js', 'index.js', 'fallback.png']) {
       if (!existsSync(resolve(studio, name))) symlinkSync('../../../prototype/car3d/' + name, resolve(studio, name));
     }
-    for (const name of ['view.html', 'view.js']) copyFileSync(resolve(app, 'public/viewer', name), resolve(studio, name));
+    for (const name of ['view.html', 'view.js', ...scenes.map(id => 'hd-' + id + '.webp')]) copyFileSync(resolve(app, 'public/viewer', name), resolve(studio, name));
   }
 }

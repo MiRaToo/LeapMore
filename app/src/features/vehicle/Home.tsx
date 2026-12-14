@@ -13,7 +13,7 @@ import { Icon } from '../../ui/Icon';
 import type { IconName } from '../../ui/Icon';
 import { mapPoint, positionAge } from './Location';
 import { ParkingPhoto } from './ParkingPhoto';
-import { AmapView, homeMapAnchor } from './AmapView';
+import { VehicleMap, homeMapAnchor } from './AmapView';
 import { amapVehicleScope, useAmapAddress } from './amapServices';
 import { useChargingConfig, usePreheatSchedules } from './chargeSchedules';
 import { SentryIndicator } from './Sentry';
@@ -58,15 +58,13 @@ function RefreshVehicle() {
 
 const HomeMap = memo(function HomeMap({ active, lat, lon, illustrated }: { active: boolean; lat: number; lon: number; illustrated: boolean }) {
   const { pathname } = useLocation();
-  const keep = Capacitor.getPlatform() === 'android' && ['/home', '/records', '/energy', '/mine'].includes(pathname);
+  const keep = pathname === '/location' || active || Capacitor.getPlatform() === 'android' && ['/home', '/records', '/energy', '/mine'].includes(pathname);
   const [retained, setRetained] = useState(false);
   useEffect(() => {
     if (active || !keep) setRetained(active && keep);
   }, [active, keep]);
-  // Keep the decoded frame while switching root tabs. The coordinate key on
-  // this component discards it if the car moves while the map is offscreen.
   if (!active && !(keep && retained)) return null;
-  return <div className="home-mini-map"><AmapView lat={lat} lon={lon} height="100%" preview illustrated={illustrated} /></div>;
+  return <div className="home-mini-map"><VehicleMap active={active} lat={lat} lon={lon} height="100%" preview illustrated={illustrated} /></div>;
 });
 
 export function Home({ active, modelSlot }: { active: boolean; modelSlot: RefObject<HTMLDivElement> }) {
@@ -134,7 +132,7 @@ export function Home({ active, modelSlot }: { active: boolean; modelSlot: RefObj
         <HomeClimate active={active} />
         {model.canSee('location') ? <div className="card map-card">
           <Link to="/location" className="home-map-link" aria-label="查看车辆位置">
-            {point ? <HomeMap key={Capacitor.getPlatform() === 'android' ? point.lat + ',' + point.lon : 'map'} active={active} lat={point.lat} lon={point.lon}
+            {point ? <HomeMap active={active} lat={point.lat} lon={point.lon}
               illustrated={model.simulated} /> : active && <div className="map-bg" />}
             <span className="map-top tile-title" title={locationAddress}><span className="map-title">{mapTitle}</span><Icon name="chevron" size={13} /></span>
             <span className="map-time">{v.location ? positionAge(model, v.location.at) : '暂无定位'}</span>
@@ -150,10 +148,8 @@ export function Home({ active, modelSlot }: { active: boolean; modelSlot: RefObj
         <Entry icon="plug" title="充电" to="/charging" scheduled={!!scheduled} />
         <Entry icon="tirePressure" title="胎压" alert={model.tireAlerts.some(Boolean)} action={() => showTires(true)} />
         <Entry icon="climatePresets" title="控制" action={() => controls(true)} />
-        <Entry icon="palette" title="外观" to="/appearance" />
       </div>
-      <div className="home-caption">{model.mode === 'ha' ? <Link className="link" to="/login">登录零跑查看实时车况</Link> :
-        <span>{model.simulated ? '模拟数据' : '数据来自零跑云'} · 非官方客户端</span>}</div>
+      {model.mode === 'ha' && <div className="home-caption"><Link className="link" to="/login">登录零跑查看实时车况</Link></div>}
     </div>
     {active && params.get('panel') === 'control' && <VehicleControl close={() => controls(false)} />}
     {active && tires && <Tires close={() => showTires(false)} />}{active && picture && <ParkingPhoto key={model.profileScope + ':' + model.vehicleId} close={() => showPicture(false)} />}

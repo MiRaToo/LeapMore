@@ -87,11 +87,11 @@ try {
   await reopen();
   await tab.click('.charge-options [aria-label="预约充电"]');
   await tab.click('[aria-label="充电重复日期"] [aria-label="周一"]');
-  await tab.click('[aria-label="开始"]');
-  await until(async () => await title() === '开始');
+  await tab.click('[aria-label="充电时段"]');
+  await until(async () => await title() === '充电时段');
   await tab.run('window.finishUpdate()');
   await wait(150);
-  assert.equal(await title(), '开始');
+  assert.equal(await title(), '充电时段');
   assert.equal(await notice(), '');
   await click('确定');
   await until(async () => await title() === '预约充电');
@@ -120,8 +120,9 @@ try {
   assert.match(await tab.run('document.querySelector(".about-sheet").innerText'), /发现新版本 v99\.1\.0/);
   assert.deepEqual(await tab.run('[...document.querySelectorAll(".about-sheet a")].map(a => a.href)'), [
     'https://github.com/MiRaToo/LeapMore/releases/download/v99.1.0/test.apk',
+    'https://leapmore.mirato66.cloud/',
     'https://github.com/MiRaToo/LeapMore/releases/tag/v99.1.0', 'https://gitcode.com/MiraRato/LeapMore',
-    'https://pan.quark.cn/s/9e6168a73f21', 'https://leapmore.mirato66.cloud/',
+    'https://pan.quark.cn/s/9e6168a73f21',
   ]);
 
   assert.equal(await tab.run('document.querySelector(".about-channels a[href*=gitcode]").textContent'), 'GitCode 镜像仓库');

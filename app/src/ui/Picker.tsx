@@ -135,14 +135,42 @@ function TimeWheel({ label, count, current, choose }: { label: string; count: nu
       aria-hidden="true" data-value={two(i)} data-selected={two(i) === current || undefined} onClick={() => select(i)}><span>{two(i)}</span></button>)}
   </div>;
 }
-function TimeForm({ value, apply, close }: { value: string; apply: FieldProps['onValue']; close: () => void }) {
-  const [time, setTime] = useState((value || '00:00').split(':'));
-  return <><div className="time-columns" data-no-sheet-swipe style={{ '--wheel-step': wheelStep + 'px' } as React.CSSProperties}>
+function TimeColumns({ time, setTime }: { time: string; setTime: React.Dispatch<React.SetStateAction<string>> }) {
+  const fields = time.split(':');
+  return <div className="time-columns" data-no-sheet-swipe style={{ '--wheel-step': wheelStep + 'px' } as React.CSSProperties}>
     {['小时', '分钟'].map((label, i) => <div key={label}>
-      <TimeWheel label={label} current={time[i]} count={i ? 60 : 24}
-        choose={next => setTime(prev => prev.map((v, index) => i === index ? next : v))} />
+      <TimeWheel label={label} current={fields[i]} count={i ? 60 : 24}
+        choose={next => setTime(previous => previous.split(':').map((v, index) => i === index ? next : v).join(':'))} />
     </div>)}
-  </div><SheetButtons cancel={close} action={() => { apply(time.join(':')); close(); }} label="确定" /></>;
+  </div>;
+}
+function TimeForm({ value, apply, close }: { value: string; apply: FieldProps['onValue']; close: () => void }) {
+  const [time, setTime] = useState(value || '00:00');
+  return <><TimeColumns time={time} setTime={setTime} />
+    <SheetButtons cancel={close} action={() => { apply(time); close(); }} label="确定" /></>;
+}
+
+type TimeRange = { start: string; end: string };
+type RangeProps = TimeRange & { label: string; disabled?: boolean; onChange: (range: TimeRange) => void };
+export function TimeRangePicker(props: RangeProps) {
+  const { start, end, label, disabled } = props;
+  const display = start && end ? start + ' – ' + end : '选择时段';
+  return <PickerFrame label={label} display={display} className="time-range-trigger" disabled={disabled}>
+    {close => <TimeRangeForm {...props} close={close} />}
+  </PickerFrame>;
+}
+
+function TimeRangeForm({ start, end, onChange, close }: RangeProps & { close: () => void }) {
+  const [from, setFrom] = useState(start || '00:00');
+  const [until, setUntil] = useState(end || '00:00');
+  return <>
+    <div className="time-range-wheels">
+      <div role="group" aria-label="开始时间"><b>开始</b><TimeColumns time={from} setTime={setFrom} /></div>
+      <div role="group" aria-label="结束时间"><b>结束{until < from && ' · 次日'}</b><TimeColumns time={until} setTime={setUntil} /></div>
+    </div>
+    {from === until && <p className="time-range-error" role="status">开始和结束时间不能相同</p>}
+    <SheetButtons cancel={close} disabled={from === until} action={() => { onChange({ start: from, end: until }); close(); }} label="确定" />
+  </>;
 }
 
 const isoDay = (d: Date) => String(d.getFullYear()).padStart(4, '0') + '-' + two(d.getMonth() + 1) + '-' + two(d.getDate());

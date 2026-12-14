@@ -76,9 +76,9 @@ export async function rememberOperationPin(scope: string, mode: OperationMode, p
   return current;
 }
 
-export async function readOperationPin(scope: string, method: 'saved' | 'biometrics'): Promise<string | null> {
+export async function readOperationPin(scope: string, method: 'saved' | 'biometrics', action?: string): Promise<string | null> {
   const id = await keys(scope);
-  return method === 'biometrics' ? secureGetWithBiometrics<string>(id.biometrics) : secureGet<string>(id.reuse);
+  return method === 'biometrics' ? secureGetWithBiometrics<string>(id.biometrics, action) : secureGet<string>(id.reuse);
 }
 
 export async function forgetOperationPin(scope: string): Promise<OperationAuth> {

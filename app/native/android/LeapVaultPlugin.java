@@ -165,15 +165,28 @@ public class LeapVaultPlugin extends Plugin {
             Runnable reject = () -> {
                 if (finished.compareAndSet(false, true)) call.reject("生物识别未通过");
             };
-            var prompt = new BiometricPrompt.Builder(getActivity()).setTitle("验证身份以控车")
+            String action = call.getString("action", "");
+            var prompt = new BiometricPrompt.Builder(getActivity()).setTitle(action.isEmpty() ? "验证身份以控车" : "验证后" + action)
                 .setNegativeButton("改用操作密码", executor, (dialog, which) -> reject.run());
             if (Build.VERSION.SDK_INT >= 30) prompt.setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG);
             try {
-                prompt.build().authenticate(new CancellationSignal(), executor, new BiometricPrompt.AuthenticationCallback() {
+                var cancellation = new CancellationSignal();
+                prompt.build().authenticate(cancellation, executor, new BiometricPrompt.AuthenticationCallback() {
+                    @Override public void onAuthenticationFailed() {
+                        // Stop the system retry before showing the operation PIN.
+                        if (finished.compareAndSet(false, true)) {
+                            cancellation.cancel();
+                            call.reject("生物识别未通过");
+                        }
+                    }
                     @Override public void onAuthenticationSucceeded(BiometricPrompt.AuthenticationResult result) {
                         if (finished.compareAndSet(false, true)) read(call, id);
                     }
-                    @Override public void onAuthenticationError(int code, CharSequence message) { reject.run(); }
+                    @Override public void onAuthenticationError(int code, CharSequence message) {
+                        if (code == BiometricPrompt.BIOMETRIC_ERROR_USER_CANCELED || code == BiometricPrompt.BIOMETRIC_ERROR_CANCELED) {
+                            if (finished.compareAndSet(false, true)) call.reject("已取消验证", "BIOMETRIC_CANCELLED");
+                        } else reject.run();
+                    }
                 });
             } catch (RuntimeException ignored) { call.reject("本机生物识别不可用"); }
         });

@@ -27,6 +27,8 @@ interface DesktopState {
   findAction: string;
   simulated: boolean;
   canLocate: boolean;
+  mapImage?: string;
+  mapSource?: string;
   canLock: boolean;
   canControl: boolean;
   canTrunk: boolean;
@@ -38,6 +40,8 @@ type QuickCatalog = { targets: QuickTarget[]; tiles: Record<string, QuickTarget>
 type WidgetLaunch = { action?: string; target?: string };
 export type DemoQuickEffect = { action: string; vehicleId: string; preset?: PreparationPreset };
 const plugin = registerPlugin<{
+  hasLargeWidget(): Promise<{ active: boolean }>;
+  pin(options: { size: string; columns: number }): Promise<{ requested: boolean }>;
   update(options: { summary: DesktopState }): Promise<void>;
   clear(): Promise<void>;
   take(): Promise<WidgetLaunch>;
@@ -49,6 +53,10 @@ const plugin = registerPlugin<{
   directAvailable(): Promise<{ available: boolean }>;
 }>('LeapWidget');
 export const widgetBridge = {
+  async hasLargeWidget() { return (await plugin.hasLargeWidget()).active; },
+  async pin(size: string, columns: number) {
+    try { return (await plugin.pin({ size, columns })).requested; } catch { return false; }
+  },
   async takeDemo(): Promise<DemoQuickEffect[]> {
     if (!['android','ios'].includes(Capacitor.getPlatform())) return [];
     return JSON.parse((await plugin.takeDemo()).effects);

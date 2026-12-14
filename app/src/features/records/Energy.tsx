@@ -1,5 +1,5 @@
 import { MotionValue } from './MotionValue';
-import { MotionRefresh, useChartReveal } from './useChartReveal';
+import { MotionRefresh, useCardEntrance, useChartReveal } from './useChartReveal';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { ChildPageLink } from '../../ui/pageNavigation';
@@ -26,7 +26,7 @@ import { useCardReorder } from './useCardReorder';
 
 const initialCards: Card[] = ['monthKm', 'weekKm', 'efficiency', 'rank', 'trend', 'totalDays', 'totalKm', 'totalKwh', 'breakdown', 'cost'];
 type SavedCards = string[] | { version?: number; cards: string[] };
-const cloudEnergyQueries = new Set(['energy', 'energy-month', 'energy-week', 'energy-fuel', 'energy-rank', 'energy-composition', 'mileage-summary', 'mileage-days']);
+const cloudEnergyQueries = new Set(['energy', 'energy-month', 'energy-week', 'energy-fuel', 'energy-rank', 'energy-composition', 'mileage-summary', 'mileage-days', 'lifetime-energy']);
 const retryEnergy = (failures: number, error: unknown) => failures === 0 && transientVehicleStateFailure(error);
 function restoreCards(saved?: SavedCards): Card[] {
   if (!saved) return initialCards;
@@ -201,6 +201,13 @@ export function EnergyPage({ active }: { active: boolean }) {
   const summary = useQuery({ queryKey: ['cloud', 'mileage-summary', m.cloudKey, monthStart],
     queryFn: ({ signal }) => m.readCloudVehicle(signal, live => live.getMileageSummary(m.vehicleId, signal)),
     enabled: active && useCloud, retry: false, staleTime: 300_000 });
+  const lifetimeFrom = summary.data?.lifetimeFrom;
+  const lifetime = useQuery({
+    queryKey: ['cloud', 'lifetime-energy', m.cloudKey, lifetimeFrom],
+    queryFn: ({ signal }) => m.readCloudVehicle(signal, live => live.getLifetimeEnergy(m.vehicleId, lifetimeFrom!, signal)),
+    enabled: active && useCloud && cards.includes('totalKwh') && lifetimeFrom != null,
+    retry: false, staleTime: 300_000,
+  });
   const showMap = mileage && cards.includes('monthDriveMap');
   const calendar = useMemo(() => drivingCalendar(today), [today]);
   const earlierMileage = useQuery({
@@ -247,6 +254,12 @@ export function EnergyPage({ active }: { active: boolean }) {
     return { day, km, kwh, efficiency: km !== null && km > 0 && kwh !== null ? 100 * kwh / km : null };
   });
   const periodRows = { day: rows.slice(-1), week: rows.slice(-energyWindow('week', today).days), month: rows.slice(-Number(today.slice(-2))) };
+  // A partial trip sum can differ substantially from the first cloud/HA reading.
+  // Show complete daily mileage as soon as it is available, independently of kWh.
+  const dailyLoading = cloud.isLoading || history.isLoading;
+  function mileageLoading(days: EnergyDay[]) {
+    return summary.isLoading || (dailyLoading && days.some(row => !officialMileage.has(row.day)));
+  }
   const showWeeklyRange = active && mileage && cards.includes('weekRangeAchievement');
   const weeklyRange = useMemo(() => showWeeklyRange ? weeklyRangeAchievement(m.records.trips, today, timeZone) : null,
     [showWeeklyRange, m.records.trips, today, timeZone]);
@@ -267,7 +280,8 @@ export function EnergyPage({ active }: { active: boolean }) {
   const pairedKm = paired.reduce((sum, row) => sum + row.km!, 0);
   const eff = pairedKm ? paired.reduce((sum, row) => sum + row.kwh!, 0) * 100 / pairedKm : null;
   const haReading = m.usesHA && mileage ? m.ha.currentReading : undefined;
-  const lifetimeKwh = m.simulated ? 1741.6 : summary.data?.totalEnergy ?? numberOf(haReading?.used);
+  const lifetimeKwh = m.simulated ? 1741.6 : summary.data?.totalEnergy ?? lifetime.data ?? numberOf(haReading?.used);
+  const lifetimeLoading = summary.isLoading || lifetime.isLoading || (lifetimeKwh == null && m.tripsLoading);
   const lifetimeDays = m.simulated ? 436 : summary.data?.deliveryDays ?? numberOf(haReading?.deliveryDays);
   const lifetimeKm = summary.data?.totalKm ?? m.current.odometer ?? numberOf(haReading?.odometer);
   const recordedKwh = tripTotals.energy;
@@ -283,6 +297,7 @@ export function EnergyPage({ active }: { active: boolean }) {
     setCards(next);
   }
   const page = useCardReorder(active && editing && !adding, move);
+  useCardEntrance(page, mileage);
   function toggleEditing() {
     if (jumpToExpense) closeCostLink();
     if (adding) closeLibrary();
@@ -312,17 +327,26 @@ export function EnergyPage({ active }: { active: boolean }) {
   const averageFuel = m.simulated ? 6.8 : m.mode === 'ha' ? history.data?.fuel : fuelAverage.data;
   function content(key: Card) {
     const info = energyCards[key];
-    if ('period' in info) return <PeriodMetric label={info.label} icon={info.icon} metric={info.metric} period={info.period}
-      wide={info.size === 'wide'} rows={periodRows[info.period]} hours={tripTotals.hours} officialTotal={info.period === 'month' ? (info.metric === 'km' ? summary.data?.monthKm : monthKwh) : null} />;
+    if ('period' in info) {
+      const days = periodRows[info.period];
+      const km = info.metric === 'km', month = info.period === 'month';
+      const officialTotal = month ? (km ? summary.data?.monthKm : monthKwh) : null;
+      const loading = officialTotal == null && (km ? mileageLoading(days) : dailyLoading || (month && monthSplit.isLoading));
+      return <PeriodMetric label={info.label} icon={info.icon} metric={info.metric} period={info.period}
+        wide={info.size === 'wide'} loading={loading} rows={days} hours={tripTotals.hours} officialTotal={officialTotal} />;
+    }
     if (key === 'composition') return <EnergyCompositionCard active={active} today={today} haDays={history.data?.daily}
       haLoading={history.isFetching} haError={history.isError} />;
     if (key === 'monthDriveMap') return <DriveMap calendar={calendar} rows={rows} today={today}
-      loading={earlierMileage.isFetching || summary.isFetching || history.isFetching} />;
+      loading={earlierMileage.isLoading || summary.isLoading || history.isLoading} />;
     if (key === 'cost') return <ExpenseCard active={active} />;
-    if (key === 'trend') return <Trend active={active} period={trendPeriod} choose={setTrendPeriod}
-      rows={rows.filter(row => row.day >= selectedRange.from && row.day <= selectedRange.through)}
-      loading={cloud.isFetching || history.isFetching || (previousMonth && monthlyCloud.isFetching)} />;
-    if (key === 'weekRangeAchievement') return <MetricCard icon={info.icon} label={info.label}
+    if (key === 'trend') {
+      const days = rows.filter(row => row.day >= selectedRange.from && row.day <= selectedRange.through);
+      return <Trend active={active} period={trendPeriod} choose={setTrendPeriod} rows={days}
+        mileageLoading={previousMonth ? dailyLoading || monthlyCloud.isLoading : mileageLoading(days)}
+        loading={dailyLoading || (previousMonth && monthlyCloud.isLoading)} />;
+    }
+    if (key === 'weekRangeAchievement') return <MetricCard icon={info.icon} label={info.label} pending={m.tripsLoading}
       reading={weeklyRange?.percent == null ? '—' : value(weeklyRange.percent, 1) + '%'}
       note={weeklyRange?.count ? weeklyRange.count + ' 段行程' : m.tripsLoading ? '正在读取行程' : '暂无可比行程'} />;
     if (key === 'sinceChargeKm' || key === 'sinceChargeKwh') {
@@ -332,27 +356,28 @@ export function EnergyPage({ active }: { active: boolean }) {
         if (m.chargesLoading || m.tripsLoading || m.cloudRecords.awaitingOfficialCharges) note = '正在读取记录';
         else if (cycle?.chargeEndedAt == null && (m.cloudRecords.error || m.usesHA && m.ha.chargeUnavailable)) note = '充电记录读取失败';
       }
-      return <MetricCard icon={info.icon} label={info.label} reading={value(reading?.value, 1)} unit={km ? 'km' : 'kWh'} note={note} />;
+      return <MetricCard icon={info.icon} label={info.label} reading={value(reading?.value, 1)} unit={km ? 'km' : 'kWh'} note={note}
+        pending={m.tripsLoading || (m.mode === 'cloud' && m.cloudRecords.awaitingOfficialCharges)} />;
     }
-    if (key === 'efficiency') return <MetricCard icon={fuel ? 'fuel' : 'bolt'} label={labelFor(key)}
+    if (key === 'efficiency') return <MetricCard icon={fuel ? 'fuel' : 'bolt'} label={labelFor(key)} pending={fuel ? fuelAverage.isLoading : dailyLoading}
       reading={value(fuel ? averageFuel : eff, 1)} unit={fuel ? 'L/100km' : 'kWh/100km'}>
-      {!fuel && <MiniPlot line points={periodRows.week.map(row => row.efficiency)} label="本周百公里能耗" />}
+      {!fuel && !dailyLoading && <MiniPlot line points={periodRows.week.map(row => row.efficiency)} label="本周百公里能耗" />}
     </MetricCard>;
-    if (key === 'rank') return <MetricCard icon="trophy" label={rankedEfficiency != null ? '近6周排名' : '能耗排名'} reading={percentile || '—'} unit={percentile ? '超过车主比例' : undefined}
+    if (key === 'rank') return <MetricCard icon="trophy" pending={rank.isLoading} label={rankedEfficiency != null ? '近6周排名' : '能耗排名'} reading={percentile || '—'} unit={percentile ? '超过车主比例' : undefined}
       note={rankedEfficiency != null ? value(rankedEfficiency, 1) + ' kWh/100km' : percentile ? '近 6 周' : rank.isFetching ? '正在读取排名…' : m.mode === 'ha' ? '登录后查看排名' : '暂无排名数据'}>
       {percentile && <RankBar percentile={percentile} />}
     </MetricCard>;
-    if (key === 'totalDays') return <MetricCard icon="calendar" label={info.label} reading={statNumber(lifetimeDays, 0)} unit="天" note="交付以来" />;
-    if (key === 'totalKm') return <MetricCard icon="gauge" label={info.label} reading={statNumber(lifetimeKm, 0)} unit="km" note="车辆总里程" />;
-    if (key === 'totalKwh') return <MetricCard icon="battery" label={info.label} reading={statNumber(lifetimeKwh ?? recordedKwh)} unit="kWh"
-      note={lifetimeKwh == null && recordedKwh !== null ? '已记录行程' : '交付以来'} />;
+    if (key === 'totalDays') return <MetricCard icon="calendar" label={info.label} pending={summary.isLoading} reading={statNumber(lifetimeDays, 0)} unit="天" note="交付以来" />;
+    if (key === 'totalKm') return <MetricCard icon="gauge" label={info.label} pending={summary.isLoading} reading={statNumber(lifetimeKm, 0)} unit="km" note="车辆总里程" />;
+    if (key === 'totalKwh') return <MetricCard icon="battery" label={info.label} pending={lifetimeLoading} reading={statNumber(lifetimeKwh ?? recordedKwh)} unit="kWh"
+      note={!lifetimeLoading && lifetimeKwh == null && recordedKwh !== null ? '已记录行程' : '交付以来'} />;
     return <div className="card chart-card breakdown-card"><div className="chart-head"><h3><StatIcon icon={info.icon} />{info.label}</h3>
-        <b className="num">{incompleteHaWeek && '小计 '}<MotionValue text={value(total, 1)} /> <small>kWh</small></b>
+        <b className="num">{incompleteHaWeek && '小计 '}<MotionValue pending={weeklyRead.isLoading && !breakdown} text={value(total, 1)} /> <small>kWh</small></b>
         {displayedWeek && <span className="breakdown-dates">{displayedWeek.from.slice(-5).replace('-', '/')}–{displayedWeek.through.slice(-5).replace('-', '/')}</span>}</div>
         {key === 'breakdownRing' ? <CompositionRing parts={breakdown} total={total} /> :
           <CompositionReadings parts={breakdown} total={total} />}
         {displayedWeek && displayedWeek.from !== range.from && <p className="composition-note">{displayedWeek.from} – {displayedWeek.through}</p>}
-        {weekNote && <p className="composition-note" role="status">{weekNote}</p>}</div>;
+        {weekNote && <p className={weeklyRead.isFetching && !breakdown ? 'sr-only' : 'composition-note'} role="status">{weekNote}</p>}</div>;
   }
   return <div className="energy-screen" hidden={!active}><AppBar title="统计" className="root-heading" action={mileage ?
     <div className="stats-actions" role="group" aria-label="统计操作">

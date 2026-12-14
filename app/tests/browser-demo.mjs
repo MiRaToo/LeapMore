@@ -66,16 +66,17 @@ try{
    [button.textContent, button.getAttribute('aria-label'), !!button.querySelector('svg'), button.offsetHeight >= 44])`),
  ['车辆', '记录', '统计', '我的'].map(label => [label, label, true, true]));
  assert.deepEqual(await b.run(`Array.from(document.querySelectorAll('.home-entries.card > .entry'), entry => entry.textContent)`),
- ['充电', '胎压', '控制', '外观']);
+ ['充电', '胎压', '控制']);
  assert.deepEqual(await b.run(`Array.from(document.querySelectorAll('.home-entries > .entry'), entry => {
    const i = getComputedStyle(entry, '::before');
    return [entry.offsetHeight >= 44, i.content !== 'none' && i.width === '1px' && parseFloat(i.height) < entry.offsetHeight];
- })`), Array(4).fill([true,false]));
+ })`), Array(3).fill([true,false]));
  const shot=async(name)=>{if (!process.env.LEAPMORE_SCREENSHOT_DIR) return; const s=await b.send('Page.captureScreenshot',{format:'png',fromSurface:true});await writeFile(join(process.env.LEAPMORE_SCREENSHOT_DIR,'leapmore-'+name+'.png'), Buffer.from(s.data,'base64'));};
  await shot('home-320');
  assert.ok((await cardSurfaces('.home-cards > .grid2 > .card')).every(surface => surface[1] === '23px' && surface[2] === '0px' && / 0px 7px 18px -3px/.test(surface[3])));
  assert.doesNotMatch(await b.run("document.querySelector('.temp-main').textContent + document.querySelector('.temp-target').textContent"), /\.0℃/);
  await page('/records-source');
+ assert.doesNotMatch(await b.run('document.querySelector(".records-source").innerText'), /充电费用/);
  const [lightSurface] = await cardSurfaces('.sec');
  await b.click('.source-opt:first-of-type');
  for(const path of ['/home','/control','/climate','/charging','/location','/appearance','/energy','/records','/trips/demo-trip-0','/charges/demo-charge-0','/records-source','/background-guide','/ha','/ha-mapping','/mine','/mine/appearance','/vehicle-manage','/operation-pin','/amap','/vehicle-access','/states','/widgets','/driving-lock','/subaccount']) {
@@ -141,6 +142,12 @@ try{
  };
  await toggleSchedule('预约充电', true);
  await b.click('[aria-label="预约充电"]');
+ await b.click('.schedule-sheet [aria-label=充电时段]');
+ assert.equal(await b.run('document.querySelectorAll(".time-range-wheels [role=spinbutton]").length'), 4);
+ await b.click('[aria-label=结束时间] [aria-label=小时] [data-value="22"]');
+ assert.ok(await b.run('!!document.querySelector(".choice-sheet .confirm-btns button:last-child:disabled")'));
+ await b.click('[aria-label=结束时间] [aria-label=小时] [data-value="06"]');
+ await click('确定', '.choice-sheet button');
  await b.click('[aria-label="充电重复日期"] [aria-label="周一"]');
  assert.equal(await b.run('!!document.querySelector("dialog[open] .schedule-sheet")'),true);
  assert.equal(await b.run('!!document.querySelector(".schedule-sheet [role=switch]")'), false);
@@ -387,6 +394,29 @@ try{
    const sheet = document.querySelector('.tariff-sheet'), edge = sheet.getBoundingClientRect().right;
    return Array.from(sheet.querySelectorAll('input')).every(input => input.getBoundingClientRect().right <= edge - 10);
  })()`));
+ await click('分时电价');
+ await b.click('[aria-label=添加交流时段]');
+ assert.equal(await b.run('document.querySelectorAll(".period-row").length'), 3);
+ assert.ok(await b.run('Array.from(document.querySelectorAll(".period-row .choice-trigger")).every(e=>e.scrollWidth<=e.clientWidth)'));
+ const price = () => b.run('Number(document.querySelector(".period-row input").value)');
+ const initial = await price();
+ await b.click('.period-row [aria-label^=提高]');
+ assert.ok(Math.abs(await price() - initial - .01) < 1e-6);
+ await b.click('.period-row .time-range-trigger');
+ await b.click('[aria-label=结束时间] [aria-label=分钟] [data-value="01"]');
+ await click('确定', '.choice-sheet button');
+ await click('保存电价');
+ assert.match(await b.run('document.querySelector(".tariff-sheet [role=alert]").textContent'), /覆盖全天/);
+ await b.click('.period-row .time-range-trigger');
+ await b.click('[aria-label=结束时间] [aria-label=分钟] [data-value="00"]');
+ await click('确定', '.choice-sheet button');
+ await click('直流快充');
+ assert.equal(await b.run('document.querySelectorAll(".period-row").length'), 3);
+ await click('保存电价');
+ await page('/records-source');
+ await click('电价设置', '.records-source button.row');
+ assert.equal(await b.run('document.querySelectorAll(".period-row").length'), 3);
+ assert.ok(Math.abs(await price() - initial - .01) < 1e-6);
  await click('取消'); await page('/records-source');
  await b.run("[...document.querySelectorAll('button.row')].find(e=>e.innerText.startsWith('清理本地记录')).click()");
  assert.ok(!(await b.run('document.body.innerText')).includes('建议每辆车选择一个记录来源'));

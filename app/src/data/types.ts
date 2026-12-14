@@ -91,6 +91,8 @@ export interface CarState {
 }
 
 export interface AcTariff {
+  mode?: 'peak' | 'periods';
+  periods?: TariffPeriod[];
   peak: number;
   valley: number;
   valleyStart: string;
@@ -98,7 +100,7 @@ export interface AcTariff {
   efficiency: number;
 }
 
-export interface DcTariffPeriod {
+export interface TariffPeriod {
   start: string;
   end: string;
   price: number;
@@ -106,7 +108,7 @@ export interface DcTariffPeriod {
 
 export interface Tariff {
   ac: AcTariff;
-  dc: { periods: DcTariffPeriod[]; efficiency: number };
+  dc: { periods: TariffPeriod[]; efficiency: number };
 }
 
 export interface EnergyDay {

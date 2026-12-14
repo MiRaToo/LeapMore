@@ -7,7 +7,7 @@ import { useModelContext } from '../context';
 import { beginAuth, consumeAuth, observeNativeCallback } from '../../data/ha/auth';
 import { normalizeAddress } from '../../data/ha/client';
 import { fields } from '../../data/ha/schema';
-import { AppBar, Hint, Section, Seg, stamp, Switch } from '../../ui/components';
+import { AppBar, Hint, Section, Seg, Sheet, SheetButtons, stamp, Switch } from '../../ui/components';
 import { NetworkError } from '../../platform/network';
 import { usesLocalSessionVault } from '../../platform/secure';
 import { Icon } from '../../ui/Icon';
@@ -22,6 +22,7 @@ export function HAConnect() {
   const [token, setToken] = useState('');
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState('');
+  const [disconnecting, setDisconnecting] = useState(false);
   const [reauthorizing, setReauthorizing] = useState(false);
   const callback = useRef<(url: URL) => void>(() => {});
   callback.current = value => {
@@ -82,14 +83,21 @@ export function HAConnect() {
   const vehicleStatus = ha.identifying ? '正在识别车辆…' : ha.registryUnavailable ? 'HA 实体注册表不可用' :
     !ha.vin ? chooseCar ? '请选择要同步的车辆。' : '未找到可识别的零跑车辆。' :
       availableFields ? `${availableFields} 项历史字段可识别` : '该车辆的历史采样实体不可用';
-  return <><AppBar title="HA 同步设置" back={model.mode ? '/records-source' : '/login'} returnToOrigin sub="行程、充电与历史采样" />
-    <div className="page no-nav">
+  return <><AppBar title="HA 同步设置" back={model.mode ? '/records-source' : '/login'} returnToOrigin />
+    <div className="page no-nav ha-settings">
       {note && <Hint icon="info">{note}</Hint>}
       {model.ha.error && <Hint kind="warn" icon="alert">{model.ha.error}</Hint>}
       {hasClient && config && !reauthorizing ? <>
-        <section className="card ha-connected"><div className="confirm-ic"><Icon name="check" size={24} /></div>
-          <h2>{model.ha.error ? '连接中断 · 本机缓存可用' : '已连接'}</h2><p className="tiny muted">只读访问 · {config.auth === 'oauth' ? 'Home Assistant 官方授权' : '手动令牌'}</p>
-          <p className="tiny muted">{ha.lastSync ? '记录同步于 ' + stamp(ha.lastSync) : '尚无记录同步时间'}</p>
+        <section className="card ha-connected">
+          <div className="ha-server"><Icon name="server" size={23} /><div>
+            <h2>Home Assistant</h2><span>{new URL(config.url).host}</span>
+          </div><span className={'pill' + (ha.error ? ' pending' : ' green')}>{ha.error ? '连接中断' : '已连接'}</span></div>
+          <dl><div><dt>只读访问</dt><dd>{config.auth === 'oauth' ? '官方授权' : '手动令牌'}</dd></div>
+            <div><dt>上次同步</dt><dd>{ha.lastSync ? stamp(ha.lastSync) : '尚未同步'}</dd></div></dl>
+          <button className="btn accent sm" disabled={ha.syncing} onClick={() => {
+            if (model.source !== 'hybrid') model.selectRecordSource('ha');
+            void ha.refresh();
+          }}>{ha.syncing ? '同步中…' : '立即同步'}</button>
         </section>
         <Section title="车辆与记录">
           {chooseCar && <label className="mapping-row"><span>HA 车辆</span><Picker aria-label="HA 车辆" value={ha.vin} onValue={v => ha.selectVehicle(v)}>
@@ -112,23 +120,30 @@ export function HAConnect() {
         <Section title="同步设置"><div className="ha-range"><span>Recorder 同步范围</span><Seg current={config.days} label="同步范围"
           options={[[7, '7 天'], [30, '30 天'], [90, '90 天']]} choose={days => model.ha.setConfig({ ...config, days })} /></div>
           <div className="filter-row"><span>自动同步</span><Switch label="自动同步" checked={config.auto} action={() => model.ha.setConfig({ ...config, auto: !config.auto })} /></div>
-          <button className="btn secondary sm" onClick={() => { setNote(''); setManual(false); setReauthorizing(true); }}>重新登录 HA</button>
         </Section>
-        <button className="btn accent" disabled={ha.syncing} onClick={() => { if (model.source !== 'hybrid') model.selectRecordSource('ha'); void ha.refresh(); }}>{ha.syncing ? '同步中…' : '立即同步'}</button>
-        <button className="btn ghost" onClick={() => void model.ha.disconnect().catch(() => setNote('断开连接失败，请重试。'))}>断开连接</button>
+        <div className="ha-actions">
+          <button className="btn secondary sm" onClick={() => { setNote(''); setManual(false); setReauthorizing(true); }}>重新登录 HA</button>
+          <button className="btn ghost sm" onClick={() => setDisconnecting(true)}>断开连接</button>
+        </div>
+        {disconnecting && <Sheet title="断开 HA 连接？" close={() => setDisconnecting(false)}>
+          <p className="confirm-desc">断开后将停止与这台 Home Assistant 服务器同步。</p>
+          <SheetButtons label="确认断开" danger cancel={() => setDisconnecting(false)} action={() => {
+            setDisconnecting(false);
+            void ha.disconnect().catch(() => setNote('断开连接失败，请重试。'));
+          }} />
+        </Sheet>}
       </> : <>
         <Section title={reauthorizing ? '重新登录 Home Assistant' : '连接 Home Assistant'}>
-        <p className="tiny muted">填写服务器地址。在 Home Assistant 页面登录并授权，返回后会自动识别车辆并同步记录。</p>
         <form className="ha-login-form" onSubmit={e => { e.preventDefault(); void submit(); }}>
           <label htmlFor="ha-server">服务器地址</label>
-          <div className="field"><input id="ha-server" aria-label="HA 地址" value={url} onChange={e => setUrl(e.target.value)} type="url" placeholder="http://homeassistant.local:8123" required spellCheck={false} /></div>
+          <div className="field"><input id="ha-server" aria-label="HA 地址" value={url} onChange={e => setUrl(e.target.value)} type="url" placeholder="http://homeassistant.local:8123" autoCapitalize="none" autoCorrect="off" required spellCheck={false} /></div>
           {manual && <label className="field"><input type="password" aria-label="访问令牌" value={token} onChange={e => setToken(e.target.value)} required placeholder="长期访问令牌" autoComplete="off" /></label>}
           <button type="submit" className="btn accent" disabled={busy}>{busy ? '连接中…' : manual ? '连接并测试' : '登录 Home Assistant'}</button>
           <button type="button" className="btn ghost" disabled={busy} onClick={() => setManual(x => !x)}>{manual ? '返回官方授权' : '手动输入长期访问令牌'}</button>
           {reauthorizing && <button type="button" className="btn ghost" disabled={busy} onClick={() => setReauthorizing(false)}>返回同步设置</button>}
         </form>
         </Section>
-        <Hint icon="shield">应用只读同步 HA 的行程、充电与历史采样。零跑档案接口需要 HA 管理员授权。</Hint>
+        <details className="inline-details"><summary>同步内容与授权</summary><p>只读同步行程、充电与历史采样。零跑档案接口需要 HA 管理员授权。</p></details>
         {manual && <Section title="怎么获取令牌"><p className="small">在 HA 网页版「个人资料 → 安全 → 长期访问令牌」创建，然后粘贴到这里。</p></Section>}
         {config && !model.ha.hasToken && <p className="tiny muted">本机配置已保留。{!Capacitor.isNativePlatform() &&
           (usesLocalSessionVault() ? '连接后会话加密保存于当前浏览器。' : '浏览器凭据仅保留于当前页面会话。')}</p>}

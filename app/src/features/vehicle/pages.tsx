@@ -1,14 +1,14 @@
 import { readSetting } from '../../data/localDatabase';
 import { PreparationSchedules } from './PreparationSchedules';
 import { loadPreparationPresets } from './PreparationPresets';
-import { TimePicker } from '../../ui/Picker';
+import { TimeRangePicker } from '../../ui/Picker';
 import { useEffect, useState } from 'react';
 import { AppBar, Section, Sheet, Switch } from '../../ui/components';
 import { Icon } from '../../ui/Icon';
 import { useModelContext, useVehicleRefreshing } from '../context';
 import { ManualTripCard } from '../records/ManualTripCard';
 import { ControlNotice } from './commands';
-import { CabinMap, chargeLabels, demoPlugLabels, useCabinDraft, useDemoPlug, useVehicleControls } from './controls';
+import { CabinMap, demoPlugLabels, useCabinDraft, useDemoPlug, useVehicleControls } from './controls';
 import { ChargeDisplay, ChargeLimit, ChargeScheduleOption } from './ChargeDisplay';
 import { BatteryPreheat } from './BatteryPreheat';
 import { useChargingConfig } from './chargeSchedules';
@@ -198,9 +198,6 @@ function ChargingControls() {
     c.charging({ schedule: !scheduled }, scheduled ? '关闭预约充电' : '开启预约充电', scheduled ? undefined : scheduleDescription);
   }
   const chargeState = current.charging;
-  const title = simulated ? demoPlugLabels[plug.state] : current.chargeStatusCode === 6 && chargeState === 'plugged' ? '充电已暂停' :
-    current.chargeStatusCode === 3 ? '充电故障' :
-    chargeState === 'unplugged' ? '未连接充电枪' : chargeState === 'plugged' ? '等待充电' : chargeLabels[chargeState];
   const kind: ChargeControl = chargeState === 'charging' ? 'stopCharge' : 'unlockChargeConnector';
   const action = model.vehicle && (simulated || model.client) && model.canSee('control') &&
     permitsChargeControl(model.vehicle, kind) && chargeControlReady(kind, current) ? chargeActions[kind] : null;
@@ -222,7 +219,7 @@ function ChargingControls() {
       <Icon name="refresh" size={20} /></button>} />
     <div className="page no-nav charging-settings">
       <ControlNotice />
-      <ChargeDisplay title={title} action={simulated && model.debug.chargeUnlocked && model.canSee('control') ?
+      <ChargeDisplay action={simulated && model.debug.chargeUnlocked && model.canSee('control') ?
         <button type="button" className="btn secondary charge-status-action" disabled>充电枪已解锁</button> :
         action && <button type="button" className="btn secondary charge-status-action"
         disabled={!!c.reason(kind)} onClick={controlCharging}><Icon name={action.icon} size={17} />{action.title}</button>} />
@@ -251,10 +248,8 @@ function ChargingControls() {
       {panel === 'limit' && storedLimit !== null && <ChargeLimit key={storedLimit} current={storedLimit} disabled={limitDisabled} close={() => setPanel(undefined)}
         apply={limit => c.charging({ limit }, '将充电上限设为 ' + limit + '%', '当前上限为 ' + storedLimit + '%', () => setPanel(undefined))} />}
       {panel === 'schedule' && <Sheet title="预约充电" className="schedule-sheet" close={closeSchedule} showClose>
-        <div className="schedule-grid">
-          <label>开始<TimePicker aria-label="开始" value={schedule.start} disabled={scheduleDisabled} onValue={start => setSchedule({ ...draftSchedule, start })} /></label>
-          <label>结束<TimePicker aria-label="结束" value={schedule.end} disabled={scheduleDisabled} onValue={end => setSchedule({ ...draftSchedule, end })} /></label>
-        </div>
+        <TimeRangePicker label="充电时段" start={schedule.start} end={schedule.end} disabled={scheduleDisabled}
+          onChange={range => setSchedule({ ...draftSchedule, ...range })} />
         <WeekdaySelector days={schedule.days} label="充电重复日期" disabled={scheduleDisabled} change={days => setSchedule({ ...draftSchedule, days })} />
         <p className="muted schedule-note" role="status">{!schedule.start || !schedule.end ? '请选择开始和结束时间' :
           schedule.start === schedule.end ? '开始和结束时间不能相同' : schedule.days === null ? '请选择重复日期' :

@@ -1,4 +1,4 @@
-import type { ChargeSession, ChargeType, Tariff } from './types';
+import type { ChargeSession, ChargeType, Tariff, TariffPeriod } from './types';
 
 export interface ChargeEstimateInput {
   type: ChargeType;
@@ -24,9 +24,30 @@ function inRange(minute: number, start: string, end: string): boolean {
   if (s === e) return false;
   return s < e ? minute >= s && minute < e : minute >= s || minute < e;
 }
+const day = 1440;
+const clockPattern = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
+const lengthOf = (p: TariffPeriod) => (toMinutes(p.end) - toMinutes(p.start) + day) % day;
+
+export function validPeriods(periods: TariffPeriod[]) {
+  if (!periods.length) return false;
+  const sorted = [...periods].sort((a, b) => toMinutes(a.start) - toMinutes(b.start));
+  return sorted.every((p, i) => clockPattern.test(p.start) && clockPattern.test(p.end) && p.start !== p.end &&
+    p.end === sorted[(i + 1) % sorted.length].start) && sorted.reduce((n, p) => n + lengthOf(p), 0) === day;
+}
+
+// Adding a row should preserve the total cost until the user changes a price.
+export function splitPeriod(periods: TariffPeriod[]) {
+  const index = periods.reduce((best, row, i) => lengthOf(row) > lengthOf(periods[best]) ? i : best, 0);
+  const row = periods[index];
+  if (!row || lengthOf(row) < 2) return periods;
+  const middle = (toMinutes(row.start) + Math.floor(lengthOf(row) / 2)) % day;
+  const time = [Math.floor(middle / 60), middle % 60].map(n => String(n).padStart(2, '0')).join(':');
+  return [...periods.slice(0, index), { ...row, end: time }, { ...row, start: time }, ...periods.slice(index + 1)];
+}
+
 export function priceAt(type: 'ac' | 'dc', minute: number, tariff: Tariff): number {
-  if (type === 'ac') return inRange(minute, tariff.ac.valleyStart, tariff.ac.valleyEnd) ? tariff.ac.valley : tariff.ac.peak;
-  const period = tariff.dc.periods.find((p) => inRange(minute, p.start, p.end));
+  if (type === 'ac' && (tariff.ac.mode !== 'periods' || !tariff.ac.periods?.length)) return inRange(minute, tariff.ac.valleyStart, tariff.ac.valleyEnd) ? tariff.ac.valley : tariff.ac.peak;
+  const period = tariff[type].periods!.find((p) => inRange(minute, p.start, p.end));
   return period ? period.price : 0;
 }
 

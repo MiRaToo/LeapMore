@@ -190,7 +190,8 @@ test('Bluetooth key sync uses the signed-in account and requires a matching key 
   const vin = 'TEST0000000000000';
   const route = 'https://fixture.leapmotor.com';
   let group = 'sharedcars', certVin = vin, keyResult = 0, keyType = 0;
-  let syncs = 0, metadataReads = 0;
+  const syncs: string[] = [];
+  let metadataReads = 0;
   let deviceVin = vin, mac = '123456789abc';
   let grant: Record<string, unknown> = { moduleRights: '200', rightList: '170' };
   t.mock.method(globalThis, 'fetch', async (input: string, options: RequestInit) => {
@@ -204,8 +205,7 @@ test('Bluetooth key sync uses the signed-in account and requires a matching key 
     } else if (url.pathname.endsWith('/vehicle/getCarRoute')) {
       data = { vin, appCenter: route };
     } else if (url.pathname.endsWith('/syncBluetoothKeys')) {
-      syncs++;
-      assert.equal(url.origin, route);
+      syncs.push(url.origin);
       assert.equal(new Headers(options.headers).get('XFX-CDN-CROSS-NODE'), 'fixture-token');
       const form = new URLSearchParams(String(options.body));
       assert.equal(form.get('vin'), vin);
@@ -232,10 +232,19 @@ test('Bluetooth key sync uses the signed-in account and requires a matching key 
   await assert.rejects(fetchKey, /共享有效期/);
   group = 'vehicleList';
   await assert.rejects(fetchKey, /未授权此车辆/);
-  assert.equal(syncs, 0);
+  assert.equal(syncs.length, 0);
   group = 'sharedcars';
   grant = { moduleRights: '100', rightList: [110], durationType: '0' };
-  for (keyResult of [3, 39, 403]) await assert.rejects(fetchKey, client.BluetoothKeyDenied);
+  for (keyResult of [3, 39]) {
+    await assert.rejects(fetchKey, client.BluetoothKeyAuthRejected);
+    assert.deepEqual(syncs.splice(0), [route, 'https://appgateway.leapmotor.com']);
+  }
+  keyResult = 403;
+  await assert.rejects(fetchKey, client.BluetoothKeyDenied);
+  assert.deepEqual(syncs.splice(0), [route], 'explicit denial stops before fallback');
+  keyResult = 429;
+  await assert.rejects(fetchKey, /限制操作频率/);
+  assert.deepEqual(syncs.splice(0), [route], 'rate limiting stops before fallback');
   assert.equal(metadataReads, 0, 'vehicle address is only needed after successful issuance');
   keyResult = 0;
   certVin = '';
@@ -271,11 +280,11 @@ test('Bluetooth key sync uses the signed-in account and requires a matching key 
   assert.equal(metadataReads, previousReads + 2, 'iOS can still enroll without an advertised address');
   await assert.rejects(fetchKey, /未提供本车的蓝牙地址/);
   mac = '123456789abc';
-  const previousSyncs = syncs;
+  const previousSyncs = syncs.length;
   group = '';
   await assert.rejects(fetchKey, /未授权此车辆/);
   assert.deepEqual(remembered, [], 'revocation reaches the session even when enrollment stops');
-  assert.equal(syncs, previousSyncs);
+  assert.equal(syncs.length, previousSyncs);
   group = 'bindcars';
   grant = {};
   certVin = 'OTHER000000000000';

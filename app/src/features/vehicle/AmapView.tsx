@@ -1,5 +1,5 @@
 import { memo, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import type { CSSProperties } from 'react';
+import type { ComponentProps, CSSProperties } from 'react';
 import { favoriteIcon, useSetting } from '../../data/preferences';
 import { kmBetween } from '../../data/ha/measurements';
 import { Icon } from '../../ui/Icon';
@@ -104,7 +104,7 @@ export type FavoriteMarker = { place: Favorite; point: { lat: number; lon: numbe
 // Store local coordinates relative to the first point. Subtracting the
 // origin before handing values to SVG avoids float precision loss at high zoom.
 const routeZoom = 18;
-export const AmapView = memo(function AmapView({ lat, lon, height = 240, marker = 'car', name = marker === 'charge' ? '充电位置' : '车辆位置', live = false, preview = false, illustrated: demo = false, favorites, locationTarget, onLocateVehicle, route, animateRoute = false, selectedAt, onRouteSelect }: {
+export const AmapView = memo(function AmapView({ lat, lon, height = 240, marker = 'car', name = marker === 'charge' ? '' : '车辆位置', live = false, preview = false, illustrated: demo = false, favorites, locationTarget, onLocateVehicle, route, animateRoute = false, selectedAt, onRouteSelect }: {
   lat: number; lon: number; height?: CSSProperties['height']; name?: string; live?: boolean; preview?: boolean; illustrated?: boolean;
   favorites?: FavoriteMarker[]; locationTarget?: FavoriteMarker | 'vehicle'; onLocateVehicle?: () => void;
   marker?: 'car' | 'charge'; route?: RoutePoint[]; animateRoute?: boolean; selectedAt?: number | null; onRouteSelect?: (at: number | null) => void;
@@ -355,8 +355,8 @@ export const AmapView = memo(function AmapView({ lat, lon, height = 240, marker 
         className={marker === 'charge' ? 'amap-car record-station' : 'amap-car'}
         style={{ left: carLeft, top: carTop }}
         onClick={() => { onLocateVehicle?.(); setFollow(true); updateCamera({ center: [lat, lon], zoom: z }); }}
-        aria-label={name}
-        title={name}
+        aria-label={name || '充电位置'}
+        title={name || undefined}
       >
         <Icon name={marker === 'charge' ? 'bolt' : 'car'} size={15} />
         {marker === 'charge' && <span>{name}<time>{pinTime}</time></span>}
@@ -458,3 +458,8 @@ export const AmapView = memo(function AmapView({ lat, lon, height = 240, marker 
     </div>
   );
 });
+
+// Keep the last frame while hidden. Apply new vehicle coordinates on return.
+export const VehicleMap = memo(function VehicleMap({ active, ...props }: ComponentProps<typeof AmapView> & { active: boolean }) {
+  return <AmapView {...props} />;
+}, (_, next) => !next.active);

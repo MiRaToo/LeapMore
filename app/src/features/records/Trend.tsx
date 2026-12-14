@@ -15,13 +15,14 @@ const metrics = [
 
 type Period = 'week' | 'month';
 
-export function Trend({ active, period, choose, rows, loading }: {
-  active: boolean; period: Period; choose: (period: Period) => void; rows: EnergyDay[]; loading: boolean;
+export function Trend({ active, period, choose, rows, loading, mileageLoading }: {
+  active: boolean; period: Period; choose: (period: Period) => void; rows: EnergyDay[]; loading: boolean; mileageLoading: boolean;
 }) {
   const [series, setSeries] = useState(0);
   const [line, setLine] = useState(false);
   const metric = metrics[series];
-  const values = rows.map(row => row[metric.key]);
+  const pending = metric.key === 'km' ? mileageLoading : loading;
+  const values = rows.map(row => pending ? null : row[metric.key]);
   const numbers = values.filter((v): v is number => v !== null);
   const reveal = useChartReveal<SVGGElement>(numbers.length ? [metric.key, period, line, ...values].join(',') : null);
   const paired = rows.filter(r => r.km !== null && r.km > 0 && r.kwh !== null);
@@ -53,7 +54,7 @@ export function Trend({ active, period, choose, rows, loading }: {
       </div>
     </div>
     <div className="trend-overview">
-      <div className="trend-total num"><b><MotionValue text={value(total, 1)} /></b> {metric.unit}</div>
+      <div className="trend-total num"><b><MotionValue pending={pending} text={value(total, 1)} /></b> {metric.unit}</div>
       <div className="series-chips" role="group" aria-label="趋势指标">{metrics.map((m, i) =>
         <button type="button" className="schip" aria-pressed={series === i} key={m.key} onClick={() => setSeries(i)}>{m.label}</button>)}
       </div>
@@ -63,7 +64,7 @@ export function Trend({ active, period, choose, rows, loading }: {
       <svg className="chart-svg" viewBox="0 0 350 84" role="img" aria-label={metric.label + ' · ' + metric.unit}>
         {[0, topTick / 2, topTick].map(n => <Fragment key={n}>
           <line x1={left} x2={right} y1={y(n)} y2={y(n)} stroke="var(--line-strong)" />
-          <text x={23} y={y(n) + 4} textAnchor="end" fontSize={12} fill="var(--text2)">{n}</text>
+          {!pending && <text x={23} y={y(n) + 4} textAnchor="end" fontSize={12} fill="var(--text2)">{n}</text>}
         </Fragment>)}
         {!!numbers.length && <g className="plot-series" key={metric.key + period + line} ref={reveal}>
           {line && <path data-trace="" pathLength="1" d={path} fill="none" strokeWidth={2.2} stroke={metric.color} strokeLinejoin="round" />}
@@ -81,9 +82,9 @@ export function Trend({ active, period, choose, rows, loading }: {
     {rows.length > 0 && <div className="energy-trend-footer">
       <span>{dateCaption(rows[0].day)} – {dateCaption(rows[rows.length - 1].day)}</span>
       <span role="status" id="energy-day-reading">{week ? '周' + weekdays[index] : dateCaption(rows[index].day)}
-        {' '}<b className="num"><MotionValue text={value(values[index], 1)} /> {metric.unit}</b></span>
+        {' '}<b className="num"><MotionValue pending={pending} text={value(values[index], 1)} /> {metric.unit}</b></span>
     </div>}
-    {loading && !numbers.length ? <p className="composition-note" role="status">正在读取统计数据…</p> :
-      numbers.length < rows.length && <p className="composition-note">空白日期缺少{metric.label}采样，仅统计已读取的数据。</p>}
+    <p className="composition-note" role="status">{pending ? '正在读取统计数据…' :
+      numbers.length < rows.length && <>空白日期缺少{metric.label}采样，仅统计已读取的数据。</>}</p>
   </div>;
 }

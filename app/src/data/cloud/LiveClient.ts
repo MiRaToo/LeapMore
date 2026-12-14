@@ -38,6 +38,7 @@ const REGION = 'CN';
 const LANGUAGE = 'zh-CN';
 
 export class BluetoothKeyDenied extends RemoteCommandError {}
+export class BluetoothKeyAuthRejected extends RemoteCommandError {}
 class BluetoothAddressMismatch extends RemoteCommandError {}
 
 export interface AccountLogin {
@@ -969,6 +970,60 @@ export class LiveVehicleClient implements VehicleClient {
     return address.match(/../g)!.join(':');
   }
 
+  private async syncBluetoothCertificate(vehicle: Vehicle, signal: AbortSignal) {
+    const { vin, carType } = vehicle;
+    const center = await this.appointmentOrigin(vehicle, 12000);
+    const failures: string[] = [];
+    let rejected = false;
+    // The assigned app center uses account authentication. The public gateway
+    // also requires a vehicle signature over the complete signed form.
+    for (const gateway of [false, true]) {
+      signal.throwIfAborted();
+      const issue = bluetoothKeyIssue(vehicle);
+      if (issue) throw new RemoteCommandError(issue);
+      const nonce = () => String(1_000_000 + crypto.getRandomValues(new Uint32Array(1))[0]! % 9_000_000);
+      const fields = { vin, timespan: String(Date.now()), deviceID: this.deviceId, nonce: nonce() };
+      const signStr = md5(sortAndConcat({ ...fields, token: this.account.token })).slice(8, 24);
+      const form = { ...fields, signStr };
+      const headers = { ...accountHeaders(this.deviceId), 'Content-Type': 'application/x-www-form-urlencoded',
+        'XFX-CDN-VRS': 'v4', 'XFX-CDN-CROSS-NODE': this.account.token };
+      if (gateway) {
+        // The form nonce takes precedence in the signature. The header nonce is independent.
+        Object.assign(headers, await signedHeaders(this.car, this.vehicleUserId, this.deviceId, form, vin, carType),
+          { nonce: nonce(), digest: '' });
+      }
+      signal.throwIfAborted();
+      const origin = gateway ? CAR_BASE : center;
+      const reply = await requestJson('POST', origin + '/carownerservice/v3/api/bluetoothkey/combine/syncBluetoothKeys', {
+        headers, body: new URLSearchParams(form).toString(), timeoutMs: 12000, probe: true,
+      });
+      signal.throwIfAborted();
+      const status = Number(reply._status);
+      const codes = [reply.code ?? reply.status, reply.result].filter(code => code != null).map(String)
+        .filter(code => code !== '0' && code !== '200');
+      if (vehicleRateLimited(reply) || codes.some(code => code === '429' || code === '1023')) {
+        throw new RemoteCommandError('零跑云限制操作频率，请稍后再试。');
+      }
+      if (codes.includes('403') || codes.includes('40')) {
+        throw new BluetoothKeyDenied('零跑云拒绝了本次蓝牙钥匙申请，请核对车辆授权。');
+      }
+      const httpError = status < 200 || status >= 300;
+      if (!httpError && !reply._raw && reply.success !== false && !codes.length) return reply;
+
+      // Report only numeric status codes. A login/signature failure must never revoke a shared key.
+      const code = codes.find(value => /^\d{1,9}$/.test(value));
+      const reason = httpError ? 'HTTP ' + status : code ? '业务码 ' + code : '响应异常';
+      failures.push((gateway ? '公共网关' : '车辆服务') + ' ' + reason);
+      const auth = status === 401 || codes.some(value => value === '3' || cloudAuthErrors.has(Number(value)) ||
+        cloudSignatureErrors.has(Number(value)));
+      rejected ||= auth;
+      if (!auth && ![403, 404, 405].includes(status) && status < 500 && !codes.includes('404')) break;
+    }
+    const detail = '（' + failures.join('，') + '）';
+    if (rejected) throw new BluetoothKeyAuthRejected('蓝牙钥匙登录校验失败' + detail + '，请重新登录零跑账号。');
+    throw new RemoteCommandError('蓝牙钥匙证书同步失败' + detail + '。');
+  }
+
   async getBluetoothKey(vehicleId: string, vin: string, signal: AbortSignal, platform: 'android' | 'ios' = 'android',
     remember?: (vehicles: Vehicle[]) => Promise<void>) {
     signal.throwIfAborted();
@@ -981,23 +1036,7 @@ export class LiveVehicleClient implements VehicleClient {
     if (!vehicle) throw new RemoteCommandError('当前账号未授权此车辆。');
     const issue = bluetoothKeyIssue(vehicle);
     if (issue) throw new RemoteCommandError(issue);
-    const origin = await this.appointmentOrigin(vehicle, 12000);
-    signal.throwIfAborted();
-    const fields = { vin, timespan: String(Date.now()), deviceID: this.deviceId,
-      nonce: String(1_000_000 + crypto.getRandomValues(new Uint32Array(1))[0]! % 9_000_000) };
-    const signStr = md5(sortAndConcat({ ...fields, token: this.account.token })).slice(8, 24);
-    const reply = await requestJson('POST', origin + '/carownerservice/v3/api/bluetoothkey/combine/syncBluetoothKeys', {
-      headers: { ...accountHeaders(this.deviceId), 'Content-Type': 'application/x-www-form-urlencoded',
-        'XFX-CDN-VRS': 'v4', 'XFX-CDN-CROSS-NODE': this.account.token },
-      body: new URLSearchParams({ ...fields, signStr }).toString(), timeoutMs: 12000,
-    });
-    signal.throwIfAborted();
-    const codes = [reply.code ?? reply.status, reply.result].filter(code => code != null).map(String);
-    if (Number(reply._status) === 403 || codes.some(code => ['3', '39', '403'].includes(code))) {
-      throw new BluetoothKeyDenied('零跑云未向当前账号提供此车的蓝牙钥匙，请核对车辆授权。');
-    }
-    if (reply._raw || Number(reply._status) >= 400 || reply.success === false ||
-      codes.some(code => !['0', '200'].includes(code))) throw new RemoteCommandError('蓝牙钥匙证书同步失败。');
+    const reply = await this.syncBluetoothCertificate(vehicle, signal);
     const key = record(record(reply.data).bluetoothKey ?? reply.bluetoothKey ?? reply);
     if ((vehicle.shared || key.vin != null && key.vin !== '') && key.vin !== vin) throw new RemoteCommandError('蓝牙钥匙与当前车辆不匹配。');
     const { ecdhPublicKey, passwordCard, plainText, signResult } = key;
@@ -1306,28 +1345,28 @@ export class LiveVehicleClient implements VehicleClient {
     }, vin, true);
     return dailyMileage(record(response.data)).filter(row => row.day >= from && row.day <= through);
   }
-  async getMileageSummary(vehicleId: string, signal: AbortSignal) {
+  private async mileageTotals(vehicleId: string, from: number, end: number, signal: AbortSignal) {
     const vin = await this.resolveVin(vehicleId);
+    signal.throwIfAborted();
+    const response = await this.energyGet('mileage/energy/detail', {
+      vin, begintime: String(from), endtime: String(end),
+    }, vin);
+    return record(response.data);
+  }
+  async getLifetimeEnergy(vehicleId: string, from: number, signal: AbortSignal) {
+    const total = num((await this.mileageTotals(vehicleId, from, Date.now(), signal)).totalEnergy);
+    return total !== null && total >= 0 ? total : null;
+  }
+  async getMileageSummary(vehicleId: string, signal: AbortSignal) {
     const end = Date.now(), monthStart = Date.parse(cloudDay(end).slice(0, 7) + '-01T00:00:00+08:00');
-    const read = async (from: number) => {
-      signal.throwIfAborted();
-      const response = await this.energyGet('mileage/energy/detail', {
-        vin, begintime: String(from), endtime: String(end),
-      }, vin);
-      return record(response.data);
-    };
-    const month = await read(monthStart);
+    const month = await this.mileageTotals(vehicleId, monthStart, end, signal);
     const nonnegative = (v: unknown) => { const n = num(v); return n !== null && n >= 0 ? n : null; };
     const deliveryDays = nonnegative(month.deliveryDays);
-    let totalEnergy: number | null = null;
-    if (deliveryDays !== null) {
-      const delivered = dayStart(end) - Math.ceil(deliveryDays) * 86_400_000;
-      try {
-        const entire = delivered >= monthStart ? month : await read(delivered);
-        totalEnergy = nonnegative(entire.totalEnergy);
-      } catch (error) { if (signal.aborted || vehicleCredentialsRejected(error) || error instanceof CloudRateLimited) throw error; }
-    }
-    return { deliveryDays, totalKm: nonnegative(month.totalmileage), totalEnergy, monthKm: nonnegative(month.totalAccumulatedMileage),
+    const delivered = deliveryDays === null ? null : dayStart(end) - Math.ceil(deliveryDays) * 86_400_000;
+    // Publish mileage immediately. Only older vehicles need a separate lifetime energy query.
+    const lifetimeFrom = delivered !== null && delivered < monthStart ? delivered : null;
+    const totalEnergy = delivered !== null && delivered >= monthStart ? nonnegative(month.totalEnergy) : null;
+    return { deliveryDays, totalKm: nonnegative(month.totalmileage), totalEnergy, lifetimeFrom, monthKm: nonnegative(month.totalAccumulatedMileage),
       daily: dailyMileage(month) };
   }
   async getEnergyRank(vehicleId: string) {

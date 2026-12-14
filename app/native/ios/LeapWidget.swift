@@ -1,6 +1,7 @@
 import AppIntents
 import SwiftUI
 import WidgetKit
+import UIKit
 
 private struct Snapshot: Decodable {
     var vehicleName: String? = nil
@@ -22,6 +23,8 @@ private struct Snapshot: Decodable {
     var trunkOpen: Bool? = nil
     var simulated: Bool? = nil
     var canLocate: Bool? = nil
+    var mapImage: String? = nil
+    var mapSource: String? = nil
     var canLock: Bool? = nil
     var canControl: Bool? = nil
     var canTrunk: Bool? = nil
@@ -135,7 +138,6 @@ private struct Card: View {
 
     private var header: some View {
         HStack(spacing: small ? 3 : 5) {
-            icon("car", size: small ? 14 : 17)
             Text(item.vehicleName ?? "LeapMore")
                 .font(.system(size: small ? 11 : 14, weight: .semibold)).minimumScaleFactor(0.8)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -227,13 +229,17 @@ private struct Card: View {
 
     private var location: some View {
         let example = item.simulated == true
+        let map = item.mapImage.flatMap { Data(base64Encoded: $0) }.flatMap { UIImage(data: $0) }
         return Link(destination: URL(string: "com.leapmore.app://widget/action?action=location")!) {
             GeometryReader { bounds in
                 ZStack(alignment: .bottomLeading) {
-                    Image(dark ? "widget_roads_dark" : "widget_roads_light")
-                        .renderingMode(.original).resizable().scaledToFill()
-                        .frame(width: bounds.size.width, height: bounds.size.height)
-                    if example {
+                    if let map {
+                        Image(uiImage: map).resizable().scaledToFill()
+                            .frame(width: bounds.size.width, height: bounds.size.height)
+                    } else if example {
+                        Image(dark ? "widget_roads_dark" : "widget_roads_light")
+                            .renderingMode(.original).resizable().scaledToFill()
+                            .frame(width: bounds.size.width, height: bounds.size.height)
                         icon("car", size: 15).foregroundStyle(.white)
                             .frame(width: 24, height: 24).background(Color(red: 0.27, green: 0.47, blue: 0.64), in: Circle())
                             .overlay(Circle().stroke(.white, lineWidth: 1.2))
@@ -242,10 +248,10 @@ private struct Card: View {
                     }
                     VStack(alignment: .leading, spacing: 2) {
                         HStack(spacing: 4) {
-                            Text(example ? "世纪公园" : "车辆位置").font(.system(size: 11, weight: .semibold))
+                            Text(example ? "世纪公园" : (map == nil ? "车辆位置" : item.mapSource ?? "地图")).font(.system(size: 11, weight: .semibold))
                             Image(systemName: "chevron.right").font(.system(size: 8))
                         }
-                        Text(example ? "演示位置" : "在 App 中查看").font(.system(size: 10)).foregroundStyle(muted)
+                        if map == nil { Text(example ? "演示位置" : "在 App 中查看").font(.system(size: 10)).foregroundStyle(muted) }
                     }
                     .padding(.horizontal, 7).padding(.vertical, 5)
                     .background(background.opacity(0.96), in: RoundedRectangle(cornerRadius: 7)).padding(6)

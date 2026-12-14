@@ -13,7 +13,7 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { diagnosticCsv, diagnosticText, diagnosticFamily, diagnosticRuns, diagnosticSteps, diagnosticYear, modelFinding, subscribeDiagnostics } from '../../data/modelDiagnostics';
 import { saveTextFile } from '../../platform/settings';
 import { stateIdentityLabels } from '../../data/cloud/stateIdentity';
-import { Row, Section, stamp } from '../../ui/components';
+import { Row, Section, Sheet, stamp } from '../../ui/components';
 import { Icon, type IconName } from '../../ui/Icon';
 import { useVehicleVisual, VehicleModel } from '../appearance/VehicleModel';
 import { useModelContext } from '../context';
@@ -37,7 +37,8 @@ function DiagnosticHeading({ icon, title }: { icon: IconName; title: string }) {
 type NetworkReport = { trace?: ReturnType<ReturnType<typeof startReadTrace>>; at: string; environment: Record<string, string>; checks: Record<Exclude<CheckName, 'region'>, CheckResult> & { region?: CheckResult } };
 const iso = (at: number | undefined) => at ? new Date(at).toISOString() : 'unknown';
 
-export function Diagnostics() {
+export function Diagnostics({ platform }: { platform: string }) {
+  const [exportOpen, setExportOpen] = useState(false);
   const m = useModelContext();
   const recording = m.mode === 'cloud' && !!m.cloudKey && hasBackgroundRecorder();
   const eligible = m.usesPhone && !m.expired && m.grants.mileage;
@@ -131,11 +132,26 @@ export function Diagnostics() {
   }
   const explanation = m.expired ? '重新登录后可检测本车车模。' :
     m.mode === 'cloud' ? '选择已授权车辆后可检测本车车模。' : '登录零跑账号并选车后可检测本车车模。';
+  const source = m.simulated ? '本机演示' : m.mode === 'ha' ? 'Home Assistant' : m.mode === 'cloud' ? '零跑云' : '未登录';
+  const recent = m.current.reportedAt || m.current.at;
+  const state = !m.mode ? '尚未登录' : m.expired || m.mode === 'ha' && m.ha.expired ? '会话已失效' :
+    !m.vehicle ? '未选择车辆' : m.scenario === 'offline' || m.mode === 'ha' && m.ha.error ? '连接中断' :
+    m.scenario === 'stale' ? '车况待更新' : !recent ? '等待同步' : '车况已同步';
   return <>
-    <Section className="diagnostic-card">
-      <DiagnosticHeading icon="wifi" title="网络与车辆诊断" />
-      <p>检查零跑服务连接和车况读取。遇到故障时，可在重新登录前检测并导出报告。</p>
-      <button className="btn accent sm" disabled={testing} onClick={() => void checkNetwork()}>{testing ? '正在检测网络与车辆…' : '检测网络与车辆'}</button>
+    <div className="diagnostic-status" data-online={state === '车况已同步'}>
+      <i /><div><strong>{state}</strong><small>{recent && m.vehicle ? '最近车况 · ' + stamp(recent) : source}</small></div>
+    </div>
+    <Section title="运行信息" className="diagnostic-card">
+      <dl className="diagnostic-info">
+        <div><dt>数据来源</dt><dd>{source}</dd></div>
+        <div><dt>当前车辆</dt><dd>{m.vehicle ? m.name : '未选择'}</dd></div>
+        <div><dt>应用版本</dt><dd>{platform}</dd></div>
+        <div><dt>诊断检查</dt><dd>{testing ? '检查中…' : networkReport ? stamp(Date.parse(networkReport.at)) : '尚未检查'}</dd></div>
+      </dl>
+      <div className="diagnostic-pair">
+        <button className="btn accent" disabled={testing} onClick={() => void checkNetwork()}>{testing ? '检查中…' : '检测网络与车辆'}</button>
+        <button className="btn ink-button" disabled={testing || !!saving} onClick={() => { setNotice(''); setExportOpen(true); }}>导出报告</button>
+      </div>
       {loginFailure && <p>最近失败 · {stamp(Date.parse(loginFailure.at))} · {loginFailure.stage ? loginStages[loginFailure.stage] : '账号请求'}
         {' · ' + failureLabels[loginFailure.kind]}{loginFailure.nativeCode ? '（鸿蒙 ' + loginFailure.nativeCode + '）' : ''}</p>}
       {networkError && <p role="status">{networkError}</p>}
@@ -175,8 +191,7 @@ export function Diagnostics() {
         </li>)}</ol>
       </details>)}
     </Section>
-    <Section className="diagnostic-card">
-      <DiagnosticHeading icon="file" title="诊断报告" />
+    {exportOpen && <Sheet title="导出诊断报告" showClose close={saving ? undefined : () => setExportOpen(false)}>
       <p>包含设备版本、网络检测、车辆读取{recording ? "、后台采样" : ""}和最近三次车模加载记录。已排除账号、车架号、位置、Wi-Fi 名称和素材密钥。</p>
       <p>分享前请留意报告中的时间和车况信息。</p>
       <div className="diagnostic-exports">{(['txt', 'csv'] as const).map(format =>
@@ -184,7 +199,7 @@ export function Diagnostics() {
           <Icon name="download" size={16} />{saving === format ? '正在导出…' : '导出 ' + format.toUpperCase()}
         </button>)}</div>
       {notice && <p role="status">{notice}</p>}
-    </Section>
+    </Sheet>}
     {m.mode === 'cloud' && m.vehicle && <details className="card diagnostic-fold">
       <summary>动力类型与续航<Icon name="chevrond" size={16} /></summary>
       <div className="diagnostic-fold-body">

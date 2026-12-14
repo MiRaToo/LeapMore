@@ -109,7 +109,7 @@ function UpdateLink({ link, open }: {
   link: ReturnType<typeof downloadLinks>[number]; open: (event: MouseEvent<HTMLAnchorElement>) => void;
 }) {
   return <a className={'btn update-destination ' + (link.file ? 'secondary' : 'text-link')} href={link.url}
-    onClick={open} target="_blank" rel="noreferrer"><span>{link.label}</span><Icon name="external" size={15} /></a>;
+    onClick={open} target="_blank" rel="noreferrer"><span>{link.label}</span>{!link.file && <Icon name="external" size={15} />}</a>;
 }
 
 function noteText(text: string) {
@@ -212,7 +212,7 @@ export function AboutPage({ simulateUpdate }: { simulateUpdate: boolean }) {
   const destinations = downloadLinks(latest);
   const installer = destinations.find(link => link.file);
   const website = { label: 'LeapMore 官网', url: officialWebsite, file: false };
-  const targets = [...destinations, website];
+  const targets = [website, ...destinations];
   const probes = useQueries({ queries: targets.map(({ url, file }) => ({
     queryKey: ['release-link', checkedAt, url], queryFn: () => checkLinkAccess(url, file), enabled: checkedAt > 0,
     staleTime: Infinity, gcTime: 60_000, retry: false, refetchOnWindowFocus: false, refetchOnReconnect: false, networkMode: 'always' as const,
@@ -268,12 +268,10 @@ export function AboutPage({ simulateUpdate }: { simulateUpdate: boolean }) {
       }}>此版本不再提示</button>}
     </Sheet>}
     <section className="about-channels" aria-label="下载渠道"><h2>下载渠道</h2>
-      <div className="update-links">{destinations.filter(link => !link.file).map(link =>
+      <div className="update-links">{targets.filter(link => !link.file).map(link =>
         <UpdateLink key={link.url} link={link} open={open} />)}</div>
     </section>
     <div className="about-update-settings row"><span className="t">打开时提醒新版本</span><Switch label="打开时提醒新版本" checked={notify} action={() => setNotify(!notify)} /></div>
-    <a className="btn about-website" href={website.url} onClick={open} target="_blank" rel="noreferrer">
-      <span>{website.label}</span><Icon name="external" size={15} /></a>
     {error && <p role="status">{error}</p>}
     <details className="about-license">
       <summary>应用说明与开源许可<Icon name="chevron" size={15} /></summary>

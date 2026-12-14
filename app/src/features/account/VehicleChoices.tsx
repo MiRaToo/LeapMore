@@ -15,13 +15,13 @@ export function VehicleChoices({ selected, choose, manage, disableSelected }: {
     const source = car.source === 'ha' ? 'Home Assistant' : car.boundOwner && !car.shared ? '车主账号' : '授权账号';
     const role = manage ? source : car.shared ? '共享车辆' : current ? '当前车辆' : '授权车辆';
     return <button type="button" key={car.id} className={'vcard' + (current ? ' selected' : '')}
-      aria-pressed={current} disabled={disableSelected && current} onClick={() => choose(car.id)}>
+      aria-pressed={current} aria-description={manage ? [car.model, car.year, car.vin?.slice(-4), role].filter(Boolean).join(' · ') : undefined} disabled={disableSelected && current} onClick={() => choose(car.id)}>
       {model.simulated && car.model === 'C10' ? <img className="vehicle-landscape" src={demoPaintPreview(car.id === model.vehicleId ? model.paint : undefined)} alt="" /> :
         hasLocalCarAssets && ['C10','B10'].includes(car.model) ? <img src={asset(car.model === 'B10' ? 'b10.png' : 'c10.png')} alt="" /> :
         <span className="vcard-icon"><Icon name="car" size={30} /></span>}
       <span className="info"><span className="name">{label}</span>
-        <span className="meta">{car.model} {car.year || ''}{car.vin && ' · ••••' + car.vin.slice(-4)}</span>
-        <span className="meta">{role}</span></span>
+        {!manage && <><span className="meta">{car.model} {car.year || ''}{car.vin && ' · ••••' + car.vin.slice(-4)}</span>
+        <span className="meta">{role}</span></>}{manage && model.vehicles.some(other => other.id !== car.id && (model.localVehicleName(other) || other.nickname) === label) && car.vin && <span> · {car.vin.slice(-4)}</span>}</span>
       <span className="vehicle-check" aria-hidden="true">{current && <Icon name="check" size={14} />}</span>
     </button>;
   })}</>;

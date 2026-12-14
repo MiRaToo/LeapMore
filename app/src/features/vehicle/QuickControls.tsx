@@ -83,7 +83,7 @@ export function PublishQuickControls() {
     let issue: string | undefined;
     if (!car) issue = '绑定的车辆已不可用，请重新选择车辆';
     else if (car.car.id !== m.vehicleId) { m.setVehicleId(car.car.id); return; }
-    else if (!m.usesPhone) issue = '请先在记录数据源中启用手机记录';
+    else if (!m.usesPhone) issue = '请先在记录数据源中启用 App 后台记录';
     else if (!m.grants.mileage || !recorder.available) issue = '当前账号没有这辆车的记录权限';
     else if (recorder.busy || !recorder.state && !recorder.issue) return;
     else if (!recorder.state) issue = recorder.issue;

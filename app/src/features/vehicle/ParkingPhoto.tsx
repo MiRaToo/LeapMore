@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useLayoutEffect, useRef, useState } from 'react';
 import { Sheet } from '../../ui/components';
 import { useModelContext } from '../context';
+import { Icon } from '../../ui/Icon';
 import garage from './garage.svg';
 
 export function ParkingPhoto({ close }: { close: () => void }) {
@@ -42,7 +43,7 @@ export function ParkingPhoto({ close }: { close: () => void }) {
         </button>
       </div>
       <div className="parking-heading"><h3>{title}</h3>
-        <button type="button" className="link" onClick={() => setZoom(!zoom)}>{zoomLabel}</button></div>
+        <button type="button" className="iconbtn" aria-label={zoomLabel} onClick={() => setZoom(!zoom)}><Icon name={zoom ? 'minus' : 'plus'} size={21} /></button></div>
       {m.simulated && <p className="parking-description">世纪公园 · 模拟停车场景</p>}
     </> : <p className="confirm-desc" role="status">{!allowed ? '车辆定位未授权。' : photo.isFetching ? '正在读取驻车照片…'
       : failed || photo.isError ? '驻车照片暂时无法加载。' : '当前数据源暂无驻车照片。'}</p>}

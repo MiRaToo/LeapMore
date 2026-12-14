@@ -155,3 +155,15 @@
 @media (prefers-reduced-motion:reduce) {
   .record-swipe .trip-row, .record-row-actions { transition: none; }
 }
+
+.trip-card .charge-thumbnail { display: grid; grid-template-rows: minmax(0,1fr) auto; justify-content: stretch; padding: 8px; }
+.trip-card .charge-thumbnail > svg { min-height: 0; }
+.trip-card .charge-thumbnail:not(:has(.charge-legend)) { display: flex; justify-content: center; }
+.charge-legend { display: flex; justify-content: space-evenly; padding: 4px 0; }
+.charge-legend span { display: flex; }
+.charge-thumbnail [data-series=bolt] { color: #7862c7; }
+.charge-thumbnail [data-series=battery] { color: #118364; }
+.charge-thumbnail [data-series=thermometer] { color: #cf641e; }
+html[data-theme=dark] .charge-thumbnail [data-series=bolt] { color: #b7a4ff; }
+html[data-theme=dark] .charge-thumbnail [data-series=battery] { color: #64daa8; }
+html[data-theme=dark] .charge-thumbnail [data-series=thermometer] { color: #ffac72; }

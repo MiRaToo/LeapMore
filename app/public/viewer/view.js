@@ -1,5 +1,5 @@
 // 包装页只调用查看器能力，模型与查看器文件保持原样。版本与 car3d.py 同步。
-const WRAPPER_VERSION = 33;
+const WRAPPER_VERSION = 38;
 const q = new URLSearchParams(window.viewerParams||location.search);
 const year = q.get("year");
 let homeView = q.has('home');
@@ -37,8 +37,10 @@ function applyQuality() {
     renderer.setPixelRatio(quality==='power'?1:Math.min(2,devicePixelRatio||1));
     return redraw();
   }
-  const software=rendererUsesSoftware(renderer),idleCap=quality==='power'?1:software?1.25:2;
-  desiredRatio=Math.min(devicePixelRatio||1,idleCap,moving?(software ? 0.75 : 1.25):Infinity);
+  const software=rendererUsesSoftware(renderer);
+  const idleCap=quality==='power'?1:software?2:2.75;
+  const pixelBudget=Math.max(1,Math.sqrt(1400000/Math.max(1,innerWidth*innerHeight)));
+  desiredRatio=Math.min(devicePixelRatio||1,idleCap,pixelBudget,moving?(software?1.15:1.85):Infinity);
   if(v.getTargetPixelRatio&&v.viewportSetter?.setViewport){
     if(ratioViewer!==v){
       ratioViewer=v;
@@ -51,7 +53,7 @@ function applyQuality() {
 }
 let radius=cfg.radius, offset=cfg.offset, drop=Number(q.get("drop")||0);
 let background=q.get("bg")||"day", paint="", pose={}, full=false, first=false, released=false;
-const bootColors={day:"#f3f6fb",night:"#0e1114",studio:"#e9edf2",dusk:"#e5c8bd",aurora:"#142b35",blueprint:"#15324c"};
+const bootColors={day:"#f3f6fb",night:"#0e1114",studio:"#e9edf2",spring:"#e6eaf9",summer:"#d2eafd",autumn:"#f6ead6",winter:"#e4eefb",dusk:"#e5c8bd",aurora:"#142b35",blueprint:"#15324c"};
 let nightFloor=bootColors.night;
 document.documentElement.style.setProperty("--boot-bg",bootColors[background]||bootColors.day);
 document.documentElement.style.colorScheme=["night","aurora","blueprint"].includes(background)?"dark":"light";
@@ -105,32 +107,96 @@ function applyView(reset=false){
   if(reset||!viewApplied)v.setRadius(radius);
   else if(c.setRadiusImmediately)c.setRadiusImmediately(radius);
   else v.setRadius(radius);
-  v.setOffsetVertical?.(offset*100);commitCamera(c);viewApplied=true;redraw();return true;
+  v.setOffsetVertical?.(offset*100);frameHomeSky();commitCamera(c);viewApplied=true;redraw();return true;
+}
+// Expand the frustum above the original square frame without moving the orbit
+// target. The SDK viewport has a small extra strip below the canvas.
+let homeLens;
+function frameHomeSky(){
+  const v=window.viewer, camera=v?.camera;
+  if(!shared||!camera?.setViewOffset||!innerWidth||!innerHeight)return;
+  if(!homeView){
+    if(homeLens){
+      camera.zoom=homeLens.zoom;
+      camera.clearViewOffset();
+      homeLens=null;
+    }
+    return;
+  }
+  const pad=v.viewportSetter?.__cur_offset__||0;
+  const height=innerHeight+pad, base=innerWidth+pad;
+  homeLens??={zoom:camera.zoom};
+  camera.zoom=homeLens.zoom*base/height;
+  const shift=(height-base)/2+.13*innerWidth;
+  camera.setViewOffset(innerWidth,height,0,-shift,innerWidth,height);
 }
 const images=new Map(), originals=new WeakMap();
+// Night environment. Coordinates here are in panorama pixels.
+// Periodic ridgelines meet across the seam, and the seeded stars stay fixed
+// in world space when the viewer or theme is reopened.
+function moonLake(x,floor){
+  const w=2048, shore=308, moon=952, moonY=211;
+  let state=42;
+  const random=()=>((state=Math.imul(state,1664525)+1013904223>>>0)/4294967296);
+  const sky=x.createLinearGradient(0,0,0,shore);
+  for(const [at,color] of [[0,'#060e1c'],[.32,'#0d1b33'],[.65,'#193252'],[.88,'#406183'],[1,'#93aecc']])sky.addColorStop(at,color);
+  x.fillStyle=sky;x.fillRect(0,0,w,shore);
+  for(let i=0;i<2400;i++){
+    const px=random()*w, py=random()*270, radius=.26+random()**4*.75;
+    x.globalAlpha=(1-(py/280)**3)*(.32+random()*.66);
+    x.fillStyle='#e8f4ff';x.beginPath();x.arc(px,py,radius,0,Math.PI*2);x.fill();
+  }
+  x.globalAlpha=1;
+  const glow=x.createRadialGradient(moon,moonY,7,moon,moonY,115);
+  glow.addColorStop(0,'#d9efff94');glow.addColorStop(.18,'#a6d5ff38');glow.addColorStop(1,'#87c2ff00');
+  x.fillStyle=glow;x.fillRect(moon-116,moonY-116,232,232);
+  x.fillStyle='#eef8ff';x.beginPath();x.arc(moon,moonY,8,0,2*Math.PI);x.fill();
+  for(const [base,amplitude,color] of [[281,24,'#456283'],[292,18,'#293f5a'],[302,11,'#16283e']]){
+    const phases=Array.from({length:8},()=>random()*Math.PI*2);
+    const haze=x.createLinearGradient(0,base-amplitude,0,shore);
+    haze.addColorStop(0,color);haze.addColorStop(1,base<300?'#597393':'#213449');
+    x.fillStyle=haze;x.beginPath();x.moveTo(0,shore);
+    for(let i=0;i<=w;i++){
+      const t=i*Math.PI*2/w;
+      const ridge=phases.reduce((y,p,k)=>y+Math.sin(t*((7<<k)+k)+p)*.67**k,0);
+      x.lineTo(i,Math.min(shore-2,base+amplitude*ridge*.60));
+    }
+    x.lineTo(w,shore);x.closePath();x.fill();
+  }
+  const water=x.createLinearGradient(0,shore,0,352);
+  water.addColorStop(0,'#48627c');water.addColorStop(1,'#1c3249');
+  x.fillStyle=water;x.fillRect(0,shore,w,352-shore);
+  for(let i=0;i<9000;i++){
+    const px=random()*w,py=shore+random()*42;
+    x.fillStyle=i%2?'#0a23362c':'#b9daff1c';x.fillRect(px,py,random()*10,.52);
+  }
+  for(let i=0;i<190;i++){
+    const px=moon+(random()+random()-1)*27;
+    x.fillStyle='#badcff48';x.fillRect(px,shore+random()*41,random()*7,.66);
+  }
+  for(let i=0;i<215;i++){
+    const px=random()*w;
+    x.fillStyle=i%3?'#f6d1a8':'#e4f4ff';x.fillRect(px,shore-1-random()*2,1.35,1.25);
+    x.fillStyle='#ffdbac52';x.fillRect(px,shore+1,1,random()*5);
+  }
+  const ground=x.createLinearGradient(0,350,0,512);
+  ground.addColorStop(0,'#243749');ground.addColorStop(.65,'#1b2937');ground.addColorStop(1,floor);
+  x.fillStyle=ground;x.fillRect(0,350,w,162);
+}
 function panorama(name,floor){
   const key=name==="night" ? name+floor : name;
   if(images.has(key))return images.get(key);
-  const c=document.createElement("canvas");c.width=1024;c.height=512;
+  const c=document.createElement("canvas");c.width=name==="night"?4096:1024;c.height=name==="night"?1024:512;
   const x=c.getContext("2d"), g=x.createLinearGradient(0,0,0,512);
-  const palettes={studio:["#e7ebf2","#f7f8fa","#bfc9d8"],night:["#08111f",floor,floor],dusk:["#333b68","#efb49f","#b89a8e"],
+  const palettes={studio:["#e7ebf2","#f7f8fa","#bfc9d8"],dusk:["#333b68","#efb49f","#b89a8e"],
     aurora:["#091b32","#237e86","#122e49"],blueprint:["#071831","#174066","#0c284a"]};
-  const p=palettes[name]||palettes.studio;
-  g.addColorStop(0,p[0]);g.addColorStop(.55,p[1]);g.addColorStop(1,p[2]);
-  x.fillStyle=g;x.fillRect(0,0,1024,512);
   if(name==="night"){
-    let state=42;
-    const random=()=>((state=Math.imul(state,1664525)+1013904223>>>0)/4294967296);
-    for(let i=0;i<340;i++){
-      const px=random()*1024,py=random()*236,alpha=(1-py/245)*(.25+random()*.7);
-      x.fillStyle=`rgba(219,235,255,${alpha})`;
-      x.fillRect(px,py,1+random(),1+random());
-    }
+    x.scale(2,2);moonLake(x,floor);
     c.dataset.source="procedural-night";
-  }
-  if(name==="aurora"){
-    const a=x.createLinearGradient(0,0,1024,240);a.addColorStop(0,"#46dca000");a.addColorStop(.4,"#58e2b155");a.addColorStop(.7,"#8b70dd44");a.addColorStop(1,"#46dca000");
-    x.fillStyle=a;x.beginPath();x.moveTo(0,95);x.bezierCurveTo(300,0,600,300,1024,45);x.lineTo(1024,160);x.bezierCurveTo(600,390,300,90,0,210);x.fill();
+  }else{
+    const p=palettes[name]||palettes.studio;
+    g.addColorStop(0,p[0]);g.addColorStop(.55,p[1]);g.addColorStop(1,p[2]);
+    x.fillStyle=g;x.fillRect(0,0,1024,512);
   }
   if(name==="blueprint"){
     x.strokeStyle="#8bc8ed25";x.lineWidth=1;
@@ -144,13 +210,186 @@ function swap(tex,img){
   if(!originals.has(tex))originals.set(tex,tex.image);
   tex.dispose();tex.image=img;tex.needsUpdate=true;
 }
+// Each scene contains two overlapping half-turns stacked vertically. Ground
+// lines are fractions of each half. The procedural night uses one full turn.
+//                       heading, front, back, floor radius, field scale, overlap
+const environments={
+  studio: [.165,.765,.762, 7,3.1, .046],
+  aurora: [.244,.795,.793,12,3.2, .085],
+  spring: [.175,.815,.812,10,3.3, .075],
+  summer: [.287,.822,.822,10,3.35,.057],
+  autumn: [.207,.815,.815,10,3.35,.064],
+  winter: [.311,.806,.804,10,3.3, .065],
+  night:  [.42,350/512,-1,12,2.25,.008],
+};
+let plateImage,plateShader;
+function loadPlate(name){
+  if(plateImage?.name===name)return plateImage.ready;
+  const image=new Image();
+  const ready=new Promise((resolve,reject)=>{
+    image.onload=()=>resolve(image);
+    image.onerror=()=>{
+      if(plateImage?.name===name)plateImage=null;
+      reject(new Error(image.src));
+    };
+    image.src='hd-'+name+'.webp';
+  });
+  plateImage={name,ready};
+  return ready;
+}
+// Anchor the impressions to the axles once, independent of the orbit camera.
+function setWheelTracks(uniforms,name){
+  const profile=uniforms.trackProfile.value;
+  profile.fill(0);
+  if(name!=='winter'&&name!=='summer')return;
+  const [lf,rf,lr,rr]=wheelPoints();
+  if(!lf||!rf||!lr||!rr)return;
+  const front=lf.clone().lerp(rf,.5),rear=lr.clone().lerp(rr,.5);
+  const dx=rear.x-front.x,dz=rear.z-front.z,base=Math.hypot(dx,dz);
+  if(!(base>0))return;
+  uniforms.trackFrame.value.set([rear.x,rear.z,dx/base,dz/base]);
+  profile.set([lf.distanceTo(rf)*.5,lr.distanceTo(rr)*.5,base,name==='winter'?1:-1]);
+}
+function setPlate(node,environment,image,name){
+  const m=node.material;
+  if(!plateShader){
+    plateShader={fragment:m.fragmentShader,vertex:m.vertexShader};
+    m.uniforms.stage={value:new Float32Array(4)};
+    m.uniforms.panoramaSize={value:new Float32Array(4)};
+    m.uniforms.trackFrame={value:new Float32Array(4)};
+    m.uniforms.trackProfile={value:new Float32Array(4)};
+  }
+  setWheelTracks(m.uniforms,environment?name:null);
+  if(!environment){
+    if(m.fragmentShader!==plateShader.fragment){
+      m.fragmentShader=plateShader.fragment;m.vertexShader=plateShader.vertex;m.needsUpdate=true;
+    }
+    return;
+  }
+  const [heading,front,back,radius,scale,overlap]=environment;
+  // Match horizontal and vertical texel density, independent of the phone's aspect ratio.
+  const rows=back<0?1:2;
+  const texelsPerRadian=image.width*rows*(1-overlap)/(2*Math.PI);
+  m.uniforms.stage.value.set([back,heading,front,radius]);
+  m.uniforms.panoramaSize.value.set([scale,scale*texelsPerRadian*rows/image.height,overlap,image.width*rows/image.height]);
+  if(m.fragmentShader!==plateShader.fragment)return;
+  m.vertexShader=`
+    varying vec3 ray;
+    void main(){
+      ray=(modelMatrix*vec4(position,1.)).xyz-cameraPosition;
+      gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);
+    }`;
+  m.fragmentShader=`
+    varying vec3 ray;
+    uniform sampler2D dayTexture;
+    uniform vec4 stage;
+    uniform vec4 panoramaSize;
+    uniform vec4 trackFrame;   // rear axle centre, direction of travel into the distance
+    uniform vec4 trackProfile; // front/rear half track, wheelbase, snow or sand
+    vec3 wheelTracks(vec3 ground,vec2 pos){
+      vec2 delta=pos-trackFrame.xy,axis=trackFrame.zw;
+      float along=dot(delta,axis);
+      float across=dot(delta,vec2(-axis.y,axis.x));
+      float halfTrack=mix(trackProfile.x,trackProfile.y,smoothstep(-trackProfile.z,0.,along));
+      // A gentle turn behind the car, straight between the contact patches.
+      float trail=max(0.,along);
+      float lateral=across-.012*trail*trail;
+      float offset=abs(lateral)-halfTrack;
+      float pixel=clamp(fwidth(offset),.002,.06);
+      float stride=fwidth(along);
+      float fade=smoothstep(-.08,.08,along+trackProfile.z)*(1.-smoothstep(2.6,6.4,along));
+      if(fade<=0.||abs(offset)>.24)return ground;
+      float snow=step(0.,trackProfile.w);
+      float phase=along+sign(lateral)*.43;
+      float rough=sin(phase*18.)*.005+sin(phase*41.)*.003;
+      float width=.113+rough;
+      float edge=abs(offset)-width;
+      float blur=.014+pixel;
+      float bed=1.-smoothstep(-blur,blur,edge);
+      float rim=1.-smoothstep(.0,blur+.025,abs(edge-.022));
+      // Fade fine tread grooves before they alias at grazing angles.
+      float tread=sin(69.*phase+abs(offset)*37.)*(1.-smoothstep(.018,.075,stride));
+      float depth=bed*(.18+.055*snow+.035*tread+.012*sin(phase*9.));
+      vec3 shade=mix(vec3(1.,1.15,1.28),vec3(1.25,1.,.63),snow);
+      return ground*(1.+fade*(rim*(.06+.045*snow)-shade*depth));
+    }
+    // Both samples stay continuous across the join. The discontinuity of
+    // each fract() is hidden in the region where that sample has zero weight.
+    vec3 ring(float turn,float lift){
+      float span=1.-panoramaSize.z;
+      float border=.25*panoramaSize.z/span;
+      float a=fract(turn+.25)-.25;
+      float b=fract(turn-.25)-.25;
+      float front=clamp(stage.z-lift,.008,stage.z);
+      if(stage.x<0.){
+        float u=.5*panoramaSize.z;
+        vec3 start=texture2D(dayTexture,vec2(clamp(a*span+u,.001,.999),1.-front)).rgb;
+        vec3 end=texture2D(dayTexture,vec2(clamp((b+.5)*span+u,.001,.999),1.-front)).rgb;
+        return mix(end,start,smoothstep(-2.*border,2.*border,fract(turn+.5)-.5));
+      }
+      float back=clamp(stage.x-lift,.008,stage.x);
+      vec2 uv=clamp(.5+(vec2(a,b)-.25)*2.*span,.002,.998);
+      vec3 first=texture2D(dayTexture,vec2(uv.x,1.-.5*front)).rgb;
+      vec3 second=texture2D(dayTexture,vec2(uv.y,.5-.5*back)).rgb;
+      return mix(second,first,smoothstep(-border,border,.25-abs(a-.25)));
+    }
+    void main(){
+      vec3 d=normalize(ray);
+      vec2 eye=cameraPosition.xz;
+      vec3 forward=-vec3(viewMatrix[0][2],viewMatrix[1][2],viewMatrix[2][2]);
+      // Pan on the camera's image plane. A cylinder intersection would stretch
+      // the sides when the camera orbits outside the floor radius.
+      vec3 viewRay=mat3(viewMatrix)*d;
+      vec2 screen=viewRay.xy/max(.001,-viewRay.z);
+      float heading=atan(forward.x,forward.z);
+      float turn=stage.y+(2.30383-heading+screen.x*panoramaSize.x)/6.2831853;
+      float r=stage.w;
+      float slope=cameraPosition.y/(length(eye)+r);
+      float horizontal=length(forward.xz);
+      float horizon=(-slope*horizontal-forward.y)/max(.001,horizontal-slope*forward.y);
+      float above=screen.y-horizon;
+      float lift=above*panoramaSize.y;
+      vec3 sky=ring(turn,lift);
+      vec3 zenith=texture2D(dayTexture,vec2(.47,.985)).rgb;
+      sky=mix(sky,zenith,smoothstep(stage.z-.18,stage.z-.01,lift));
+      vec2 floorPos=eye+d.xz*(max(.01,cameraPosition.y)/max(.001,-d.y));
+      float dist=length(floorPos);
+      if(stage.x<0.){
+        vec3 floorColor=texture2D(dayTexture,vec2(.5,clamp(.31-dist*.055,.001,.31))).rgb;
+        floorColor+=vec3(.105,.137,.165)*exp(-dist*dist*.052)+vec3(.04,.06,.085)*smoothstep(5.,r,dist);
+        gl_FragColor=vec4(mix(floorColor,sky,smoothstep(-.009,.009,above)),1.);
+        return;
+      }
+      // Keep square texels on the ground, despite the shallow source strip.
+      // Crossfade staggered strips from opposite halves on the world plane.
+      vec2 plane=clamp(floorPos/r,vec2(-1.),vec2(1.));
+      float start=max(stage.z,stage.x)+.024;
+      float travel=plane.y*.39*panoramaSize.w/(.985-start);
+      vec2 row=mix(vec2(start),vec2(.985),fract(vec2(travel,travel+.5)));
+      vec3 nearFloor=texture2D(dayTexture,vec2(.5+.39*plane.x,1.-.5*row.x)).rgb;
+      vec3 farFloor=texture2D(dayTexture,vec2(.56+.39*plane.x,.5-.5*row.y)).rgb;
+      vec3 ground=mix(nearFloor,farFloor,smoothstep(.07,.43,abs(fract(travel)-.5)));
+      // The frozen lake has large coloured reflections. Keep these continuous.
+      if(r>11.)ground=texture2D(dayTexture,vec2(.15+.11*plane.x,.55-.033*plane.y)).rgb;
+      float gloss=r<8. ? .21 : r>11. ? .28 : .055;
+      ground=mix(ground,ring(turn,abs(lift)),gloss*smoothstep(1.,r,dist));
+      if(trackProfile.w!=0.)ground=wheelTracks(ground,floorPos);
+      gl_FragColor=vec4(mix(ground,sky,smoothstep(-.006,.006,above)),1.);
+    }`;
+  m.needsUpdate=true;
+}
 async function setBackground(name){
   const node=skyNode();if(!node)return false;
   node.visible=true;
   if(window.viewer?.frameState?.bg2D)window.viewer.frameState.bg2D.visible=false;
   const u=node.material.uniforms;
-  const image=name==="day"?null:panorama(name,nightFloor);
+  let environment=environments[name],image=null;
+  if(environment&&name!=="night"){
+    try{image=await loadPlate(name)}catch{environment=null}
+  }
   if(background!==name)return false;
+  if(!image&&name!=="day")image=panorama(name,nightFloor);
+  setPlate(node,environment,image,name);
   for(const key of ["dayTexture","nightTexture"]){
     const tex=u[key]?.value;
     if(image)swap(tex,image);else if(tex&&originals.has(tex))swap(tex,originals.get(tex));
@@ -513,7 +752,8 @@ function projectedCarScale(camera,xLimit,yLimit){
   let scale=0;
   for(const x of [box.min.x,box.max.x])for(const y of [box.min.y,box.max.y])for(const z of [box.min.z,box.max.z]){
     const point=box.min.clone().set(x,y,z).project(camera);
-    scale=Math.max(scale,Math.abs(point.x)/xLimit,Math.abs(point.y)/yLimit);
+    const yInFrame=homeLens?(point.y+camera.projectionMatrix.elements[9])*homeLens.zoom/camera.zoom:point.y;
+    scale=Math.max(scale,Math.abs(point.x)/xLimit,Math.abs(yInFrame)/yLimit);
   }
   return Number.isFinite(scale)&&scale>0?scale:1;
 }
@@ -711,7 +951,7 @@ window.addEventListener('resize',()=>{
   tireResizeFrame=requestAnimationFrame(()=>{
     tireResizeFrame=0;
     if(savedView)setTireView(tireView,true);
-    else if(shared&&released&&canDraw()){scheduleSurface();redraw();}
+    else if(shared&&released&&canDraw()){frameHomeSky();scheduleSurface();redraw();}
   });
 });
 if(typeof IntersectionObserver==='function')new IntersectionObserver(entries=>{inView=entries.some(e=>e.isIntersecting);syncMotion()}).observe(document.documentElement);
@@ -802,7 +1042,7 @@ window.addEventListener("message",ev=>{
     if(released&&canDraw())void applyAppearance(appearance);
   }else if(d.t==="background"||d.t==="daynight"){
     background=d.t==="daynight"?(Number(d.v)===1?"night":"day"):String(d.name);
-    if(!["day","night","studio","dusk","aurora","blueprint"].includes(background))background="day";
+    if(!Object.hasOwn(bootColors,background))background="day";
     void setBackground(background).then(ok=>post({t:"ack",of:"background",ok}));
   }else if(d.t==="paint"){
     if(typeof d.hex!=="string"||(d.hex!==""&&!/^#[0-9a-f]{6}$/i.test(d.hex)))return;

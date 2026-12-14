@@ -11,7 +11,7 @@ interface VaultPlugin {
   set(options: { key: string; value: string }): Promise<void>;
   remove(options: { key: string }): Promise<void>;
   biometricsAvailable(): Promise<{ available: boolean }>;
-  getWithBiometrics(options: { key: string }): Promise<{ value?: string } | undefined>;
+  getWithBiometrics(options: { key: string; action?: string }): Promise<{ value?: string } | undefined>;
 }
 export const androidSessionVault = () => Capacitor.getPlatform() === 'android' && Capacitor.isPluginAvailable('LeapVault') ? vault : null;
 const vault = registerPlugin<VaultPlugin>('LeapVault');
@@ -32,9 +32,9 @@ export async function biometricsAvailable() {
   return isNative() && (await vault.biometricsAvailable().catch(() => ({ available: false }))).available;
 }
 
-export async function secureGetWithBiometrics<T>(key: string): Promise<T | null> {
+export async function secureGetWithBiometrics<T>(key: string, action?: string): Promise<T | null> {
   if (!isNative()) throw new Error('本机不支持系统生物识别。');
-  const value = (await vault.getWithBiometrics({ key }))?.value;
+  const value = (await vault.getWithBiometrics({ key, action }))?.value;
   return value ? JSON.parse(value) as T : null;
 }
 

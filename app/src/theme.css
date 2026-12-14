@@ -492,9 +492,13 @@ html[data-theme="dark"] .screen.bg-sky .sb { background: var(--sky-1); }
 .about-license summary { padding: 8px 0; cursor: pointer; }
 .about-license-text { max-height: 14rem; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
 
-.confirm-sheet:focus, .cmd-sheet:focus { outline: none; }
-.confirm-sheet .confirm-desc { margin: 10px 0 0; }
-.confirm-sheet .command-pin { margin-top: 12px; }
+.command-auth-sheet:focus, .confirm-sheet:focus, .cmd-sheet:focus { outline: none; }
+:is(.command-auth-sheet,.confirm-sheet) .confirm-desc { margin: 10px 0 0; }
+:is(.command-auth-sheet,.confirm-sheet) .command-pin { margin-top: 12px; }
+.command-auth-sheet .command-pin { height: 50px; background: var(--card-2); }
+.command-auth-sheet .command-pin:focus-within { box-shadow: inset 0 0 0 1.5px var(--accent); }
+.command-auth-sheet .command-pin input { font-size: 17px; letter-spacing: .3em; }
+.command-auth-sheet .command-pin input::placeholder { font-size: 15px; letter-spacing: normal; }
 .cmd-scrim { animation: none; transition: opacity 180ms cubic-bezier(0.23, 1, 0.32, 1); }
 .cmd-sheet { padding-top: 24px; text-align: center; }
 .cmd-sheet [hidden] { display: none; }
@@ -803,31 +807,16 @@ html[data-theme="dark"] .dual-range { color: var(--text2); }
 .record-detail { --trip-origin: var(--success); --trip-destination: var(--error); }
 .trip-legs { --leg-gap: 9px; display: flex; flex-direction: column; gap: var(--leg-gap); }
 .trip-leg { position: relative; display: flex; gap: 9px; align-items: flex-start; }
-.trip-leg:not(:last-child)::before { content: ''; position: absolute; left: 3.5px; top: 8px; bottom: calc(-8px - var(--leg-gap)); border-left: 1px dashed var(--text2); }
-.leg-dot { position: relative; width: 8px; height: 8px; border-radius: 50%; margin-top: 4px; flex: none; }
+/* Anchor both ends to the first text line, independent of address wrapping. */
+.trip-leg:not(:last-child)::before { content: ''; position: absolute; left: 4.5px; transform: translateX(-50%); top: 10px; bottom: calc(-10px - var(--leg-gap)); border-left: 1px dashed var(--text2); }
+.leg-dot { position: relative; width: 9px; height: 9px; border-radius: 50%; margin-top: 5.5px; flex: none; }
 .leg-dot.start { background: var(--trip-origin); }
 .leg-dot.end { background: var(--trip-destination); }
 .trip-leg-body { min-width: 0; flex: 1; }
-.trip-leg b { display: block; font-size: 11.5px; }
-.trip-leg small { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; font-size: 11px; line-height: 1.4; min-height: 2.8em; color: var(--text2); margin-top: 2px; }
-.trip-leg:last-child small { min-height: 0; }
 .trip-leg time { flex: none; color: var(--text2); font-size: 11px; font-variant-numeric: tabular-nums; }
 .speed-svg { width: 100%; height: auto; display: block; margin-top: 4px; }
 /* tariff sheet */
 .tariff-sheet { max-height: 91%; }
-.tariff-section { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--line); }
-.tariff-head { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 8px; }
-.tariff-head b { font-size: 14px; }
-.tariff-head span { font-size: 10px; color: var(--text2); }
-.tariff-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-.tariff-grid label { display: flex; flex-direction: column; gap: 4px; font-size: 10px; color: var(--text2); }
-.tariff-grid input, .tariff-row input, .period-row input { height: 36px; border: 1px solid var(--line); border-radius: 9px; background: var(--card-2); color: var(--text); padding: 0 9px; font: inherit; font-size: 12px; min-width: 0; }
-.tariff-row { display: flex; align-items: center; gap: 6px; margin-top: 8px; font-size: 10px; color: var(--text2); flex-wrap: wrap; }
-.tariff-row input[type=time] { width: 90px; }
-.tariff-row input[type=number] { width: 70px; }
-.period-row { display: grid; grid-template-columns: 1fr 14px 1fr 64px 22px; align-items: center; gap: 4px; margin-top: 6px; }
-.period-row input { padding: 0 5px; font-size: 10.5px; }
-.del-period { width: 22px; height: 22px; border: 0; border-radius: 50%; background: rgba(219, 68, 55, .1); color: var(--error); cursor: pointer; }
 .tariff-summary { display: flex; flex-direction: column; gap: 4px; margin-top: 8px; font-size: 9.5px; color: var(--text2); line-height: 1.5; }
 .cost-est { padding: 14px 16px; }
 

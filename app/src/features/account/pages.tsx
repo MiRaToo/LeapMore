@@ -6,7 +6,6 @@ import { CloudSessionExpired, sendSmsCode } from '../../data/cloud/LiveClient';
 import { randomDeviceId } from '../../data/cloud/liveCrypto';
 import { failureFacts, loginFailureMessage, type LoginStage } from '../../data/serviceFailure';
 import { recordLoginFailure } from '../../platform/diagnostics';
-import { readSetting } from '../../data/localDatabase';
 import { LocalSessionStorageError } from '../../platform/secure';
 import { AppBar, Hint, Row, Section, Seg, Sheet, asset } from '../../ui/components';
 import { ChildPageLink, ParentPageLink, useOpenChildPage, useReturnToParent } from '../../ui/pageNavigation';
@@ -264,7 +263,6 @@ export function VehicleList({ manage = false }: { manage?: boolean }) {
   return <>{manage ? <SettingsHeader title="车辆管理" /> :
     <SettingsHeader title="选择车辆" back={model.vehicle ? '/home' : '/login'} parent={model.vehicle ? '首页' : '登录'} />}
     <div className={'page no-nav vehicle-list settings-detail manage-vehicles' + (manage ? '' : ' select-vehicle')}>
-      {manage && Object.keys(readSetting<Record<string, string>>('names', {})).length > 0 && <p className="tiny muted">旧版本机车辆名称未记录所属账号，因此不会自动显示，可重新设置。</p>}
       {model.expired || !menu.length || (model.simulated && model.scenario === 'offline') ?
         <Section className="vehicle-empty"><div className="confirm-ic"><Icon name={model.expired ? 'key' : 'car'} size={24} /></div>
           <h2>{model.expired ? '会话已失效' : model.vehiclesError || model.scenario === 'offline' ? '无法加载车辆' : '未找到已授权车辆'}</h2>
@@ -286,7 +284,6 @@ export function VehicleList({ manage = false }: { manage?: boolean }) {
       {manage && model.mode === 'cloud' && model.operationScope && !model.expired && <Section title="动力类型">
         <Seg label="动力类型" options={[[ 'auto', '自动识别' ], [ 'bev', '纯电' ], [ 'reev', '增程' ]] as const}
           current={model.powertrainInfo.preference} choose={model.powertrainInfo.choose} />
-        <p className="small muted">当前按{model.current.powertrain === 'reev' ? '增程' : '纯电'}显示。设置仅对本机当前账号的这辆车生效。</p>
       </Section>}
       {manage && model.vehicle && <>
         <Section title={<ChildPageLink to="/vehicle-access" className="grant-heading">车辆授权<Icon name="chevron" size={15} /></ChildPageLink>}>

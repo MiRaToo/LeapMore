@@ -87,20 +87,37 @@ html[data-theme="dark"] .home {
 .home-model .model-orbit, .home-model button { pointer-events: auto; }
 .home-model .home-model-orbit { inset: 45% 4% 14%; }
 .home-model .car-image-missing, .home-model img.static3d:not([data-landscape]) { top: 42%; height: 44%; }
-.home-model iframe {
-  /* Frame the rendered car below the range, using the same baseline as the 2D view. */
-  top: 13%;
-  -webkit-mask-image: linear-gradient(transparent 5%, black 34% 70%, transparent 86%);
-  mask-image: linear-gradient(transparent 5%, black 34% 70%, transparent 86%);
+/* The scene slot anchors the car and gestures. Only the sky extends to the top edge. */
+.home-model[data-model-status=full] { overflow: visible; }
+.home-model iframe, .home-model[data-model-status=full]::after {
+  position: absolute; inset: calc(0px - var(--scene-top)) 0 auto;
+  height: calc(100% + var(--scene-top));
+  -webkit-mask-image: linear-gradient(black calc(100% - var(--sw) * .19), transparent 100%);
+  mask-image: linear-gradient(black calc(100% - var(--sw) * .19), transparent 100%);
 }
-[data-night-sky] .home-model:not([data-model-status="2d"]) {
-  background: transparent;
-  mask-image: none;
+.home-model[data-model-status=full]::after {
+  content: ''; pointer-events: none;
+  background: linear-gradient(#d8e6f4ab, #f2f7fe80 24%, #edf6ff90 41%, transparent 52%);
 }
-[data-night-sky] .home-model iframe {
-  -webkit-mask-image: linear-gradient(transparent 18%, black 41% 69%, transparent 86%);
-  mask-image: linear-gradient(transparent 18%, black 41% 69%, transparent 86%);
+[data-night-sky] .home-model[data-model-status=full]::after {
+  background: linear-gradient(#0d1728e0, #0d1728ac 30%, #101e30aa 40%, #0b182c26 58%, #12213166);
 }
+[data-night-sky] .home-model:is(.bg-night,.bg-aurora)[data-model-status=full]::after {
+  background: linear-gradient(#0d17286b, #0d172814 25%, #0d172836 41%, transparent 55%, #13191f17);
+}
+[data-night-sky] .home-model.bg-aurora[data-model-status=full]::after {
+  background: linear-gradient(#0d1728b5, #081a2b55 20%, #081a2b82 41%, transparent 56%, #13191f1f);
+}
+[data-night-sky] :is(.hero-top, .hero-metrics) { text-shadow: 0 1px 4px #061225aa; }
+/* Older Android WebViews reserve a solid status bar outside the viewport.
+   Blend just that seam. Edge-to-edge devices already draw under the bar. */
+html[data-platform=android] .home-model[data-model-status=full]::before {
+  content: ''; position: absolute; z-index: 1; pointer-events: none;
+  inset: calc(0px - var(--scene-top)) 0 auto;
+  height: max(0px, calc(56px - var(--safe-top) * 3));
+  background: linear-gradient(var(--bar-edge, #d8e6f4), transparent);
+}
+[data-night-sky] .home-model { --bar-edge: #0d1728; }
 .home-model .c3d-loader { inset: 40% 0 14%; }
 .home-model img[data-landscape] {
   -webkit-mask-image: linear-gradient(transparent, black 40% 80%, transparent 100%);
@@ -205,7 +222,6 @@ html[data-theme=dark] .home-map-link::after { background: linear-gradient(#26333
 .home-entries .entry-title { font-size: 13px; font-weight: 500; }
 .home-entries .entry[data-scheduled]::after { top: 10px; right: calc(50% - 21px); }
 .home-caption { font-size: 11px; line-height: 17px; padding: 0 0 4px; }
-.home-caption > span { padding-inline: 6px; }
 /* On short displays the tools can scroll behind the bar. Keep the caption out of its lower inset. */
 .with-nav.home-screen::after {
   content: ""; position: absolute; z-index: 18; pointer-events: none; inset: auto 0 0;
@@ -357,7 +373,6 @@ html[data-theme=dark] .home-map-link::after { background: linear-gradient(#26333
 .demo-key-options .seg button { min-height: max(46px,var(--tap-size)); font-size: clamp(13px,3.65vw,14px); border-radius: 14px; color: var(--text); }
 .demo-key-options .seg [aria-pressed=true] { background: rgba(var(--accent-rgb),.1); color: var(--accent); font-weight: 600; box-shadow: var(--shadow-small); }
 .demo-key-options fieldset:disabled { opacity: .52; }
-.demo-key-options p { font-size: 12px; margin: 20px 0 6px; }
 
 /* The phone remote shares its simulated state between the short and full control panels. */
 .handset-player {
@@ -399,6 +414,6 @@ html[data-theme="dark"] .handset-player { background: #233343; }
 .handset-sheet .cabin-remote-page > .seg { border: none; margin-bottom: 14px; }
 
 .vehicle-surfaces[data-icons] .tile-actions { gap: 12px; justify-content: center; }
-.vehicle-surfaces[data-icons] .tile-actions button { flex: none; width: var(--tap-size); height: var(--tap-size); }
-.vehicle-surfaces[data-icons] .tile-actions button > span { height: 44px; font-size: 0; gap: 0; border: none; }
+.vehicle-surfaces[data-icons] .tile-actions button { flex: none; width: var(--tap-size); height: var(--tap-size); border-radius: 50%; }
+.vehicle-surfaces[data-icons] .tile-actions button > span { width: 100%; height: 100%; font-size: 0; gap: 0; border: none; }
 .vehicle-surfaces[data-icons] .tile-actions svg { width: 22px; height: 22px; }

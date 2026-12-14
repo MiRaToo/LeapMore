@@ -2,6 +2,7 @@ package com.leapmore.app;
 
 import android.content.Context;
 import android.app.StatusBarManager;
+import android.appwidget.AppWidgetManager;
 import android.content.ComponentName;
 import android.graphics.drawable.Icon;
 import android.os.Build;
@@ -25,6 +26,36 @@ public class LeapWidgetPlugin extends Plugin {
         storage(getContext()).edit().putString("snapshot", value.toString()).putLong("at", System.currentTimeMillis()).apply();
         LeapWidget.refreshAll(getContext());
         call.resolve();
+    }
+
+    @PluginMethod
+    public void hasLargeWidget(PluginCall call) {
+        Context context = getContext();
+        AppWidgetManager manager = AppWidgetManager.getInstance(context);
+        boolean active = manager.getAppWidgetIds(new ComponentName(context, LeapWidget.Large.class)).length > 0
+            || manager.getAppWidgetIds(new ComponentName(context, LeapWidget.WideLarge.class)).length > 0;
+        call.resolve(new JSObject().put("active", active));
+    }
+
+    @PluginMethod
+    public void pin(PluginCall call) {
+        boolean wide = call.getInt("columns", 4) == 5;
+        Class<?> provider = switch (call.getString("size", "")) {
+            case "small" -> LeapWidget.Small.class;
+            case "medium" -> wide ? LeapWidget.WideMedium.class : LeapWidget.Medium.class;
+            case "large" -> wide ? LeapWidget.WideLarge.class : LeapWidget.Large.class;
+            default -> null;
+        };
+        if (provider == null) { call.reject("无效尺寸"); return; }
+        getActivity().runOnUiThread(() -> {
+            boolean requested = false;
+            try {
+                AppWidgetManager manager = AppWidgetManager.getInstance(getContext());
+                requested = Build.VERSION.SDK_INT >= 26 && manager.isRequestPinAppWidgetSupported()
+                    && manager.requestPinAppWidget(new ComponentName(getContext(), provider), null, null);
+            } catch (RuntimeException ignored) { /* Some launchers only support manual placement. */ }
+            call.resolve(new JSObject().put("requested", requested));
+        });
     }
 
     @PluginMethod

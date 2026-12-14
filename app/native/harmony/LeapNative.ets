@@ -287,7 +287,12 @@ export class LeapVault extends CapacitorPlugin {
     this.registerMethod('getWithBiometrics', call => this.queue(async () => {
       const key = call.getString('key');
       if (!key.startsWith(biometricPrefix)) { reject(call, '无法读取操作密码'); return; }
-      if (!await this.authenticate()) { reject(call, '生物识别未通过'); return; }
+      const resultCode = await this.authenticate(call.getString('action'));
+      if (resultCode === userAuth.UserAuthResultCode.CANCELED) {
+        call.rejectMessage('BIOMETRIC_CANCELLED', '已取消验证');
+        return;
+      }
+      if (resultCode !== userAuth.UserAuthResultCode.SUCCESS) { reject(call, '生物识别未通过'); return; }
       const value = await this.vault.get(key);
       const result: VaultValue = { value };
       call.resolve(result);
@@ -302,23 +307,23 @@ export class LeapVault extends CapacitorPlugin {
     });
   }
 
-  private authenticate(): Promise<boolean> {
+  private authenticate(action: string): Promise<number> {
     const authType = this.biometricTypes();
-    if (!authType.length) return Promise.resolve(false);
-    return new Promise<boolean>(resolve => {
+    if (!authType.length) return Promise.resolve(userAuth.UserAuthResultCode.GENERAL_ERROR);
+    return new Promise<number>(resolve => {
       try {
         const params: userAuth.AuthParam = { challenge: cryptoFramework.createRandom().generateRandomSync(16).data,
           authType, authTrustLevel: userAuth.AuthTrustLevel.ATL3 };
-        const widget: userAuth.WidgetParam = { title: '验证身份以控车', navigationButtonText: '改用操作密码' };
+        const widget: userAuth.WidgetParam = { title: action ? '验证后' + action : '验证身份以控车', navigationButtonText: '改用操作密码' };
         const instance = userAuth.getUserAuthInstance(params, widget);
         instance.on('result', {
           onResult(result: userAuth.UserAuthResult): void {
-            resolve(result.result === userAuth.UserAuthResultCode.SUCCESS);
+            resolve(result.result);
             instance.off('result');
           }
         });
         instance.start();
-      } catch { resolve(false); }
+      } catch { resolve(userAuth.UserAuthResultCode.GENERAL_ERROR); }
     });
   }
   private queue(task: () => Promise<void>, call: PluginCall): void {

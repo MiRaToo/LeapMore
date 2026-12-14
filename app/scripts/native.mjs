@@ -153,11 +153,13 @@ if (platform === 'android') {
             android:taskAffinity="\${applicationId}.widget" android:theme="@style/Leap.WidgetControl" android:windowSoftInputMode="adjustResize" />\n    </application>`);
     if (!xml.includes('WidgetDirectReceiver')) xml = xml.replace('</application>',
       '        <receiver android:name=".WidgetDirectReceiver" android:exported="false" />\n    </application>');
-    if (!xml.includes('LeapWidget$Small')) xml = xml.replace('</application>', ['Small', 'Medium', 'Large'].map((size, i) =>
-      `        <receiver android:name=".LeapWidget$${size}" android:label="LeapMore ${['2×2','4×2','4×4'][i]}" android:exported="false">
+    const widgets = ['Small', 'Medium', 'Large', 'WideMedium', 'WideLarge'].map((size, i) =>
+      xml.includes('LeapWidget$' + size) ? '' :
+      `        <receiver android:name=".LeapWidget$${size}" android:label="LeapMore ${['2×2','4×2','4×4','5×2','5×4'][i]}" android:exported="false">
             <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/leap_widget_${size.toLowerCase()}" />
-        </receiver>`).join('\n') + '\n    </application>');
+        </receiver>`).filter(Boolean);
+    if (widgets.length) xml = xml.replace('</application>', widgets.join('\n') + '\n    </application>');
     xml = xml.replace(/<activity\b[^>]*>/g, tag => /android:name="\.(?:MainActivity|WidgetControlActivity)"/.test(tag)
       ? tag.replace(/\s+android:screenOrientation="[^"]*"/g, '').replace('<activity', '<activity android:screenOrientation="portrait"') : tag);
     const orientationProperty = 'android.window.PROPERTY_COMPAT_ALLOW_RESTRICTED_RESIZABILITY';

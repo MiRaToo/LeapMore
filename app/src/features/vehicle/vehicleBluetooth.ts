@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { Capacitor, registerPlugin } from '@capacitor/core';
 import type { PluginListenerHandle } from '@capacitor/core';
-import { loadCloudSession, cloudClient, rememberCloudVehicles } from '../account/session';
+import { loadCloudSession, cloudClient, rememberCloudVehicles, requestBluetoothKey } from '../account/session';
 import { useModelContext } from '../context';
 import { bluetoothKeyIssue } from '../../data/cloud/bluetoothAccess';
 import { BluetoothKeyDenied, type LiveVehicleClient } from '../../data/cloud/LiveClient';
@@ -151,7 +151,6 @@ export function useVehicleBluetooth() {
           const cloud = await loadCloudSession(false, {});
           if (!cloud || cloud.account.userId !== accountId) throw new RemoteCommandError('蓝牙钥匙会话已失效。');
           signal.throwIfAborted();
-          const client = cloudClient(cloud);
           const refreshGrant = async (vehicles: Vehicle[]) => {
             signal.throwIfAborted();
             const list = ['cloud', 'vehicles', cloud.deviceId, accountId];
@@ -166,10 +165,10 @@ export function useVehicleBluetooth() {
             if (vehicle?.shared !== shared) throw new RemoteCommandError('车辆授权已变更，请重新开通蓝牙钥匙。');
           };
           if (enroll) {
-            ticket = await client.getBluetoothKey(m.vehicleId, vin, signal, ios ? 'ios' : 'android', refreshGrant);
+            ticket = await requestBluetoothKey(cloud, m.vehicleId, vin, signal, ios ? 'ios' : 'android', refreshGrant);
           } else {
             // Recheck a shared grant before changing the settings of an enrolled key.
-            await refreshGrant(await client.getVehicles());
+            await refreshGrant(await cloudClient(cloud).getVehicles());
           }
         } catch (error) {
           if (shared && error instanceof BluetoothKeyDenied && current('key')) await disableKey();

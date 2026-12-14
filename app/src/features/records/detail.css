@@ -3,20 +3,24 @@
   align-items: center; padding: max(12px, calc(var(--safe-top) + 7px)) 9px 10px; gap: 2px; background: var(--bg);
 }
 .record-detail-header .grow { text-align: center; }
-.record-detail-title { display: inline-flex; align-items: baseline; gap: 5px; font-size: 14px; font-weight: 500; }
+.record-detail-title { display: inline-flex; flex-wrap: wrap; justify-content: center; align-items: baseline; gap: 5px; font-size: 14px; font-weight: 500; }
 .record-detail-title b { font: 550 21px/1.2 var(--numeric); letter-spacing: -.7px; }
-.record-detail-title > span:not(.sr-only) { color: var(--text2); }
+.record-detail-date .record-date { justify-content: center; }
+.record-detail-title > span:not(.sr-only,.src-badge) { color: var(--text2); }
 .record-detail-date { font-size: 12px; color: var(--text2); font-variant-numeric: tabular-nums; }
-.page.record-detail { padding-inline: clamp(12px,4.62vw,18px); }
+.page.no-nav.record-detail {
+  padding-inline: clamp(12px,4.62vw,18px);
+  padding-bottom: calc(clamp(120px, 24vh, 210px) + var(--safe-bottom));
+}
 .record-detail-content {
-  --record-map-height: clamp(145px, calc(57vh - 150px), 330px);
-  --record-map-height: clamp(145px, calc(57dvh - 150px), 330px);
+  --record-map-height: clamp(142px, calc(44vh - 102px), 280px);
+  --record-map-height: clamp(142px, calc(44dvh - 102px), 280px);
   --trip-plot: #2b7767;
   --charge-plot: #7667bc;
-  --trip-origin: #408e76;
-  --trip-destination: #266451;
+  --trip-origin: #087dc2;
+  --trip-destination: #d74b27;
 }
-[data-theme=dark] .record-detail-content { --trip-plot: #7ed0b7; --charge-plot: #b9abfa; --trip-destination: #3d9076; }
+[data-theme=dark] .record-detail-content { --trip-plot: #7ed0b7; --charge-plot: #b9abfa; --trip-origin: #49b9ff; --trip-destination: #ff764b; }
 .record-detail-content > * + * { margin-top: 9px; }
 .record-detail-content .amap-view { border-radius: 15px; --map-control-opacity: .9; }
 .record-detail-content .amap-ctl > button { width: var(--tap-size); height: var(--tap-size); }
@@ -27,7 +31,7 @@
 html[data-theme=dark] .amap-tiles .demo-roads { --map-land: #e8edf1; --map-park: #cfe5d8; --map-park-light: #d6e8dd; --map-water: #b4deef; --map-minor: white; --map-major: white; --map-arterial: #f7f3e6; }
 .map-sample-time {
   position: absolute; transform: translate(-50%,calc(-100% - 12px)); pointer-events: none; border: 1.5px solid white;
-  padding: 3px 8px; border-radius: 9px; background: var(--trip-destination); color: white; font: 550 11px/15px var(--numeric);
+  padding: 3px 8px; border-radius: 9px; background: #235e7d; color: white; font: 550 11px/15px var(--numeric);
 }
 .record-detail-content .amap-route-cursor { fill: var(--trip-origin); }
 /* Rotating the marker together with its text can corrupt Android WebView tiles.
@@ -46,13 +50,9 @@ html[data-theme=dark] .amap-tiles .demo-roads { --map-land: #e8edf1; --map-park:
   text-shadow: 0 0 4px var(--card), 0 0 4px var(--card), 0 0 6px var(--card);
 }
 .record-station time { font-size: 11px; font-weight: 550; color: var(--charge-plot); }
-.record-detail-content .trip-legs { --leg-gap: 7px; padding: 2px 4px 3px; }
-.record-detail-content .trip-leg { align-items: center; gap: 7px; }
-.record-detail-content .trip-leg-body { display: flex; align-items: baseline; flex-wrap: wrap; gap: 0 6px; }
-.record-detail-content .leg-dot { margin-top: 0; }
-.trip-leg-body b { font-weight: 400; color: var(--text2); }
-.trip-leg-body strong { font-size: 14px; font-weight: 580; overflow-wrap: anywhere; }
-.record-detail-content .trip-leg small { font-size: 10px; margin: 0; min-height: 0; }
+.record-detail-content .trip-legs { --leg-gap: 9px; padding: 2px 4px 3px; }
+.record-detail-content .trip-leg { line-height: 20px; gap: 9px; }
+.trip-leg-body strong { display: block; font-size: 14px; font-weight: 580; overflow-wrap: anywhere; }
 .record-detail-content .trip-leg time { font-size: 12px; }
 .record-stack { position: relative; isolation: isolate; padding-bottom: var(--tap-size); }
 .record-face { position: relative; z-index: 1; background: var(--card); box-shadow: var(--shadow-card); border-radius: var(--r); }
@@ -136,7 +136,6 @@ html[data-theme=dark] .amap-tiles .demo-roads { --map-land: #e8edf1; --map-park:
   .record-face .tm:has(b:only-child) b { font-size: 15px; }
   .sample-switch button { padding-inline: 5px; }
   .sample-reading b { font-size: 23px; }
-  .record-detail-content .trip-leg small { display: none; }
 }
 @media (prefers-reduced-motion:no-preference) {
   .record-face:not([hidden]) { animation: face-appear 220ms var(--ease-out); }

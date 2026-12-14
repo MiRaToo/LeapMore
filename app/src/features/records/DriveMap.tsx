@@ -36,7 +36,7 @@ export function DriveMap({ calendar, today, rows, loading }: {
       <h3 className="k"><StatIcon icon="calendar" />近三月行驶图</h3>
       <div className="drive-map-total">
         <span>{month(first)}至{month(today)}{partial ? '小计' : '累计'}</span>
-        <b className="num"><MotionValue text={statNumber(total)} /> <small>km</small></b>
+        <b className="num"><MotionValue pending={loading} text={statNumber(total)} /> <small>km</small></b>
       </div>
       <DatePicker aria-label="选择行驶日期" min={first} max={today} value={selected} onValue={setSelection}
         display={<span className="drive-map-date" aria-live="polite">
@@ -73,7 +73,7 @@ export function DriveMap({ calendar, today, rows, loading }: {
             aria-pressed={day === selected} tabIndex={day === selected ? 0 : -1} onClick={() => setSelection(day)} />)}
       </div>
     </div>
-    {partial && <span className="drive-map-note" role="status">{loading ? '正在读取里程…' :
-      values.size ? '已记录 ' + values.size + ' 天，斜线表示暂无数据' : '近三个月暂无里程记录'}</span>}
+    <span className="drive-map-note" role="status">{partial && loading ? '正在读取里程…' :
+      values.size ? '已记录 ' + values.size + ' 天' + (partial ? '，斜线表示暂无数据' : '') : '近三个月暂无里程记录'}</span>
   </section>;
 }

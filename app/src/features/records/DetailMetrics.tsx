@@ -75,7 +75,8 @@ export function ExpandableMetrics({ blocks, footer }: { blocks: ReactNode[]; foo
     const elements = Array.from(content.current!.children);
     const measure = () => {
       const measured = [0];
-      for (const element of elements) measured.push(measured.at(-1)! + element.getBoundingClientRect().height);
+      // Measure the layout box, independent of the scale used during page transitions.
+      for (const element of elements) measured.push(measured.at(-1)! + parseFloat(getComputedStyle(element).height));
       setHeights(old => measured.every((v, i) => old[i] === v) && old.length === measured.length ? old : measured);
     };
     const observer = new ResizeObserver(measure);

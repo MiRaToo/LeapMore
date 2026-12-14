@@ -1,7 +1,7 @@
 import { observeRead } from '../../data/cloud/stateReadTrace';
 import { failureFacts } from '../../data/serviceFailure';
 import type { LoginStage } from '../../data/serviceFailure';
-import { CloudSessionExpired, connectLive, LiveVehicleClient, nativeVehicleFailure, renewVehicleCredentials, vehicleRenewalDue } from '../../data/cloud/LiveClient';
+import { BluetoothKeyAuthRejected, CloudSessionExpired, connectLive, LiveVehicleClient, nativeVehicleFailure, renewVehicleCredentials, vehicleRenewalDue } from '../../data/cloud/LiveClient';
 import type { LiveVehicles } from '../../data/cloud/LiveClient';
 import type { Vehicle } from '../../data/types';
 import { loadStateIdentity } from '../../platform/stateIdentity';
@@ -100,6 +100,23 @@ export function cloudClient(session: LiveVehicles) {
   }
   return client;
 }
+
+export async function requestBluetoothKey(session: LiveVehicles, vehicleId: string, vin: string, signal: AbortSignal,
+  platform: 'android' | 'ios', remember: (vehicles: Vehicle[]) => Promise<void>) {
+  const sync = (current: LiveVehicles) => cloudClient(current).getBluetoothKey(vehicleId, vin, signal, platform, remember);
+  try { return await sync(session); }
+  catch (error) {
+    if (!(error instanceof BluetoothKeyAuthRejected)) throw error;
+    signal.throwIfAborted();
+    const refreshed = await loadCloudSession(true, { rejectedToken: session.account.token }, session.car.accessToken, session);
+    signal.throwIfAborted();
+    if (!refreshed || !sameBinding(refreshed, session) ||
+      refreshed.account.token === session.account.token && refreshed.car.accessToken === session.car.accessToken) throw error;
+    // Re-read the grant with the new credentials before requesting another certificate.
+    return sync(refreshed);
+  }
+}
+
 export function rememberCloudVehicles(session: LiveVehicles, vehicles: Vehicle[]) {
   const vault = androidSessionVault();
   if (vault) return vault.rememberVehicles({ account: session.account.userId, device: session.deviceId, vehicles });

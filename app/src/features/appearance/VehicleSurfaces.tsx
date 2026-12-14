@@ -2,13 +2,14 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Home } from '../vehicle/Home';
 import { AppearancePage } from './pages';
 import type { AppearancePanel } from './pages';
-import { useVehicleVisual, VehicleModel } from './VehicleModel';
+import { useHomeTileButtons, useVehicleVisual, VehicleModel } from './VehicleModel';
 import type { Face, ModelStatus } from './VehicleModel';
 
 export function VehicleSurfaces({ view, nightSky }: { view: 'home' | 'appearance' | null; nightSky: boolean }) {
   const [paused, setPaused] = useState(false);
   const [status, setStatus] = useState<ModelStatus>('loading');
   const [panel, setPanel] = useState<AppearancePanel>('settings');
+  const { iconsOnly } = useHomeTileButtons();
   const visual = useVehicleVisual(paused, !!view);
   const root = useRef<HTMLDivElement>(null);
   const homeSlot = useRef<HTMLDivElement>(null);
@@ -26,17 +27,21 @@ export function VehicleSurfaces({ view, nightSky }: { view: 'home' | 'appearance
     function position() {
       const outer = container!.getBoundingClientRect();
       const box = slot!.getBoundingClientRect();
-      Object.assign(target!.style, { top: box.top - outer.top + 'px', left: box.left - outer.left + 'px', width: box.width + 'px', height: box.height + 'px' });
+      const top = box.top - outer.top;
+      target!.style.setProperty('--scene-top', top + 'px');
+      Object.assign(target!.style, { top: top + 'px', left: box.left - outer.left + 'px', width: box.width + 'px', height: box.height + 'px' });
     }
     position();
     const observer = new ResizeObserver(position);
     observer.observe(slot);
+    // Insets change hero padding and height together, leaving the content box unchanged.
+    if (slot.parentElement) observer.observe(slot.parentElement, { box: 'border-box' });
     observer.observe(container);
     return () => observer.disconnect();
   }, [view]);
 
   return <div className="vehicle-surfaces" data-view={view} data-night-sky={nightSky || undefined}
-    data-icons={visual.iconsOnly || undefined} ref={root} hidden={!view}>
+    data-icons={iconsOnly || undefined} ref={root} hidden={!view}>
     <div hidden={!atHome}><Home active={atHome} modelSlot={homeSlot} /></div>
     <div className="appearance-route" hidden={view !== 'appearance'}>
       {view === 'appearance' && <AppearancePage active show={panel} setShow={setPanel} visual={visual} setPaused={setPaused} modelStatus={status} modelSlot={appearanceSlot} focusFace={focusFace} />}

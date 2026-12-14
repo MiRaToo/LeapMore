@@ -173,7 +173,7 @@ function Screen() {
   const atAppearance = path === '/appearance';
   const scene = useVehicleScene();
   const dark = m.colorScheme === 'dark';
-  const nightSky = scene === 'night' || scene === 'aurora' || (atHome && scene === '2d' && dark);
+  const nightSky = scene === 'night' || scene === 'aurora' || (atHome && dark);
   useSystemBars(platform, path, scene, dark, nightSky);
   const atEnergy = path === '/energy';
   const navigationHidden = usePageScroll(body, scrollingPage, {
@@ -251,6 +251,13 @@ function Screen() {
     focus.current = path;
     return restorePageScroll(viewport, restoredTop ?? (scrollKey && energyScroll.current.key === scrollKey ? energyScroll.current.top : 0));
   }, [path, scrollingPage, scrollKey, restoredTop]);
+  // Keep the detail map mounted only on the direct return to the same vehicle's home.
+  const [openedLocation, setOpenedLocation] = useState('');
+  const atLocation = path === '/location';
+  useEffect(() => {
+    if (atLocation) setOpenedLocation(homeKey);
+    else if (!atHome || homeKey !== openedLocation) setOpenedLocation('');
+  }, [atHome, atLocation, homeKey, openedLocation]);
   const [openedVehicle, setOpenedVehicle] = useState('');
   const vehicleView = atHome ? 'home' : atAppearance ? 'appearance' : null;
   useEffect(() => {
@@ -268,6 +275,8 @@ function Screen() {
     } : undefined}>
       <div className={'app-scroll-content' + (atAppearance ? ' appearance-scroll-content' : path === '/climate' ? ' climate-scroll-content' : '')}>
       {homeKey && !diagnosticViewer && (vehicleView || openedVehicle === homeKey) && <VehicleSurfaces key={'vehicle:' + homeKey} view={vehicleView} nightSky={nightSky} />}
+      {homeKey && (atLocation || atHome && openedLocation === homeKey) &&
+        <LocationPage key={'location:' + homeKey} active={atLocation} />}
       {!m.booted ? <Routes>
         <Route path="/trips/:id" element={<TripDetail restoringSession />} />
         <Route path="/charges/:id" element={<ChargeDetail restoringSession />} />
@@ -290,7 +299,7 @@ function Screen() {
         <Route path="/control/:feature" element={<Navigate to="/control" replace />} />
         <Route path="/climate" element={<ClimatePage key={m.vehicleId} />} />
         <Route path="/charging" element={<ChargingPage key={m.vehicleId} />} />
-        <Route path="/location" element={<LocationPage key={m.vehicleId} />} />
+        <Route path="/location" element={null} />
         <Route path="/appearance" element={null} />
         <Route path="/driving-lock" element={<DrivingLock />} />
         <Route path="/records" element={recordTab === 'cost' ? <Navigate to="/energy?section=cost" replace /> : null} />

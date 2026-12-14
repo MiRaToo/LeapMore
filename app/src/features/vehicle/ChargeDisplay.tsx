@@ -1,6 +1,5 @@
 import { useRef, useState } from 'react';
 import type { PointerEvent, ReactNode } from 'react';
-import { ChildPageLink } from '../../ui/pageNavigation';
 import { Sheet, stamp, Switch, value } from '../../ui/components';
 import { Icon } from '../../ui/Icon';
 import { demoChargeMetrics } from '../../data/demo';
@@ -10,18 +9,17 @@ function minutes(start: number, end: number) {
   return Math.max(0, Math.round((end - start) / 60000));
 }
 
-export function ChargeDisplay({ title, action }: { title: string; action?: ReactNode }) {
+export function ChargeDisplay({ action }: { action?: ReactNode }) {
   const m = useModelContext();
   const { batteryTemperature: temp, power, soc, electricRange, charging, at } = m.current;
   const level = Math.min(100, Math.max(0, soc ?? 0));
   const live = charging === 'charging';
-  const demo = m.simulated && m.canSee('mileage') && soc != null && (live || m.debug.charging === 'stopped' || charging === 'done')
+  const demo = m.simulated && m.canSee('mileage') && soc != null && live
     ? demoChargeMetrics(soc, m.energySettings.capacityKwh ?? undefined) : null;
   const recording = (m.usesPhone && m.cloudRecords.activeCharge) || (m.usesHA && m.ha.activeCharge);
   const session = !m.simulated && live && m.canSee('mileage') && recording ? m.findCharge(recording.id) : null;
   const elapsed = demo?.elapsed ?? (session && at ? minutes(session.startedAt, at) : null);
   const added = demo?.kwh ?? session?.kwh ?? (recording && live && m.canSee('mileage') ? recording.kwh : null);
-  const previous = m.records.charges.find(row => row.endedAt && !row.active);
   const reading = (n: number | null | undefined, unit: string, digits = 1) => <>{value(n, digits)} <small>{unit}</small></>;
   return <>
     <section className="charging-status" aria-label="电量与充电数据" data-live={live} data-fill={!level ? 'empty' : level === 100 ? 'full' : 'partial'}>
@@ -39,25 +37,23 @@ export function ChargeDisplay({ title, action }: { title: string; action?: React
       </div>
       <div className="uc-content">
         <div className="uc-reading">
-          <div className="uc-state"><span className="uc-status" role="status">{title}</span>
-            <span className="uc-source">{m.simulated ? live ? '交流慢充 · 演示' : '本机演示' : at ? stamp(at) + ' 更新' : ''}</span>
-          </div>
-          <div className="uc-soc"><b>{value(soc)}</b>{soc != null && <small>%</small>}</div>
+          {live && <div className="uc-state"><span className="uc-status" role="status">充电中</span>
+            <span className="uc-source">{m.simulated ? '交流慢充 · 演示' : at ? stamp(at) + ' 更新' : ''}</span>
+          </div>}
+          <div className="uc-soc" aria-label="电池电量"><b>{value(soc)}</b>{soc != null && <small>%</small>}</div>
           <div className="uc-range">纯电续航<b>{reading(electricRange, 'km', 0)}</b></div>
         </div>
         <dl className="uc-metrics">
-          <div><dt>充电功率</dt><dd>{reading(live || m.simulated ? power : null, 'kW')}</dd></div>
-          <div><dt>电池最低温</dt><dd>{temp ? reading(temp.celsius, '°C') : <small>暂无读数</small>}</dd></div>
-          <div><dt>充电时长</dt><dd>{reading(elapsed, '分钟', 0)}</dd></div>
-          <div><dt>本次充入</dt><dd>{reading(added, 'kWh', 2)}</dd></div>
+          {live && <div><dt>充电功率</dt><dd>{reading(power, 'kW')}</dd></div>}
+          <div className="uc-temperature"><dt>电池最低温</dt><dd>{reading(temp?.celsius, '°C')}</dd></div>
+          {live && <>
+            <div><dt>充电时长</dt><dd>{reading(elapsed, '分钟', 0)}</dd></div>
+            <div><dt>本次充入</dt><dd>{reading(added, 'kWh', 2)}</dd></div>
+          </>}
         </dl>
-        {temp && !m.simulated && <div className="uc-source">{temp.source === 'ha' ? 'HA 更新' : '车辆上报'} {stamp(temp.at)}{temp.heating && ' · 上报时加热中'}</div>}
-        {action}
       </div>
     </section>
-    {!demo && previous?.endedAt && <ChildPageLink className="charge-previous" to={'/charges/' + encodeURIComponent(previous.id)}>
-      上次充电　{value(previous.kwh, 1)} kWh · {minutes(previous.startedAt, previous.endedAt)} 分钟
-    </ChildPageLink>}
+    {action}
   </>;
 }
 
