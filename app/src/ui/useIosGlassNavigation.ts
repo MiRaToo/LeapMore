@@ -1,4 +1,4 @@
-import { Capacitor, registerPlugin } from '@capacitor/core';
+import { registerPlugin } from '@capacitor/core';
 import type { PluginListenerHandle } from '@capacitor/core';
 import { useLayoutEffect, useRef } from 'react';
 import type { RefObject } from 'react';
@@ -6,10 +6,8 @@ import type { RefObject } from 'react';
 const name = 'LeapGlassNavigation';
 const bridge = registerPlugin<{
   update(options: { visible: false } | {
-    visible: true; x: number; y: number; width: number; height: number; viewportWidth: number;
-    dark: boolean; iconMasks?: string[]; iconFrames: number[]; lensFrame: number[]; focusFrame?: number[];
-    selected: number; highlighted: number; moving: boolean; reduceMotion: boolean;
-    systemTabBar: boolean;
+    visible: true; dark: boolean; iconMasks?: string[]; selected: number;
+    systemTabBar: true; blocked: boolean; tint?: number;
   }): Promise<{ system?: boolean }>;
   addListener(event: 'systemTabSelected', listener: (data: { index: number }) => void): Promise<PluginListenerHandle>;
 }>(name);
@@ -41,159 +39,84 @@ function iconMask(svg: SVGSVGElement) {
   return mask;
 }
 
-export function useIosGlassNavigation(navigation: RefObject<HTMLDivElement>, enabled: boolean, dark: boolean, change: (index: number) => void, systemTabBar: boolean) {
-  const onChange = useRef(change);
-  useLayoutEffect(() => { onChange.current = change; }, [change]);
+// UIKit owns the only visible tab bar on every supported iOS version. The
+// hidden SVGs just supply LeapMore's original icons to UITabBarController.
+export function useIosGlassNavigation(source: RefObject<HTMLDivElement>, selected: number, dark: boolean,
+  concealed: boolean, change: (index: number) => void) {
+  const current = useRef({ selected, dark, concealed, change });
+  const sync = useRef<() => void>();
   useLayoutEffect(() => {
-    const bar = navigation.current;
-    const indicator = bar?.querySelector('.tab-indicator');
-    const screen = bar?.parentElement;
-    if (!bar || !indicator || !screen || !enabled
-      || Capacitor.getPlatform() !== 'ios' || !Capacitor.isPluginAvailable(name)) return;
+    current.current = { selected, dark, concealed, change };
+    sync.current?.();
+  }, [selected, dark, concealed, change]);
 
-    const buttons = Array.from(bar.querySelectorAll('button'));
-    const icons = buttons.flatMap(button => {
-      const svg = button.querySelector('svg');
-      return svg ? [svg] : [];
-    });
-    if (icons.length !== 4) return;
-    const viewport = window.visualViewport;
-    const media = ['(prefers-reduced-transparency: reduce)', '(prefers-contrast: more)', '(forced-colors: active)'].map(query => matchMedia(query));
-    const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
-    let frame = 0, revision = 0;
-    let previous = '';
-    let active = true, pending = false, visible = false, pageHidden = false;
+  useLayoutEffect(() => {
+    const node = source.current;
+    if (!node) return;
+    let active = true, pageHidden = false, shown = false, iconsSent = false;
     let listener: PluginListenerHandle | undefined;
-    let systemActive = false;
-    let masks: string[] | undefined, masksSent = false;
+    let masks: string[] | undefined;
+    let previous = '';
     const hide = () => {
-      if (!visible) return;
-      visible = false;
-      systemActive = false;
+      if (!shown) return;
+      shown = false;
       previous = '';
-      revision++;
-      bar.inert = false;
-      bar.removeAttribute('data-native-glass');
-      void bridge.update({ visible: false }).catch(error => console.warn('无法隐藏 iOS 原生导航栏', error));
+      void bridge.update({ visible: false }).catch(() => {});
     };
-    const paint = () => {
-      frame = 0;
-      if (!active || !masks || (systemTabBar && !listener)) return;
-      if (pageHidden || document.hidden || document.querySelector('dialog[open], ._dialog_overlay')
-        || media.some(list => list.matches) || (viewport && viewport.scale !== 1)) {
+    function update() {
+      if (!active || !listener || !masks) return;
+      const { selected, dark, concealed } = current.current;
+      const blocked = !!document.querySelector('dialog.anchored-dialog[open]');
+      if (concealed || pageHidden || document.hidden || document.querySelector('dialog[open]:not(.anchored-dialog)') ||
+        (!blocked && document.querySelector('._dialog_overlay'))) {
         hide();
         return;
       }
-      const rect = bar.getBoundingClientRect();
-      const height = viewport?.height ?? window.innerHeight;
-      const top = rect.top - (viewport?.offsetTop ?? 0);
-      if (rect.width <= 0 || rect.height <= 0 || top >= height) {
-        hide();
-        if (bar.getAnimations().length) schedule();
-        return;
-      }
-      if (pending) return;
-      const selected = buttons.findIndex(button => button.getAttribute('aria-current') === 'page');
-      const systemKey = JSON.stringify([selected, dark]);
-      if (systemActive && previous === systemKey) return;
-      const relativeFrame = (element: Element) => {
-        const bounds = element.getBoundingClientRect();
-        return [bounds.left - rect.left, bounds.top - rect.top, bounds.width, bounds.height];
-      };
-      const focused = buttons.find(button => button.matches(':focus-visible'));
-      const lensTraveling = indicator.getAnimations().some(animation => animation.playState === 'running' || animation.pending);
-      const options = {
-        visible: true as const, x: rect.left - (viewport?.offsetLeft ?? 0), y: top,
-        width: rect.width, height: rect.height, viewportWidth: viewport?.width ?? window.innerWidth,
-        lensFrame: relativeFrame(indicator), iconFrames: icons.flatMap(relativeFrame),
-        selected,
-        highlighted: buttons.findIndex(button => button.dataset.highlighted === 'true'),
-        moving: bar.hasAttribute('data-dragging') || screen.classList.contains('tab-swipe-dragging') || lensTraveling,
-        reduceMotion: reduceMotion.matches,
-        focusFrame: focused && relativeFrame(focused), dark, systemTabBar,
-      };
-      const key = systemActive ? systemKey : JSON.stringify(options);
-      if (key !== previous) {
-        previous = key;
-        visible = pending = true;
-        const version = revision;
-        void bridge.update({ ...options, iconMasks: masksSent ? undefined : masks }).then(result => {
-          if (systemTabBar && result?.system !== true) {
-            active = false;
-            hide();
-            return;
-          }
-          const usingSystem = result?.system === true;
-          masksSent = true;
-          if (active && version === revision) {
-            systemActive = usingSystem;
-            if (usingSystem) previous = systemKey;
-            bar.inert = usingSystem;
-            bar.setAttribute('data-native-glass', '');
-          }
-        }).catch(error => {
-          console.warn('无法显示 iOS 原生导航栏，保留网页样式', error);
-          active = false;
-          hide();
-        }).finally(() => {
-          pending = false;
-          schedule();
-        });
-      } else if (bar.getAnimations({ subtree: true }).some(animation => animation.playState === 'running' || animation.pending)) {
-        schedule();
-      }
-    };
-    function schedule() {
-      if (active && !frame) frame = requestAnimationFrame(paint);
+      const accent = getComputedStyle(node!).getPropertyValue('--nav-active').trim();
+      const tint = /^#[a-f\d]{6}$/i.test(accent) ? Number.parseInt(accent.slice(1), 16) : undefined;
+      const key = JSON.stringify([selected, dark, tint, blocked]);
+      if (previous === key) return;
+      previous = key;
+      shown = true;
+      void bridge.update({ visible: true, systemTabBar: true, selected, dark, tint, blocked,
+        iconMasks: iconsSent ? undefined : masks }).then(() => {
+        iconsSent = true;
+      }).catch(error => {
+        if (active && key === previous) previous = '';
+        console.warn('无法显示系统标签栏', error);
+      });
     }
     const pageHide = () => { pageHidden = true; hide(); };
-    const pageShow = () => { pageHidden = false; schedule(); };
-    const observer = new MutationObserver(schedule);
-    observer.observe(screen, { attributes: true, attributeFilter: ['class', 'style'] });
-    observer.observe(bar, { subtree: true, attributes: true, attributeFilter: ['class', 'style', 'data-dragging', 'data-highlighted', 'aria-current'] });
+    const pageShow = () => { pageHidden = false; update(); };
+    const observer = new MutationObserver(update);
+    observer.observe(document.documentElement, { attributes: true, attributeFilter: ['data-accent', 'data-theme'] });
     observer.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['open'] });
-    const resize = new ResizeObserver(schedule);
-    resize.observe(bar);
-    for (const event of ['transitionrun', 'transitionend', 'transitioncancel', 'focusin', 'focusout']) {
-      bar.addEventListener(event, schedule);
-    }
     window.addEventListener('pagehide', pageHide);
     window.addEventListener('pageshow', pageShow);
-    document.addEventListener('visibilitychange', schedule);
-    viewport?.addEventListener('resize', schedule);
-    viewport?.addEventListener('scroll', schedule);
-    media.forEach(list => list.addEventListener('change', schedule));
-    reduceMotion.addEventListener('change', schedule);
-    if (systemTabBar) {
-      void bridge.addListener('systemTabSelected', ({ index }) => {
-        if (systemActive && Number.isInteger(index) && index >= 0 && index < buttons.length) onChange.current(index);
-      }).then(handle => {
-        if (!active) return handle.remove();
-        listener = handle;
-        schedule();
-      }).catch(error => console.warn('无法连接系统标签栏，保留网页导航样式', error));
-    }
-    void Promise.all(icons.map(iconMask)).then(result => {
+    document.addEventListener('visibilitychange', update);
+    sync.current = update;
+    void bridge.addListener('systemTabSelected', ({ index }) => {
+      if (active && shown && !document.querySelector('dialog[open]') && Number.isInteger(index) && index >= 0 && index < 4) {
+        current.current.change(index);
+      }
+    }).then(handle => {
+      if (!active) return handle.remove();
+      listener = handle;
+      update();
+    }).catch(error => console.warn('无法连接系统标签栏', error));
+    void Promise.all(Array.from(node.querySelectorAll('svg'), iconMask)).catch(() => []).then(result => {
       masks = result;
-      schedule();
-    }).catch(error => console.warn('无法绘制 iOS 原生导航图标，保留网页样式', error));
+      update();
+    });
     return () => {
       active = false;
-      cancelAnimationFrame(frame);
+      sync.current = undefined;
       observer.disconnect();
-      resize.disconnect();
-      for (const event of ['transitionrun', 'transitionend', 'transitioncancel', 'focusin', 'focusout']) {
-        bar.removeEventListener(event, schedule);
-      }
       window.removeEventListener('pagehide', pageHide);
       window.removeEventListener('pageshow', pageShow);
-      document.removeEventListener('visibilitychange', schedule);
-      viewport?.removeEventListener('resize', schedule);
-      viewport?.removeEventListener('scroll', schedule);
-      media.forEach(list => list.removeEventListener('change', schedule));
-      reduceMotion.removeEventListener('change', schedule);
-      void listener?.remove().catch(error => console.warn('无法移除系统标签栏监听', error));
+      document.removeEventListener('visibilitychange', update);
+      void listener?.remove().catch(() => {});
       hide();
     };
-  }, [navigation, enabled, dark, systemTabBar]);
+  }, [source]);
 }

@@ -4,9 +4,11 @@ import { localDay } from '../../data/ha/measurements';
 import { haChargeSessions, haOlderChargeSessions } from '../../data/ha/ledger';
 import { chargeCostTotals, chargeWindowStart } from '../../data/tariff';
 import { combineCharges } from '../../data/combinedRecords';
+import { StatIcon } from './PeriodMetric';
 import { Seg } from '../../ui/components';
 import { useModelContext } from '../context';
 import { useDailyPlot } from './useDailyPlot';
+import { MotionValue } from './MotionValue';
 import { useChartReveal } from './useChartReveal';
 
 export const costText = (cost: number | null) => cost === null ? '—' : '¥' + cost.toFixed(2);
@@ -28,18 +30,23 @@ export function useExpenseCharges(m: ReturnType<typeof useModelContext>, days: n
     if (!useHA || m.simulated) return m.records.charges;
     const rows = [...new Map([...(days === 90 && older.data ? older.data.charges : []),
       ...m.ha.records.charges, ...(recent.data ?? [])].map(charge => [charge.id, charge])).values()];
-    return combineCharges(m.cloudRecords.charges, rows).charges;
-  }, [days, useHA, m.simulated, m.records.charges, m.ha.records.charges, m.cloudRecords.charges, recent.data, older.data]);
+    const combined = combineCharges(m.cloudRecords.charges, rows);
+    return m.visibleCharges(combined.charges, combined.aliases);
+  }, [days, useHA, m.simulated, m.records.charges, m.ha.records.charges, m.cloudRecords.charges, m.visibleCharges, recent.data, older.data]);
   const partial = m.usesHA && useHA && (recent.isError ||
     (days === 90 && !older.isFetching && (older.isError || older.data?.coverage !== 'complete')));
   return { charges, partial, loading: useHA && (recent.isFetching || days === 90 && older.isFetching) };
 }
 
-export function ExpenseTotals({ totals, title }: { totals: ReturnType<typeof chargeCostTotals>; title?: string }) {
-  return <div className={'expense-totals' + (title ? ' expense-totals-titled' : '')}>
-    {title && <span className="tiny muted">{title}</span>}
-    {([['合计', totals.total], ['交流', totals.ac], ['直流', totals.dc]] as const).map(([label, amount]) =>
-      <div key={label}><span className="tiny muted">{label}</span><b className="num">{costText(amount)}</b></div>)}
+export function expenseReadings(totals: ReturnType<typeof chargeCostTotals>) {
+  return ([['合计', totals.total], ['交流', totals.ac], ['直流', totals.dc]] as const)
+    .map(([label, amount]) => [label, costText(amount)] as const);
+}
+
+function ExpenseTotals({ totals }: { totals: ReturnType<typeof chargeCostTotals> }) {
+  return <div className="expense-totals">
+    {expenseReadings(totals).map(([label, amount], i) =>
+      <div key={label}><span className="tiny muted">{label}</span><b className="num"><MotionValue text={amount} index={i} /></b></div>)}
   </div>;
 }
 
@@ -62,18 +69,18 @@ export function ExpenseCard({ active }: { active: boolean }) {
     const samples = Array.from({ length: days }, () => {
       const day = localDay(date.getTime());
       date.setDate(date.getDate() + 1);
-      return { day, ...chargeCostTotals(byDay.get(day) ?? [], m.tariff, m.chargeFees.get) };
+      return { day, ...chargeCostTotals(byDay.get(day) ?? [], m.tariff, m.chargeFees.get, m.chargeFees.rate.get) };
     });
-    return { totals: chargeCostTotals(rows, m.tariff, m.chargeFees.get), samples, recordCount: rows.length };
-  }, [charges, days, m.tariff, m.chargeFees.get, start]);
-  const reveal = useChartReveal(active, totals.count > 0);
+    return { totals: chargeCostTotals(rows, m.tariff, m.chargeFees.get, m.chargeFees.rate.get), samples, recordCount: rows.length };
+  }, [charges, days, m.tariff, m.chargeFees.get, m.chargeFees.rate.get, start]);
+  const reveal = useChartReveal<SVGGElement>(totals.count ? samples.map(day => day.total).join(',') : null);
   const left = 14, right = 306, top = 12, bottom = 75;
   const { bindings, guide, index, spacing, x } = useDailyPlot(samples, 320, left, right, active);
   const selected = samples[index];
   const maximum = Math.max(1, ...samples.map(day => day.total ?? 0));
   const barWidth = Math.max(1, Math.min(18, spacing * .6));
   return <section className="card chart-card expense-card" id="expense-statistics" tabIndex={-1}>
-    <div className="chart-head"><h3>{totals.manualCount ? '充电费用' : '充电费用估算'}</h3>
+    <div className="chart-head"><h3><StatIcon icon="wallet" />{totals.manualCount ? '充电费用' : '充电费用估算'}</h3>
       <Seg options={[[7, '7 天'], [30, '30 天'], [90, '90 天']]} current={days} choose={setDays} label="费用统计范围" />
     </div>
     <ExpenseTotals totals={totals} />
@@ -81,10 +88,10 @@ export function ExpenseCard({ active }: { active: boolean }) {
       aria-label="费用统计，左右拖动或按方向键查看日期">
       <svg className="chart-svg expense-plot" viewBox="0 0 320 98" role="img" aria-label={`近 ${days} 天${totals.manualCount ? '' : '预估'}电费柱状图`}>
         {[top, 43, bottom].map(y => <line key={y} x1={left} x2={right} y1={y} y2={y} stroke="var(--line-strong)" />)}
-        {totals.count > 0 && <g className="plot-series" {...reveal}>{samples.map(({ day, total }, i) => {
+        {totals.count > 0 && <g className="plot-series" ref={reveal}>{samples.map(({ day, total }, i) => {
           if (total === null) return null;
           const height = Math.max(1, (bottom - top) * total / maximum);
-          return <rect key={day} data-day={day} x={x(i) - barWidth / 2} y={bottom - height} width={barWidth} height={height} rx="1" fill="var(--accent)">
+          return <rect data-grow="Y" key={day} data-day={day} x={x(i) - barWidth / 2} y={bottom - height} width={barWidth} height={height} rx="1" fill="var(--accent)">
             <title>{day + ' · ' + costText(total)}</title>
           </rect>;
         })}</g>}
@@ -94,7 +101,7 @@ export function ExpenseCard({ active }: { active: boolean }) {
       </svg>
     </div>
     {selected && <div className="energy-trend-footer expense-day-details" role="status" id="expense-day-reading" data-day={selected.day}>
-      <b className="num">{selected.day.slice(5).replace('-', '月')}日 · {costText(selected.total)}</b>
+      <b className="num">{selected.day.slice(5).replace('-', '月')}日 · <MotionValue text={costText(selected.total)} /></b>
       <span className="tiny muted">交流 {costText(selected.ac)} · 直流 {costText(selected.dc)}</span>
     </div>}
     {(partial || totals.count < recordCount) && <p className="tiny muted">{partial ? '部分 HA 历史暂不可用。' : ''}合计仅含有实付或估算金额的记录。</p>}

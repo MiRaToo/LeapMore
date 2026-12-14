@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { currentEntities, invalidateHAWork, testConnection } from './ha/client';
 import { projectActiveTrip } from './ha/liveTrip';
 import { historyKey, mergeSamples, syncHistory } from './ha/history';
-import { archivePointer, archiveVehicles, entityRegistry, syncArchive } from './ha/archive';
+import { archivePointer, archiveVehicles, entityRegistry, syncArchive, vehicleLedger } from './ha/archive';
 import { haChargeSessions, haOlderChargeSessions, haTripHistory, ledgerKeys, readLedger, readSavedLedger, syncLedger } from './ha/ledger';
 import { periodStart, type RecordPeriod } from './recordPeriod';
 import { chargeWindowStart } from './tariff';
@@ -159,7 +159,7 @@ export function useHA({ vehicleId, cloudVin = '', standalone, location, mileage,
   const reloadSaved = saved.refetch;
   useEffect(() => {
     if (readable) void reloadSaved();
-  }, [readable, reloadSaved, enabled, recordTab, ledger.dataUpdatedAt, historyTrips.dataUpdatedAt, recentCharges.dataUpdatedAt, olderCharges.dataUpdatedAt]);
+  }, [readable, reloadSaved, enabled, ledger.dataUpdatedAt, historyTrips.dataUpdatedAt, recentCharges.dataUpdatedAt, olderCharges.dataUpdatedAt]);
   const records = useMemo(() => {
     if (!readable) return emptyRecords;
     const haveTripWindow = ledger.data?.tripsRead ?? !!cachedLedger.data;
@@ -178,12 +178,19 @@ export function useHA({ vehicleId, cloudVin = '', standalone, location, mileage,
   }, [readable, recordsEnabled, saved.data, synced, ledger.data, cachedLedger.data, syncTripStart, syncChargeStart, moreTrips, extendCharges, moreCharges, historyTrips.data, recentCharges.data, olderCharges.data, location, frames]);
   const rangePartial = moreTrips && historyTrips.isError || extendCharges && recentCharges.isError ||
     moreCharges && (olderCharges.isError || olderCharges.data && olderCharges.data.coverage !== 'complete');
-  const rangeLoading = moreTrips && historyTrips.isFetching || extendCharges && recentCharges.isFetching || moreCharges && olderCharges.isFetching;
+  const rangeLoading = moreTrips && historyTrips.isLoading || extendCharges && recentCharges.isLoading || moreCharges && olderCharges.isLoading;
   const restoringRecords = !ready || active && (
     !vin && (registry.isLoading || archives.isLoading || states.isLoading) ||
     readable && (saved.isLoading || synced === emptyRecords && (ledger.isLoading || cachedLedger.isLoading))
   );
   const trip = recordsEnabled && ledger.data?.tripsRead && !ledger.isError ? ledger.data.activeTrip : null;
+  const canEndTrip = !!trip && ledger.data?.canEndTrip === true;
+  async function endTrip(id: string) {
+    if (!config || !canEndTrip || trip?.id !== id) return false;
+    const result = await vehicleLedger<{ vin: string; ended: boolean }>(config, vin, 'trips/end', { trip_id: id.slice('ha-trip-'.length) });
+    await ledger.refetch();
+    return result.ended === true;
+  }
   const tripScope = trip ? JSON.stringify([config?.localScope, url, vin, trip.id, trip.startedAt, mapping]) : '';
   const startedAt = trip?.startedAt;
   const liveMapping = useMemo<Mapping>(() => ({ tracker: mapping.tracker, latitude: mapping.latitude, longitude: mapping.longitude,
@@ -265,7 +272,7 @@ export function useHA({ vehicleId, cloudVin = '', standalone, location, mileage,
     config, setConfig, ready, connected: active, hasToken, connect, disconnect, clearHistory, refresh, vin, candidates, fields,
     selectVehicle: (vin: string) => setSelectedCars(cars => ({ ...cars, [selectionKey]: vin })),
     frames, currentFrames: states.isError ? undefined : currentFrames, records, syncedTripCount: synced.trips.length, syncedChargeCount: synced.charges.length, currentReading, batteryTemperature, batteryEntity,
-    rangePartial, rangeLoading, activeTrip, activeCharge, recordSyncing, ledgerSyncing: ledger.isFetching, identifying, tripUnavailable, chargeUnavailable,
+    rangePartial, rangeLoading, activeTrip, activeCharge, canEndTrip, endTrip, recordSyncing, ledgerSyncing: ledger.isFetching, identifying, tripUnavailable, chargeUnavailable,
     restoringTrips: restoringRecords || moreTrips && historyTrips.isLoading,
     restoringCharges: restoringRecords || extendCharges && recentCharges.isLoading || moreCharges && olderCharges.isLoading,
     registryUnavailable: registry.isError || registry.data?.registryReadable === false,

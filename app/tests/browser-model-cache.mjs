@@ -11,7 +11,8 @@ const tab = await browser(new URL('/@vite/client', base).href);
 try {
   await tab.send('Page.bringToFront');
   const run = await tab.run(`(async () => {
-    const { prepareCloud3D, dropCloud3D, sendViewerAssets } = await import('/src/data/cloud/cloud3d.ts');
+    const { prepareCloud3D, sendViewerAssets } = await import('/src/data/cloud/cloud3d.ts');
+    const { modelCacheId } = await import('/src/data/cloud/modelCache.ts');
     const id = 'test-model-cache-' + crypto.randomUUID();
     const unpack = text => Uint8Array.from(atob(text), char => char.charCodeAt(0)).buffer;
     const client = { get3DPackages: async () => ({ h5: unpack(${JSON.stringify(pack({ 'index.js': h5 }))}),
@@ -68,7 +69,7 @@ try {
       return { freshPatched: new URL(fresh.url).searchParams.get('c01Compat'), cachedPatched: new URL(cached.url).searchParams.get('c01Compat'),
         originalPreserved: original.includes('new CarModelModules('), corrected: !patched.includes('new CarModelModules('),
         repairedCache, entries, events, signals };
-    } finally { await dropCloud3D(id); }
+    } finally { await caches.delete('cloud3d-v6-' + await modelCacheId(id)); }
   })()`);
   assert.equal(run.freshPatched, '1');
   assert.equal(run.cachedPatched, '1');
@@ -88,5 +89,36 @@ try {
     return values.map(cfg => [cfg.carType, cfg.year ?? null]);
   })()`);
   assert.deepEqual(years, [['C10', 2024], ['B10', 2101], ['C01', null]]);
+  await tab.reload();
+  const native = await tab.run(`(async () => {
+    const folders = new Set();
+    const removed = [];
+    window.androidBridge = {};
+    window.Capacitor = {
+      PluginHeaders: [{ name: 'Filesystem', methods: [{ name: 'rmdir', rtype: 'promise' }] }],
+      nativePromise: async (plugin, method, { path, directory, recursive }) => {
+        if (plugin !== 'Filesystem' || method !== 'rmdir' || directory !== 'DATA' || !recursive) throw Error('Unexpected filesystem call');
+        removed.push(path);
+        if (path === 'cloud3d2') throw Error('No such directory');
+        if (!folders.delete(path)) throw Object.assign(Error('Missing directory'), { code: 'OS-PLUG-FILE-0008' });
+      },
+    };
+    const { clearCloud3DCache, writeModelCache } = await import('/src/data/cloud/modelCache.ts');
+    const client = { cancelQueries: async () => {}, getQueriesData: () => [], removeQueries: () => {} };
+    let finishWrite;
+    const writing = writeModelCache(() => new Promise(resolve => { finishWrite = resolve; }).then(() => folders.add('cloud3d-v6')));
+    const clearing = clearCloud3DCache(client);
+    await new Promise(resolve => setTimeout(resolve, 25));
+    const callsBeforeWriteFinished = removed.length;
+    finishWrite();
+    await writing;
+    return { callsBeforeWriteFinished, cleared: await clearing, empty: !folders.size,
+      repeated: await clearCloud3DCache(client), removed };
+  })()`);
+  assert.deepEqual(native, {
+    callsBeforeWriteFinished: 0, cleared: true, empty: true, repeated: false,
+    removed: ['cloud3d-v6', 'cloud3d2', 'cloud3d-v6', 'cloud3d2'],
+  });
   console.log('C01 fresh install and offline upgrade of a legacy cache both select the corrected viewer.');
+  console.log('Native cache cleanup waits for disk writes and distinguishes missing directories from deletion.');
 } finally { await tab.close(); }

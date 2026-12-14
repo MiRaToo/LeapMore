@@ -34,7 +34,7 @@ try {
   await b.send('Storage.clearDataForOrigin', { origin: new URL(origin).origin, storageTypes: 'local_storage,indexeddb' });
   await b.navigate(origin);
   await b.send('Page.bringToFront');
-  await match(/欢迎回来|驻车照片|使用演示账号/);
+  await match(/欢迎回来|照片|使用演示账号/);
   if (process.env.LEAPMORE_TEST_3D === '1') await b.run(`localStorage.setItem('leapmore.wrap',JSON.stringify({
     'demo-c10': { rear: {kind:'stripe',color:'#102938',x:50,y:50,rotation:15,scale:100,opacity:75} }
   }))`);
@@ -52,16 +52,19 @@ try {
   const quick = (action, key) => route('/quick-action?' + new URLSearchParams({ action, target: JSON.stringify(key) }));
   await quick('find', ['demo', 'demo-b10', 'DEMO••3106']);
   await match(/确认鸣笛寻车/);
-  assert.match(await b.run("document.querySelector('.confirm-sheet .sub').textContent"), /家里的 B10/);
+  assert.equal(await b.run("JSON.parse(localStorage.getItem('leapmore.activeVehicle'))"), 'demo-b10');
+  assert.doesNotMatch(await b.run("document.querySelector('.confirm-sheet').textContent"), /家里的 B10|模拟操作/);
   await click('取消');
   await quick('prepare', ['demo', 'demo-c10', 'DEMO••8821', 'winter']);
   await match(/确认立即备车/);
-  assert.match(await b.run("document.querySelector('.confirm-sheet').textContent"), /我的 C10.*冬日温暖/);
+  assert.equal(await b.run("JSON.parse(localStorage.getItem('leapmore.activeVehicle'))"), 'demo-c10');
+  assert.doesNotMatch(await b.run("document.querySelector('.confirm-sheet').textContent"), /我的 C10|模拟操作/);
+  assert.match(await b.run("document.querySelector('.confirm-sheet .confirm-desc').textContent"), /冬日温暖/);
   await click('取消');
   await route('/home');
-  await match(/驻车照片/);
-  assert.equal(await b.run("document.querySelector('.map-card .map-title')"), null);
-  for (const [x, y] of [[.07, .15], [.12, .6], [.1, .9], [.9, .95]]) {
+  await match(/世纪公园/);
+  assert.equal(await b.run("document.querySelector('.map-card .map-title').textContent"), '世纪公园');
+  for (const [x, y] of [[.07, .15], [.12, .6], [.5, .51], [.94, .58]]) {
     await b.run(`(() => {
       const card = document.querySelector('.map-card');
       card.scrollIntoView({ block: 'center' });
@@ -72,15 +75,27 @@ try {
     })()`);
     await match(/车辆位置/);
     await b.click('.appbar [aria-label=返回]');
-    await match(/驻车照片/);
+    await match(/世纪公园/);
   }
-  await click('驻车照片');
+  await b.click('.map-pills [aria-label="驻车照片"]'); await wait(120);
   assert.equal(await b.run("document.querySelector('dialog[open] h2')?.textContent"), '驻车照片');
   assert.equal(await b.run("location.hash"), '#/home');
-  await click('关闭', 'dialog[open] button');
-  await click('鸣笛寻车', '.map-pills button');
+  await b.click('.parking-photo-sheet [aria-label="关闭"]');
+  await b.click('.map-pills [aria-label="鸣笛寻车"]');
   await match(/确认鸣笛寻车/);
   await click('取消');
+  assert.equal(await b.run('document.querySelector(".home .fan-btn").getAttribute("aria-pressed")'), 'false');
+  await b.click('.home .fan-btn');
+  await match(/确认开启空调/);
+  await click('取消');
+  await route('/climate');
+  await b.click('.climate-deck [aria-label=提高目标温度]');
+  await click('发送空调设置');
+  await match(/确认发送空调设置/);
+  assert.match(await b.run('document.querySelector(".confirm-sheet .confirm-desc").textContent'), /19℃/);
+  await click('取消');
+  await route('/home');
+  assert.equal(await b.run('document.querySelector(".home .fan-btn").getAttribute("aria-pressed")'), 'false');
   if (process.env.LEAPMORE_TEST_3D === '1') {
     await b.run(`new Promise((resolve, reject) => {
       const stop = Date.now() + 19000;
@@ -118,7 +133,39 @@ try {
     assert.equal(await b.run("window.checkedHomeViewer === document.querySelector('.home-model iframe') && window.checkedHomeViewerLoads === 0"), true);
   }
   await click('胎压');
-  await click('设置范围');
+  assert.deepEqual(await b.run(`Array.from(document.querySelectorAll('.tire-point'), point => point.ariaLabel)`),
+    ['左前轮，240 kPa','右前轮，240 kPa','左后轮，230 kPa','右后轮，230 kPa']);
+  assert.equal(await b.run(`(() => {
+    const wheels = document.querySelectorAll('.tire-car .tire-wheel');
+    return wheels.length === 4 && [...document.querySelectorAll('.tire-point')].every((point, i) => {
+      const text = point.getBoundingClientRect(), wheel = wheels[i].getBoundingClientRect();
+      return Math.abs(text.top + text.height/2 - wheel.top - wheel.height/2) < 2 &&
+        (i % 2 ? text.left > wheel.left : text.right < wheel.right);
+    });
+  })()`), true, '四轮读数要与对应车轮对齐');
+  await b.click('.tire-sheet [aria-label="设置范围"]');
+  await b.click('.tire-range [aria-label="提高最低胎压"]');
+  assert.equal(await b.run("document.querySelector('.pressure-field input').value"), '201');
+  await b.click('dialog[open] .sheet-back');
+  await match(/200–270 kPa/);
+  await b.click('.tire-sheet [aria-label="设置范围"]');
+  await fill('最低胎压（kPa）','270');
+  assert.ok(await b.run("document.querySelector('.tire-range button[type=submit]').disabled"));
+  await fill('最低胎压（kPa）','230');
+  await fill('最高胎压（kPa）','240');
+  await match(/均在提醒范围内/);
+  await fill('最低胎压（kPa）','231');
+  await fill('最高胎压（kPa）','239');
+  await match(/4 个轮胎将触发提醒/);
+  await click('保存范围');
+  await match(/231–239 kPa/);
+  for (const selector of ['.tire-point', '.tire-wheel']) {
+    assert.deepEqual(await b.run(`Array.from(document.querySelectorAll('${selector}'), node => node.dataset.pressureState)`),
+      ['high','high','low','low']);
+  }
+  assert.deepEqual(await b.run("Array.from(document.querySelectorAll('.tire-point small'), el => el.textContent)"),
+    ['偏高','偏高','偏低','偏低']);
+  await b.click('.tire-sheet [aria-label="设置范围"]');
   await fill('最低胎压（kPa）','235');
   await fill('最高胎压（kPa）','245');
   await click('保存范围');
@@ -133,25 +180,91 @@ try {
     const presets = [{ ...config, id: 'commute', name: '日常通勤' }, { ...config, id: 'my-trip', name: '我的旧预设' }];
     localStorage.setItem('leapmore.preparation-presets:demo:' + car, JSON.stringify({presets, selected: 'my-trip'}));
   })()`);
-  await b.click('.home-entries a[href="#/control"]');
+  await click('控制', '.home-entries button');
+  await match(/一键备车/);
+  assert.deepEqual(await b.run('[...document.querySelectorAll(".control-shortcuts small")].map(e => e.textContent)'), ['已上锁','已关闭','已关闭','已关闭']);
+  await b.click('.control-menu [aria-label="蓝牙钥匙"]');
+  await match(/感应区设置/);
+  await b.click('.control-subpanel [aria-label="返回上一级"]');
+  await b.click('.control-menu [aria-label="一键备车"]');
+  await match(/我的旧预设/);
+  await b.click('.control-subpanel [aria-label="返回上一级"]');
+  await b.click('.control-menu [aria-label="预约备车"]');
+  await match(/添加预约/);
+  await b.click('.prep-schedules [aria-label="关闭"]');
+  await b.click('.control-menu [aria-label="中控手机遥控器"]');
+  await match(/模拟车机状态/);
+  await b.click('.handset-sheet [aria-label="返回上一级"]');
+  await match(/车辆控制/);
+  assert.ok(await b.run('!!document.querySelector("dialog[open] .control-menu")'));
+  await b.click('.control-menu [aria-label="关闭"]');
+  await route('/control');
   await match(/一键备车/);
   assert.equal(await b.run("document.querySelectorAll('.vehicle-controls .tpms, .vehicle-controls .tire').length"), 0);
-  const sentrySwitch = '[role="switch"][aria-label="哨兵模式"]';
+  const sentrySwitch = '[role="slider"][aria-label="哨兵模式"]';
   assert.equal(await b.run(`document.querySelector(${JSON.stringify(sentrySwitch)}).disabled`), false);
   await b.click(sentrySwitch);
   await match(/开启哨兵模式/);
   await click('取消');
-  for (const label of ['手机遥控器','直进直出','泊车辅助']) {
+  assert.equal(await b.run("document.querySelector('.appbar .ble-status').textContent.trim()"),'演示模式');
+  assert.equal(await b.run("[...document.querySelectorAll('.bluetooth-key-card button')].some(b => /^(?:蓝牙)?(?:解锁|闭锁|蓝牙诊断)$/.test(b.textContent.trim()))"), false);
+  const keySwitch = '[role="switch"][aria-label="蓝牙钥匙"]';
+  assert.equal(await b.run(`document.querySelector(${JSON.stringify(keySwitch)}).getAttribute('aria-checked')`), 'true');
+  await b.click(keySwitch);
+  assert.equal(await b.run("document.querySelector('[aria-label=解闭锁方式]').disabled"), true);
+  assert.equal(await b.run("document.querySelector('.bluetooth-key-warning')"), null);
+  await b.click('[aria-label="感应区设置"]');
+  await b.click('[aria-label="感应区"] button:nth-child(2)');
+  assert.equal(await b.run("document.querySelector('[aria-label=感应区] [aria-pressed=true]').textContent"), '近');
+  await b.click('dialog[open] [aria-label="关闭"]');
+  await b.click(keySwitch);
+  await b.click('[aria-label="解闭锁方式"]');
+  assert.equal(await b.run("document.querySelectorAll('dialog[open] [role=switch]').length"), 0);
+  await b.click('[aria-label="仅自动闭锁"]');
+  assert.equal(await b.run("document.querySelector('dialog[open] input:checked').getAttribute('aria-label')"), '仅自动闭锁');
+  await b.click('dialog[open] [aria-label="关闭"]');
+  await b.click('[aria-label="感应区设置"]');
+  await b.click('[aria-label="感应区"] button:last-child');
+  assert.equal(await b.run("document.querySelector('[aria-label=感应区] [aria-pressed=true]').textContent"), '远');
+  await b.click('dialog[open] [aria-label="关闭"]');
+  await click('中控手机遥控器');
+  await match(/中控手机遥控器/);
+  assert.equal(await b.run('location.hash'), '#/control/remote');
+  assert.equal(await b.run(`(() => {
+    const rects = [...document.querySelectorAll('.handset-media-actions button')].map(button => button.getBoundingClientRect());
+    return rects.length === 3 && rects.every(rect => rect.top === rects[0].top && rect.width > 44);
+  })()`), true);
+  await b.click('[aria-label="播放"]');
+  await b.click('[aria-label="下一首"]');
+  await match(/晨间漫游/);
+  await click('搜索');
+  await fill('媒体关键词', '微风');
+  await b.click('dialog[open] .row');
+  await match(/微风/);
+  await b.click('[aria-label="空调模式"] button:nth-child(2)');
+  assert.equal(await b.run("document.querySelector('[aria-label=空调模式] [aria-pressed=true]').textContent"), '制热');
+  await b.click('[aria-label="遥控器面板"] button:nth-child(2)');
+  await b.click('[aria-label="选择座椅"] button:nth-child(2)');
+  await click('坐垫前调');
+  assert.match(await b.run("document.querySelector('.handset-adjust output').textContent"), /51%/);
+  await b.click('[aria-label="遥控器面板"] button:nth-child(3)');
+  await b.click('[aria-label="左前阅读灯"]');
+  assert.equal(await b.run("document.querySelector('[aria-label=左前阅读灯]').getAttribute('aria-pressed')"), 'true');
+  await b.click('.appbar [aria-label="返回"]');
+  await match(/一键备车/);
+  assert.match(await b.run("document.querySelector('[aria-label=解闭锁方式]').textContent"), /仅自动闭锁/);
+  assert.match(await b.run("document.querySelector('[aria-label=感应区设置]').textContent"), /远/);
+  for (const label of ['直进直出','泊车辅助']) {
     await click(label);
     await match(/正在施工/);
     assert.equal(await b.run("location.hash"), '#/control');
     assert.equal(await b.run("document.querySelectorAll('dialog[open]').length"), 0);
   }
-  for (const feature of ['remote','straight','parking']) {
+  for (const feature of ['straight','parking']) {
     await route('/control/' + feature);
     assert.equal(await b.run("location.hash"), '#/control');
   }
-  assert.ok(await b.run("document.querySelector('.sentry-row').closest('.sec').contains(document.querySelector('.proximity-controls'))"));
+  assert.ok(await b.run("document.querySelector('.sentry-row').closest('.sec') !== document.querySelector('.proximity-controls').closest('.sec')"));
   assert.ok(await b.run("[...document.querySelectorAll('.prepare-options button')].some(e => e.textContent === '我的旧预设')"));
   await click('冬日温暖');
   await match(/冬日温暖 · 空调 26℃ · 自动风量/);
@@ -228,21 +341,82 @@ try {
   await click('取消');
   await route('/home');
   await b.click('[aria-label=车窗]');
-  assert.deepEqual(await b.run("[...document.querySelectorAll('dialog[open] .row .t')].map(el=>el.textContent)"), ['微开','半开']);
+  assert.deepEqual(await b.run("[...document.querySelectorAll('dialog[open] .window-bubble button')].map(el=>el.textContent)"), ['全关','微开','半开','全开']);
   await click('微开');
   await match(/确认车窗通风/);
   await click('确认发送');
   await match(/车端已确认/);
   await wait(1050);
   await b.click('[aria-label=车窗]');
-  await match(/确认关闭车窗/);
+  assert.equal(await b.run('document.querySelector(".window-bubble [aria-pressed=true]").textContent'), '微开');
+  await click('全关'); await match(/确认关闭车窗/);
   await click('取消');
   await b.click('[aria-label=空调预设]');
   await click('极速降温');
+  await match(/确认启用极速降温/);
   await click('确认发送');
   await match(/车端已确认/);
   await wait(1050);
-  await match(/18.0/);
+  await match(/18℃/);
+  const climateReadout = () => b.run(`(() => {
+    const rect = s => document.querySelector('.home-cards ' + s).getBoundingClientRect();
+    const fan = rect('.fan-btn.on'), slider = rect('.temp-popover');
+    return { x: fan.left + fan.width / 2, y: fan.top + fan.height / 2,
+      center: (rect('.climate').right + rect('.map-card').left) / 2,
+      rail: slider.left + slider.width / 2, level: slider.top + slider.height / 2,
+      grip: rect('.temp-grip').width, track: rect('.temp-travel').width,
+      inside: rect('.temp-main').height, target: rect('.temp-reading').height,
+      value: Number(document.querySelector('.home-cards .temp-reading').textContent) };
+  })()`);
+  const touchFan = (type, point) => b.send('Input.dispatchTouchEvent', { type, touchPoints: point ? [point] : [] });
+  const assertTemperatureSent = async () => {
+    for (let n = 0; n < 25 && !await b.run('!!document.querySelector("dialog[open]")'); n++) await wait(40);
+    assert.equal(await b.run('!!document.querySelector("dialog[open] .confirm-sheet")'), false, '已开空调单独调温无需二次确认');
+    assert.equal(await b.run('document.querySelector("dialog[open] .cmd-sheet h2")?.textContent'), '发送空调设置');
+    await match(/车端已确认/);
+    for (let n = 0; n < 30 && await b.run('!!document.querySelector("dialog[open]")'); n++) await wait(50);
+    assert.equal(await b.run('!!document.querySelector("dialog[open]")'), false);
+  };
+  const idle = await climateReadout();
+  await touchFan('touchStart', { x: idle.x, y: idle.y });
+  await wait(480);
+  const held = await climateReadout();
+  assert.ok(Math.abs(held.center - held.rail) < 1 && Math.abs(held.level - held.y) < 1);
+  assert.equal(held.grip, 16);
+  assert.equal(held.track, 3);
+  assert.ok(held.inside < idle.inside * .8 && held.target > idle.target * 1.2);
+  await touchFan('touchMove', { x: idle.x, y: idle.y - 32 });
+  await wait(150);
+  assert.ok((await climateReadout()).value > idle.value);
+  assert.equal(await b.run('!!document.querySelector("dialog[open]")'), false, '长按拖动中的温度仅供预览');
+  await touchFan('touchCancel');
+  await wait(250);
+  assert.equal((await climateReadout()).value, idle.value);
+  assert.equal(await b.run('!!document.querySelector("dialog[open], .climate[data-adjusting]")'), false);
+  await touchFan('touchStart', { x: idle.x, y: idle.y });
+  await wait(300);
+  await touchFan('touchEnd');
+  await wait(180);
+  assert.equal(await b.run('!!document.querySelector("dialog[open], .climate[data-adjusting]")'), false, '长按未改变温度时松开不发送');
+  await touchFan('touchStart', { x: idle.x, y: idle.y });
+  await wait(300);
+  await touchFan('touchMove', { x: idle.x, y: idle.y - 32 });
+  await wait(80);
+  const requestedTemperature = (await climateReadout()).value;
+  assert.ok(requestedTemperature > idle.value);
+  assert.equal(await b.run('!!document.querySelector("dialog[open]")'), false);
+  await touchFan('touchEnd');
+  await assertTemperatureSent();
+  assert.equal((await climateReadout()).value, requestedTemperature);
+  await b.run('document.querySelector(".home .fan-btn").dispatchEvent(new KeyboardEvent("keydown", {key:"ArrowDown", bubbles:true}))');
+  await fill('快速调节目标温度', requestedTemperature === 20 ? '21' : '20');
+  assert.notEqual((await climateReadout()).value, requestedTemperature);
+  await b.run('document.querySelector(".temp-popover input").dispatchEvent(new KeyboardEvent("keydown", {key:"Escape", bubbles:true}))');
+  assert.equal((await climateReadout()).value, requestedTemperature);
+  assert.equal(await b.run('!!document.querySelector("dialog[open], .climate[data-adjusting]")'), false);
+  await b.click('.home .fan-btn');
+  await match(/确认关闭空调/);
+  await click('取消');
   await b.click('[aria-label="座椅与加热"]');
   const vent = 'dialog[open] .cabin-map button[aria-label="主驾座椅通风"]';
   assert.equal(await b.run(`document.querySelector('${vent}').textContent`), '关');
@@ -256,10 +430,12 @@ try {
     })()`), [String(step), !step, step ? 'cabin-fan-turn' : 'none']);
   }
   assert.equal(await b.run('[...document.querySelectorAll("button")].some(b => b.textContent === "发送座舱设置")'), false);
+  await wait(320); // Let the sheet settle after the pending-action row disappears.
   const contact = await b.run(`(() => {
     const el = document.querySelector('${vent}'); el.scrollIntoView({block:'nearest'});
     const r = el.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
   })()`);
+  assert.ok(await b.run(`document.elementFromPoint(${contact.x},${contact.y})?.closest("button") === document.querySelector('${vent}')`));
   await b.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [contact] });
   for (let attempt = 0; attempt < 30 && !await b.run('!!document.querySelector(".seat-level-choices")'); attempt++) await wait(80);
   await b.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
@@ -273,6 +449,27 @@ try {
   await wait(1050);
   assert.equal(await b.run(`document.querySelector('${vent}').textContent`), '3');
   await b.click('dialog[open] [aria-label="关闭"]');
+  await route('/climate');
+  assert.equal(await b.run('document.querySelector(".climate-target").textContent'), requestedTemperature + '℃');
+  await fill('目标温度', '22.5');
+  assert.equal(await b.run('!!document.querySelector("dialog[open]")'), false);
+  await click('发送空调设置');
+  await assertTemperatureSent();
+  assert.equal(await b.run('document.querySelector(".climate-target").textContent'), '22.5℃');
+  assert.equal(await b.run('!!document.querySelector(".climate-send")'), false);
+  await click('极速升温', '.climate-quick button');
+  await click('发送空调设置');
+  await match(/确认启用极速升温/);
+  await click('取消');
+  await click('极速升温', '.climate-quick button');
+  await b.click('.climate-deck [aria-label=提高目标温度]');
+  await b.click('.climate-page .cabin-map [aria-label=主驾座椅通风]');
+  await click('发送座舱设置');
+  await match(/确认发送座舱设置/);
+  assert.match(await b.run('document.querySelector(".confirm-sheet .confirm-desc").textContent'), /23\.5℃.*主驾座椅通风/);
+  await click('取消');
+  await route('/home');
+  assert.equal((await climateReadout()).value, 22.5, '取消混合调节后应保留上次发送的目标温度');
   await route('/location');
   await match(/车辆位置/);
   const marker = await b.run(`(() => {
@@ -285,12 +482,66 @@ try {
   assert.equal(marker.width, 26);
   assert.ok(marker.pin.every((value, i)=>Math.abs(value-marker.map[i])<1 && Math.abs(value-marker.icon[i])<1));
   assert.equal(await b.run(`document.querySelector('.location-page .hint').classList.contains('warn')`),false);
+  await b.click('.location-page details summary');
   await click('去配置');
   await match(/Web 服务 Key/);
   await click('取消','dialog button');
-  await click('管理');
+  for (const label of ['公司', '家']) {
+    await b.click('[aria-label=在地图显示' + label + ']');
+    await wait(90);
+    assert.equal(await b.run('document.querySelector("[aria-label=在地图显示' + label + ']").getAttribute("aria-pressed")'), 'true');
+  }
+  const pins = await b.run(`(() => {
+    const view = document.querySelector('.location-map .amap-view').getBoundingClientRect();
+    return [...document.querySelectorAll('.amap-favorite')].filter(pin => {
+      const box = pin.getBoundingClientRect();
+      return box.left >= view.left && box.right <= view.right && box.top >= view.top && box.bottom <= view.bottom;
+    }).map(pin => pin.ariaLabel);
+  })()`);
+  assert.ok(await b.run('[...document.querySelectorAll(".amap-favorite")].every(pin => !pin.textContent && pin.querySelector("svg") && pin.offsetWidth <= 32)'));
+  assert.deepEqual(pins.sort(), ['公司', '家']);
+  await b.click('.location-bar [aria-label=返回]');
+  await match(/模拟数据/);
+  assert.equal(await b.run('location.hash'), '#/home');
+  assert.equal(await b.run('document.querySelectorAll(".home .amap-favorite").length'), 0);
+  await b.reload();
+  await match(/世纪公园/);
+  await route('/location');
+  await match(/常用地址/);
+  const visiblePlaces = () => b.run('[...document.querySelectorAll(".location-map .amap-favorite")].map(pin => pin.ariaLabel).sort()');
+  assert.deepEqual(await visiblePlaces(), ['公司', '家'], '再次打开车辆位置应保留此前显示的常用地址');
+  assert.deepEqual(await b.run('[...document.querySelectorAll(".favorite-tools [aria-pressed=true]")].map(button => button.ariaLabel).sort()'),
+    ['在地图显示公司', '在地图显示家']);
+  const assertCentered = async (selector, label) => {
+    const focus = await b.run(`(() => {
+      const view = document.querySelector('.location-map .amap-view');
+      const pin = view.querySelector(${JSON.stringify(selector)});
+      if (!pin) return null;
+      return { label: pin.ariaLabel || pin.textContent, dx: parseFloat(pin.style.left) - view.clientWidth / 2,
+        dy: parseFloat(pin.style.top) - view.clientHeight / 2 };
+    })()`);
+    assert.equal(focus?.label, label);
+    assert.ok(Math.hypot(focus.dx, focus.dy) < 1, label + ' 应在地图中心');
+  };
+  await b.click('.favorite-focus[aria-label=在地图定位公司]');
+  await assertCentered('.amap-favorite.is-focused', '公司');
+  await b.click('.location-map [aria-label=跟随车辆]');
+  await assertCentered('.amap-car', '车辆位置');
+  assert.deepEqual(await visiblePlaces(), ['公司', '家'], '定位车辆时不应关闭常用地址标点');
+  await b.click('[aria-label=在地图显示公司]');
+  assert.deepEqual(await visiblePlaces(), ['家']);
+  await b.click('.favorite-focus[aria-label=在地图定位公司]');
+  await assertCentered('.amap-focus-pin', '公司');
+  assert.equal(await b.run('document.querySelector("[aria-label=在地图显示公司]").ariaPressed'), 'false');
+  await b.click('.location-map [aria-label=跟随车辆]');
+  await assertCentered('.amap-car', '车辆位置');
+  assert.equal(await b.run('!!document.querySelector(".amap-focus-pin,dialog[open]")'), false);
+  assert.deepEqual(await visiblePlaces(), ['家']);
+  await b.click('[aria-label=在地图显示家]');
+  assert.equal(await b.run('document.querySelectorAll(".amap-favorite").length'), 0);
+  await b.click('[aria-label=管理常用地址]');
   assert.equal(await b.run('document.querySelectorAll(".favorite-delete").length'), 3);
-  await click('新增地址');
+  await b.click('[aria-label=新增地址]');
   await match(/附近地点/);
   await fill('搜索地址','模拟车位 A');
   await click('使用输入的地址');
@@ -298,21 +549,23 @@ try {
   await click('保存地址');
   await match(/模拟车位 A/);
   await click('完成');
-  await b.click('[aria-label="发送导航到测试车位"]');
-  await match(/确认发送导航到测试车位/);
+  await b.click('.favorite-edit-row:has([aria-label=在地图显示测试车位]) [aria-label=发送导航到车机]');
+  await match(/确认发送导航到车机/);
+  assert.match(await b.run('document.querySelector(".confirm-sheet .confirm-desc").textContent'), /测试车位.*模拟车位 A/);
   await click('取消');
-  await click('管理');
+  await b.click('[aria-label=管理常用地址]');
   await b.click('[aria-label="删除测试车位"]');
   await click('删除', 'dialog button');
   assert.ok(!(await b.run('document.body.innerText')).includes('模拟车位 A'));
   await click('完成');
   // Favorite address buttons can start a return swipe without activating their action.
-  for (const selector of ['.location-favorites button.row', '.favorite-add']) {
+  for (const selector of ['.location-favorites .favorite-edit-row', '.favorite-add']) {
+    await wait(320); // Let the sheet settle after the pending-action row disappears.
     const contact = await b.run(`(() => {
       const button = document.querySelector(${JSON.stringify(selector)});
       button.scrollIntoView({ block: 'center' });
-      const { left, top, height } = button.getBoundingClientRect();
-      return { x: Math.round(left + 48), y: Math.round(top + height / 2) };
+      const { left, top, width, height } = button.getBoundingClientRect();
+      return { x: Math.round(left + Math.min(48, width / 2)), y: Math.round(top + height / 2) };
     })()`);
     await b.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [contact] });
     for (const dx of [24, 64, 128]) {
@@ -324,6 +577,7 @@ try {
     assert.equal(await b.run('!!document.querySelector("dialog[open]")'), false, 'Favorite address swipe does not activate the button');
     await route('/location');
     await match(/常用地址/);
+    assert.deepEqual(await visiblePlaces(), [], '关闭标点后重新进入应保持关闭');
   }
   await route('/records-source');
   await b.click('.source-opt:first-of-type');
@@ -341,14 +595,17 @@ try {
   await match(/卫星/);
   await route('/appearance');
   if (process.env.LEAPMORE_TEST_3D === '1') {
-    await match(/本地样例/,23000);
+    await match(/本地车模/,23000);
     assert.equal(await b.run("document.querySelector('[aria-label=\"3D 设置\"]').getAttribute('aria-expanded')"),'true');
     assert.ok(await b.run(`(() => {
       const preview=document.querySelector('.appearance-preview').getBoundingClientRect();
       const settings=document.querySelector('.appearance-controls').getBoundingClientRect();
       window.appearanceFrame=document.querySelector('.c3d-stage iframe');
-      return preview.height >= 190 && settings.top >= preview.bottom && !document.querySelector('dialog[open]');
-    })()`));
+      const tip=document.querySelector('.appearance-preview .c3d-tip').getBoundingClientRect();
+      // The rounded sheet overlaps the bottom of the preview by 13px.
+      return settings.top - preview.top >= 190 && preview.bottom - settings.top <= 14 &&
+        tip.bottom <= settings.top && window.appearanceFrame && !document.querySelector('dialog[open]');
+    })()`), '浮层上方应完整显示车模操作区及手势提示');
     await click('夜间','[aria-label="背景"] button');
     for(let attempt=0;attempt<15;attempt++){
       if(await b.run(`(() => {const node=window.appearanceFrame.contentWindow.__api?.skyNode(), u=node?.material.uniforms;
@@ -359,9 +616,9 @@ try {
       const sky=u?.nightTexture?.value?.image;
       if(u?.dayOrNight?.value!==1||sky?.dataset?.source!=='procedural-night')return false;
       const pixel=sky.getContext('2d').getImageData(0,sky.height-1,1,1).data;
-      const floor=getComputedStyle(document.documentElement).getPropertyValue('--bg').trim();
+      const floor=getComputedStyle(document.documentElement).getPropertyValue('--night-floor').trim();
       const expected=[1,3,5].map(offset=>Number.parseInt(floor.slice(offset,offset+2),16));
-      return expected.every((value,i)=>pixel[i]===value);
+      return expected.every((value,i)=>pixel[i]===value && value<60);
     })()`),true);
     await b.click('[aria-label=冰川蓝]');
     await match(/冰川蓝/);
@@ -413,11 +670,16 @@ try {
     await waitForPixel(([r,g,b,a]) => r === 219 && g === 168 && b === 72 && a === 255, '上层槽位应覆盖其下的渐变');
     await fill('水平移动', '180'); await fill('垂直移动', '-60');
     await waitForPixel(([r,g,b,a]) => r > g && b > g && a > 200 && a < 230, '平移后应露出下层渐变');
-    await wait(300);
-    const leftAngle = await b.run("window.appearanceFrame.contentWindow.viewer.controls.getAzimuthalAngle()");
+    const cameraAngle = () => b.run("window.appearanceFrame.contentWindow.viewer.controls.getAzimuthalAngle()");
+    const leftAngle = await cameraAngle();
     await click('右侧', '.wrap-faces button');
-    await wait(300);
-    const rightAngle = await b.run("window.appearanceFrame.contentWindow.viewer.controls.getAzimuthalAngle()");
+    // Software WebGL can take more than one frame to finish the camera turn.
+    const turnDeadline = Date.now() + 6500;
+    let rightAngle = await cameraAngle();
+    while (Math.cos(leftAngle - rightAngle) >= -.95 && Date.now() < turnDeadline) {
+      await wait(80);
+      rightAngle = await cameraAngle();
+    }
     assert.ok(Math.cos(leftAngle - rightAngle) < -.95, '左右车身预览应朝向相反的两侧');
     assert.equal(await b.run("document.querySelector('.wrap-clear button').disabled"), true);
     await click('车头', '.wrap-faces button');
@@ -464,7 +726,7 @@ try {
     await click('清除全部');
     await b.reload();
     await route('/appearance');
-    await match(/本地样例/,23000);
+    await match(/本地车模/,23000);
     await click('自定义车衣');
     await click('预设');
     await match(/车顶条纹/);
@@ -516,15 +778,30 @@ try {
       body: Buffer.from(JSON.stringify(payload)).toString('base64') }).catch(() => {});
   });
   await b.send('Fetch.enable', { patterns: ['ueapp.oss-cn-hangzhou.aliyuncs.com', 'carod-center.leapmotor.cn', 'apptec.leapmotor.cn', 'www-app.leapmotor.com', 'lpmall-dop-prod.oss-cn-hangzhou.aliyuncs.com'].map(host => ({ urlPattern: 'https://' + host + '/*' })) });
-  await click('仅 2D'); await click('商城选图'); await b.click('.market-line [aria-label=车型]');
-  await click('C16', 'dialog button');
-  await b.click('.market-line [aria-label=年款]'); await b.click('dialog[open] [data-value="2026"]');
+  const chooseMarketOption = async (field, value) => {
+    await b.click(`.market-line [aria-label="${field}"]`);
+    // The local year/paint snapshot and online model catalogue settle independently.
+    const selector = `dialog[open] .choice-sheet button[data-value="${value}"]:enabled`;
+    const end = Date.now() + 6500;
+    while (Date.now() < end) {
+      if (await b.run(`!!document.querySelector(${JSON.stringify(selector)})`)) {
+        await b.click(selector);
+        assert.ok(await b.run(`document.querySelector('.market-line [aria-label="${field}"]').textContent.includes("${value}")`));
+        return;
+      }
+      await wait(50);
+    }
+    assert.fail(`${field}缺少选项 ${value}\n` + await b.run(`[...document.querySelectorAll('.market-picker, dialog[open]')].map(el => el.innerText).join('\\n')`));
+  };
+  await click('仅 2D'); await click('商城选图');
+  assert.ok(await b.run('!!document.querySelector(".c3d-stage img.static3d")'), '选择车漆前应保留当前外观');
+  await chooseMarketOption('车型', 'C16');
+  await chooseMarketOption('年款', '2026');
   await b.click('[aria-label="商城车漆"] button');
   assert.ok(await b.run(`document.querySelector('.c3d-stage img.static3d')?.src.includes('/2026_C16/')`));
   marketUnavailable = false;
-  await b.click('.market-line [aria-label=车型]');
-  await click('B10', 'dialog button');
-  await b.click('.market-line [aria-label=年款]'); await b.click('dialog[open] [data-value="2025"]');
+  await chooseMarketOption('车型', 'B10');
+  await chooseMarketOption('年款', '2025');
   await match(/测试版/);
   await click('查询商城车模'); await match(/测试白/);
   await b.send('Fetch.disable');
@@ -533,9 +810,10 @@ try {
   await route('/home');
   assert.equal(await b.run("document.querySelector('.home-model')?.dataset.modelStatus"), '2d');
   await route('/energy');
+  for (let i = 0; i < 50 && !await b.run('!!document.querySelector(\'[aria-label="编辑"]\')'); i++) await wait(100);
   await b.click('[aria-label="编辑"]');
   await b.click('[aria-label="删除近 6 周能耗排名"]');
-  await click('+ 添加卡片');
+  await click('添加卡片');
   await b.click('.card-library [data-card-option=rank]');
   await b.click('[aria-label="完成"]');
   await route('/operation-pin');
@@ -553,19 +831,19 @@ try {
   await match(/演示 · 今日已签到/);
   await b.click(checkIn);
   assert.equal(await b.run(`document.querySelector('${checkIn}').getAttribute('aria-checked')`), 'false');
-  await b.click('.appbar [aria-label=返回]');
+  await b.click('.settings-back [aria-label=返回]'); await wait(190);
   await b.click('.settings-page a[href="#/mine/appearance"]');
   await match(/主题色/);
   await click('深色');
   assert.equal(await b.run('document.documentElement.dataset.theme'),'dark');
   assert.ok(await b.run(`(() => {
     const group = document.querySelector('[aria-label="主题"]');
-    const [light,dark,system] = group.children;
-    return light.offsetWidth === dark.offsetWidth && system.getBoundingClientRect().right <= group.getBoundingClientRect().right &&
+    const [system,light,dark] = group.children;
+    return Math.abs(light.offsetWidth - dark.offsetWidth) <= 1 && system.getBoundingClientRect().left >= group.getBoundingClientRect().left && dark.getBoundingClientRect().right <= group.getBoundingClientRect().right+1 &&
       dark.getAttribute('aria-pressed') === 'true' && !['切换账号', '单位与格式'].some(label => document.body.innerText.includes(label));
   })()`));
   await route('/home');
-  assert.equal(await b.run('getComputedStyle(document.querySelector(".hero-actions .circ svg")).stroke'),'rgb(139, 201, 236)');
+  assert.equal(await b.run('getComputedStyle(document.querySelector(".hero-actions .circ svg")).stroke'),'rgb(237, 243, 248)');
   await route('/mine/appearance');
   await click('紫色');
   const accent = () => b.run('getComputedStyle(document.documentElement).getPropertyValue("--accent").trim()');
@@ -586,12 +864,12 @@ try {
   assert.equal(await accent(), '#bc9cfa');
   assert.equal(await b.run('document.querySelector(".theme-swatches [aria-pressed=true]").textContent'),'紫色');
   await click('默认蓝');
-  assert.equal(await accent(), '#03a9f4');
+  assert.equal(await accent(), '#8ac0fa');
   await click('浅色');
   assert.equal(await b.run('document.documentElement.dataset.theme'),'light');
   await systemColor('light');
-  await b.click('.appbar [aria-label="返回"]');
-  assert.equal(await b.run("[...document.querySelectorAll('.list-card button.list-row')].filter(row => row.textContent === '退出登录').length"), 1);
+  await b.click('.settings-back [aria-label="返回"]'); await wait(190);
+  assert.equal(await b.run("[...document.querySelectorAll('.mine-page .logout-action')].filter(row => row.textContent === '退出登录').length"), 1);
   await click('退出登录');
   await match(/退出登录？/);
   assert.equal(await b.run("!!document.querySelector('dialog[open] .btn.danger')"), false);
@@ -601,43 +879,36 @@ try {
   await click('赞赏作者');
   assert.equal(await b.run("document.querySelector('.reward-sheet a[target=_blank]').href"), 'https://afdian.com/a/mirato');
   await b.click('.reward-wechat summary');
+  assert.ok(await b.run('document.querySelector(".reward-wechat img").checkVisibility()'));
   assert.deepEqual(await b.run(`(async () => {
     const image = document.querySelector('.reward-wechat img');
     await image.decode();
     const download = document.querySelector('.reward-download');
     return [image.naturalWidth > 0, download.href === image.src, download.download];
   })()`), [true, true, 'LeapMore-微信赞赏码.png']);
-  await b.click('dialog[open] [aria-label=关闭]');
+  await b.click('.settings-back [aria-label=返回]'); await wait(190);
   await click('关于 LeapMore');
   const packageVersion = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
-  assert.ok((await b.run('document.querySelector("dialog[open] .sub").textContent')).includes(packageVersion));
+  assert.ok((await b.run('document.querySelector(".about-brand").textContent')).includes(packageVersion));
   await b.send('Emulation.setDeviceMetricsOverride', { width: 320, height: 700, deviceScaleFactor: 1, mobile: true });
   assert.ok(await b.run(`(() => {
     const links = [...document.querySelectorAll('.about-channels a')];
     return links.length === 3 && links.every(link => link.checkVisibility() && !link.closest('details'));
   })()`));
-  const destinations = await b.run(`[...document.querySelectorAll('dialog[open] a')].map(link =>
+  const destinations = await b.run(`[...document.querySelectorAll('.about-sheet a')].map(link =>
     ({ href: link.href, label: link.textContent.trim(), button: link.classList.contains('btn'), fits: link.clientWidth >= link.scrollWidth }))`);
-  assert.equal(destinations.length, 5);
+  assert.equal(destinations.length, 4);
+  assert.ok(await b.run('!!document.querySelector(".about-update-actions .update-destination:disabled")'), '无公开安装包时不拼接虚假下载地址');
   assert.equal(new Set(destinations.map(link => link.href)).size, destinations.length);
   assert.ok(destinations.every(link => link.button && link.fits));
-  assert.deepEqual(destinations.slice(1).map(link => link.href), [
-    'https://github.com/MiRaToo/LeapMore/releases', 'https://gitcode.com/MiraRato/LeapMore/releases',
+  assert.deepEqual(destinations.map(link => link.href), [
+    'https://github.com/MiRaToo/LeapMore/releases', 'https://gitcode.com/MiraRato/LeapMore',
     'https://pan.quark.cn/s/9e6168a73f21', 'https://leapmore.mirato66.cloud/',
   ]);
-  assert.equal(await b.run(`!!document.querySelector('dialog [aria-label="首选更新源"]')`), false);
-  await b.run(`const originalFetch = window.fetch;
-    window.fetch = (url, options) => String(url).startsWith('https://api.gitcode.com/') ? Promise.resolve(Response.json([])) :
-      String(url).startsWith('https://api.github.com/') ? Promise.resolve(Response.json([{
-        tag_name:'v0.2.0', html_url:'https://github.com/MiRaToo/LeapMore/releases/tag/v0.2.0',
-        assets:[{name:'test.apk',browser_download_url:'https://github.com/MiRaToo/LeapMore/releases/download/v0.2.0/test.apk'}]
-      }])) : originalFetch(url, options);`);
-  await click('检查更新');
-  await match(/下载 v0\.2\.0 · APK/);
-  assert.equal(await b.run("document.querySelector('dialog a.btn.accent').href"), 'https://github.com/MiRaToo/LeapMore/releases/download/v0.2.0/test.apk');
-  await b.click('dialog[open] .about-license summary');
+  assert.equal(await b.run(`!!document.querySelector('.about-sheet [aria-label="首选更新源"]')`), false);
+  await b.click('.about-sheet .about-license summary');
   assert.doesNotMatch(await b.run("document.querySelector('.about-license').innerText"), /版权所有/);
-  assert.match(await b.run("document.querySelector('dialog[open] details[open] .about-license-text').innerText"), /GNU GENERAL PUBLIC LICENSE/);
+  assert.match(await b.run("document.querySelector('.about-sheet details[open] .about-license-text').innerText"), /GNU GENERAL PUBLIC LICENSE/);
   assert.equal(b.errors.length, 0, JSON.stringify(b.errors));
   // The iOS build exposes the same Capacitor platform name to the shared UI.
   await b.run("window.Capacitor.getPlatform = () => 'ios'");
@@ -656,7 +927,7 @@ try {
     await click('进入车辆');
     if (layout === 'three') {
       await b.click('[aria-label=车窗]');
-      assert.deepEqual(await b.run("[...document.querySelectorAll('dialog[open] .row .t')].map(el=>el.textContent)"), ['微开','半开']);
+      assert.deepEqual(await b.run("[...document.querySelectorAll('dialog[open] .window-bubble button')].map(el=>el.textContent)"), ['全关','微开','半开','全开']);
       await click('半开');
       await match(/确认车窗半开/);
       await click('取消');
@@ -775,7 +1046,7 @@ try {
   assert.equal(await b.run(`!!document.querySelector(${JSON.stringify(sentrySwitch)})`), false);
   await route('/home');
   assert.equal(await b.run("!!document.querySelector('.hero-actions [aria-label=车窗]')"), false);
-  console.log('控车弹层、空调预设、常用地址导航、路线地图、车型、能源卡片、操作密码、主题和预发布检查通过。');
+  console.log('控车弹层、空调预设、常用地址导航、路线地图、车型、能源卡片、操作密码、主题和关于页通过。');
 } finally {
   await b.close();
 }

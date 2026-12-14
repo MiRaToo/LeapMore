@@ -8,7 +8,7 @@ export function useCardReorder<Card extends string>(editing: boolean, move: (fro
   useEffect(() => {
     const panel = page.current;
     if (!editing || !panel) return;
-    type Press = { card: HTMLElement; id: number; x: number; y: number; active: boolean; timer: number };
+    type Press = { card: HTMLElement; id: number; x: number; y: number; active: boolean; scrollTop: number; timer: number };
     let press: Press | undefined;
     let target: HTMLElement | null = null;
     const viewport = panel.closest<HTMLElement>('.app-view');
@@ -21,13 +21,15 @@ export function useCardReorder<Card extends string>(editing: boolean, move: (fro
       if (press) {
         clearTimeout(press.timer);
         press.card.removeAttribute('data-dragging');
+        press.card.style.removeProperty('--card-x');
+        press.card.style.removeProperty('--card-y');
       }
       target?.removeAttribute('data-drop-target');
       target = null;
       press = undefined;
     }
     function start(origin: EventTarget | null, id: number, x: number, y: number) {
-      if (press || !(origin instanceof Element) || origin.closest('button, a, input, .energy-plot')) return;
+      if (press || !(origin instanceof Element) || origin.closest('button, a, input')) return;
       const card = cardAt(origin);
       if (!card) return;
       const timer = window.setTimeout(() => {
@@ -35,9 +37,13 @@ export function useCardReorder<Card extends string>(editing: boolean, move: (fro
         press.active = true;
         card.dataset.dragging = '';
       }, 240);
-      press = { card, id, x, y, active: false, timer };
+      press = { card, id, x, y, active: false, scrollTop: viewport?.scrollTop ?? 0, timer };
     }
     function updateTarget(x: number, y: number) {
+      if (press?.active) {
+        press.card.style.setProperty('--card-x', x - press.x + 'px');
+        press.card.style.setProperty('--card-y', y - press.y + (viewport?.scrollTop ?? 0) - press.scrollTop + 'px');
+      }
       const hit = cardAt(document.elementFromPoint(x, y));
       const next = hit === press?.card ? null : hit;
       if (next === target) return;

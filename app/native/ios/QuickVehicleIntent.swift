@@ -125,9 +125,9 @@ extension AppIntent {
 
     func runVehicleControl(_ action: QuickVehicleAction, targetID: String) async throws -> some IntentResult & ProvidesDialog {
         var message = await DirectQuickRuntime.run(action: action.rawValue, target: targetID)
-        if message.hasPrefix("confirm:"), let target = QuickTargetRecord.catalog().first(where: { $0.id == targetID }) {
+        if message.hasPrefix("confirm:"), QuickTargetRecord.catalog().contains(where: { $0.id == targetID }) {
             let title = actionTitle(action)
-            let dialog: IntentDialog = "向「\(target.title)」发送「\(title)」？"
+            let dialog: IntentDialog = "确认\(title)？"
             if #available(iOS 18.0, *) {
                 try await requestConfirmation(dialog: dialog)
             } else {

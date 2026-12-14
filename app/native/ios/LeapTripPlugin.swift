@@ -11,7 +11,7 @@ final class LeapTripPlugin: CAPPlugin, CAPBridgedPlugin {
     }
 
     override func load() {
-        DispatchQueue.main.async {
+        DispatchQueue.main.async { [weak self] in
             RecordingShortcutRequest.notify = { [weak self] in self?.notifyListeners("recordingShortcut", data: [:]) }
         }
     }

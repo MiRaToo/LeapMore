@@ -1,6 +1,7 @@
 import { useState, useSyncExternalStore } from 'react';
 import md5 from 'blueimp-md5';
 import { readSetting, saveSetting } from '../../data/localDatabase';
+import { cloud3DQueryKey } from '../../data/cloud/modelCache';
 import { RecordingDiagnostics, readRecordingReport, recordingReportFields } from './RecordingDiagnostics';
 import { hasBackgroundRecorder } from '../../platform/recorder';
 import { failureLabels, loginStages, nativeSteps, nativeReasons } from '../../data/serviceFailure';
@@ -83,7 +84,7 @@ export function Diagnostics() {
   }
   async function start() {
     setNotice('');
-    await qc.resetQueries({ queryKey: ['cloud', '3d', m.cloudKey], exact: true });
+    await qc.resetQueries({ queryKey: cloud3DQueryKey(m.cloudKey), exact: true });
     setSearch({ check: '3d' }, { replace: true });
   }
   async function save(format: 'csv' | 'txt') {
@@ -112,6 +113,7 @@ export function Diagnostics() {
         family: m.mode === 'cloud' ? diagnosticFamily(m.vehicle?.carType) ?? diagnosticFamily(m.vehicle?.model) ?? 'unknown' : 'not-applicable',
         year: m.mode === 'cloud' ? String(diagnosticYear(m.vehicle?.year) ?? 'unknown') : 'not-applicable', vehicleData: m.mode === 'cloud' ? m.cloudDiagnostics.stateStatus : 'not-applicable',
         ...(m.mode === 'cloud' && m.vehicle ? {
+          listedCarTypePresent: String(!!m.vehicle.carType?.trim()),
           powertrain: m.powertrainInfo.type, powertrainPreference: m.powertrainInfo.preference,
           powertrainReason: m.powertrainInfo.reason, currentRangeEvidence: m.powertrainInfo.evidence ?? 'none',
           rangeSource: m.rangeSource, displayedRangeKm: String(m.current.range ?? 'unknown'),

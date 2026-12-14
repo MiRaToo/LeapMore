@@ -1,13 +1,14 @@
 import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
-import { unproject } from './amapProjection';
+import { requestCenter, staticMapUrl } from './mapSources';
+import { project } from './amapProjection';
 
-type Viewport = { zoom: number; x: number; y: number; width: number; height: number };
+export type Viewport = { zoom: number; x: number; y: number; width: number; height: number };
 const padding = 192;
 const grid = 64;
 const imageLimit = 1024;
-// At the service's maximum zoom, scale=2 no longer doubles the rendering zoom.
-const maxRequestZoom = 16;
+// Request zoom 16 is the highest level at which scale=2 doubles the pixel density.
+const maxImageZoom = 17;
 
 function imagePlacement(image: Viewport, view: Viewport) {
   const scale = 2 ** (view.zoom - image.zoom);
@@ -19,20 +20,14 @@ function covers(image: ReturnType<typeof imagePlacement>, view: Viewport) {
   return image.left <= 0 && image.top <= 0 && image.left + image.width >= view.width && image.top + image.height >= view.height;
 }
 
-function staticMapUrl(image: Viewport, apiKey: string) {
-  const [lat, lon] = unproject(image.x + image.width / 2, image.y + image.height / 2, image.zoom);
-  const params = new URLSearchParams({ key: apiKey, location: `${lon.toFixed(6)},${lat.toFixed(6)}`,
-    zoom: String(image.zoom), size: `${image.width}*${image.height}`, scale: '2' });
-  return 'https://restapi.amap.com/v3/staticmap?' + params;
-}
-
-export function AmapWebMap({ apiKey, view, dragging, fallback }: {
-  apiKey: string; view: Viewport; dragging: boolean; fallback: ReactNode;
+export function AmapWebMap({ apiKey, view, preview, dragging, fallback }: {
+  apiKey: string; view: Viewport; preview: boolean; dragging: boolean; fallback: () => ReactNode;
 }) {
   const [loaded, setLoaded] = useState<Viewport>();
   const [pending, setPending] = useState<Viewport>();
   const [retryAt, setRetryAt] = useState(0);
-  const zoom = Math.min(maxRequestZoom, Math.ceil(view.zoom));
+  // Small zoom increases keep the same source level so the street labels get larger too.
+  const zoom = Math.min(maxImageZoom, Math.round(view.zoom));
   const scale = 2 ** (zoom - view.zoom);
   const w = view.width * scale, h = view.height * scale;
   const width = Math.min(imageLimit, Math.ceil((w + padding) / grid) * grid);
@@ -42,30 +37,40 @@ export function AmapWebMap({ apiKey, view, dragging, fallback }: {
   const y = (height - h >= grid ? Math.round(centerY / grid) * grid : centerY) - height / 2;
   const visible = !!loaded && Math.abs(loaded.zoom - view.zoom) <= 1 && covers(imagePlacement(loaded, view), view);
   const awaitingViewport = !visible || loaded?.zoom !== zoom;
-  const canRequest = view.width > 0 && view.height > 0 && view.zoom <= maxRequestZoom + 1 && w <= imageLimit && h <= imageLimit;
+  const canRequest = view.width > 0 && view.height > 0 && view.zoom - zoom <= .5 && w <= imageLimit && h <= imageLimit;
+  const showFallback = !visible && (!canRequest || retryAt > 0 || (!preview && !!loaded));
 
   useEffect(() => {
-    if (dragging || !canRequest || !awaitingViewport || pending) return;
+    if (dragging || !canRequest || !awaitingViewport || pending || (preview && retryAt)) return;
     const timer = window.setTimeout(() => setPending({ zoom, x, y, width, height }), Math.max(300, retryAt - Date.now()));
     return () => window.clearTimeout(timer);
-  }, [dragging, canRequest, awaitingViewport, pending, retryAt, zoom, x, y, width, height]);
+  }, [dragging, canRequest, awaitingViewport, pending, preview, retryAt, zoom, x, y, width, height]);
 
   useEffect(() => {
     if (!pending) return;
-    const timer = window.setTimeout(retryLater, 12_000);
+    const timer = window.setTimeout(retryLater, preview ? 4_000 : 12_000);
     return () => window.clearTimeout(timer);
-  }, [pending]);
+  }, [pending, preview]);
 
   function retryLater() {
     setPending(undefined);
     setRetryAt(Date.now() + 60_000);
   }
 
+  function placement(image: Viewport) {
+    // Match the rounded request center and the SVG's fractional CSS dimensions.
+    const { lat, lon } = requestCenter(image);
+    const center = project(Number(lat), Number(lon), image.zoom);
+    const box = imagePlacement({ ...image, x: center.x - image.width / 2, y: center.y - image.height / 2 }, view);
+    return { left: box.left * 100 / view.width + '%', top: box.top * 100 / view.height + '%',
+      width: box.width * 100 / view.width + '%', height: box.height * 100 / view.height + '%' };
+  }
+
   return <>
-    {!visible && fallback}
+    {showFallback && fallback()}
     {[loaded, pending].map(image => image && <img key={`${image.zoom}/${image.x}/${image.y}/${image.width}/${image.height}`}
       className="amap-key-image" src={staticMapUrl(image, apiKey)} alt="" draggable={false} referrerPolicy="no-referrer"
-      style={{ ...imagePlacement(image, view), visibility: image === loaded && visible ? 'visible' : 'hidden' }}
+      style={{ ...placement(image), visibility: image === loaded && visible ? 'visible' : 'hidden' }}
       onLoad={event => {
         if (image !== pending) return;
         const { naturalWidth, naturalHeight } = event.currentTarget;

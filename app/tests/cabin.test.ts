@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { cabinCapabilities, cabinEvidence, cabinLimits, readCabin, seatFolded, validClimate } from '../src/data/cabin.ts';
 import { allowsPreparationContent, preparationContent, type PreparationPreset } from '../src/data/cloud/preparation.ts';
-import { applyConfirmedControls, confirmedStatePatch, encodeRemote, matchesReportedCommand, matchesRemoteState, requiresSeatReadback, seatCommandFeedback } from '../src/data/cloud/remote.ts';
+import { applyConfirmedControls, canAdjustTemperature, confirmedStatePatch, encodeRemote, matchesReportedCommand, matchesRemoteState, requiresSeatReadback, seatCommandFeedback } from '../src/data/cloud/remote.ts';
 import { availableClimatePresets } from '../src/data/cloud/climatePresets.ts';
 import { chargeControlReady, permitsChargeControl } from '../src/data/cloud/chargeControl.ts';
 import { marketFamily, modelYear, pictureUrls, vehiclePicture } from '../src/data/vehiclePicture.ts';
@@ -152,6 +152,35 @@ test('HVAC bounds use Celsius even for a gear-based display', () => {
   assert.ok(validClimate({ ...owner, hvac }, 24.5, 3));
   assert.ok(!validClimate({ ...owner, hvac }, 24.2, 3));
   assert.ok(!validClimate({ ...owner, hvac }, 16, 7));
+});
+
+test('只有最新车况确认空调开启时，单独调温才可以免二次确认', () => {
+  const state = { climateOn: true, freshness: 'fresh' } as const;
+  const normal = { kind: 'climate', on: true, mode: 'auto', temp: 23.5, fan: 3 } as const;
+  const adjustment = { ...normal, temperatureOnly: true } as const;
+  assert.ok(canAdjustTemperature(adjustment, state, 'auto'));
+  assert.deepEqual(encodeRemote(adjustment), encodeRemote(normal), '调温标志仅用于本地确认流程');
+  assert.equal(canAdjustTemperature(normal, state, 'auto'), false);
+  for (const change of [{ on: false }, { preset: true }, { checkMode: true }, { mode: 'def' }] as const) {
+    assert.equal(canAdjustTemperature({ ...adjustment, ...change }, state, 'auto'), false);
+  }
+  for (const climateOn of [false, null]) {
+    assert.equal(canAdjustTemperature(adjustment, { ...state, climateOn }, 'auto'), false);
+  }
+  for (const freshness of ['stale', 'offline', 'unknown'] as const) {
+    assert.equal(canAdjustTemperature(adjustment, { ...state, freshness }, 'auto'), false);
+  }
+  assert.equal(canAdjustTemperature(adjustment, state, undefined), false);
+});
+
+test('手动风量车型调温需与最新上报的模式和风量一致', () => {
+  const state = { climateOn: true, freshness: 'fresh', climateMode: 'heat', climateFan: 4 } as const;
+  const adjustment = { kind: 'climate', on: true, mode: 'heat', temp: 24, fan: 4, temperatureOnly: true } as const;
+  assert.ok(canAdjustTemperature(adjustment, state, 'manual'));
+  assert.equal(canAdjustTemperature(adjustment, state, 'auto'), false);
+  for (const change of [{ climateMode: 'cool' }, { climateFan: 3 }, { climateMode: null }, { climateFan: null }] as const) {
+    assert.equal(canAdjustTemperature(adjustment, { ...state, ...change }, 'manual'), false);
+  }
 });
 
 test('manual fan follows vehicle hardware, legacy UI permissions and model-specific mappings', () => {

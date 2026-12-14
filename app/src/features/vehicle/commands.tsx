@@ -2,6 +2,7 @@ import { shortcutRight } from '../../data/cabin';
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { Link, useMatch } from 'react-router-dom';
+import { ChildPageLink } from '../../ui/pageNavigation';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useModelContext } from '../context';
 import { Hint, Sheet, SheetButtons } from '../../ui/components';
@@ -34,6 +35,12 @@ const status = {
 type Step = keyof typeof status;
 type AuthMethod = 'password' | 'saved' | 'biometrics';
 type SendProgress = 'submitted' | 'accepted';
+
+function temperatureOnly(request: Request) {
+  const remote = request.remote;
+  return !request.settings && !request.shortcut && request.kind === 'climate' && remote?.kind === 'climate' &&
+    remote.temperatureOnly && remote.on && !remote.preset && !remote.checkMode;
+}
 
 function useCommandModel(onClose?: () => void) {
   const model = useModelContext();
@@ -130,7 +137,12 @@ function useCommandModel(onClose?: () => void) {
     setChecking(false);
     setStep(null);
     if (quickLink) { setCommand({ ...next, shortcut: true }); return; }
-    if (latest.current.simulated || !scope) { setCommand(next); return; }
+    const directTemperature = !onClose && !widgetLink && temperatureOnly(next);
+    if (latest.current.simulated || !scope) {
+      setCommand(next);
+      if (latest.current.simulated && directTemperature) sendSimulated(next);
+      return;
+    }
 
     const controller = new AbortController();
     operation.current = controller;
@@ -141,7 +153,7 @@ function useCommandModel(onClose?: () => void) {
     if (next.stillRequested && !next.stillRequested()) { close(); return; }
     setCommand(next);
     // Public widget URLs open a review sheet. Opening a URL alone is not a control-button tap.
-    if (!onClose && !widgetLink && prefs?.mode === 'instant' && prefs.saved) {
+    if (!onClose && !widgetLink && prefs?.saved && (prefs.mode === 'instant' || directTemperature && prefs.mode === 'reuse')) {
       setStep('sending');
       await authorizeSend(next, controller, 'saved', prefs.mode);
     } else {
@@ -167,7 +179,8 @@ function useCommandModel(onClose?: () => void) {
       const client = await m.controlClient(force);
       signal.throwIfAborted();
       const receipt = await client.sendCommand(m.vehicleId, remote, password, signal, () => {
-        if (next.stillRequested && !next.stillRequested()) throw new RemoteCommandError('本次哨兵检查已结束。');
+        if (next.stillRequested && !next.stillRequested()) throw new RemoteCommandError(
+          next.kind === 'charge' ? '请先关闭健康充电，再调整充电上限。' : '本次哨兵检查已结束。');
         submitted = true;
         onProgress?.('submitted');
       },
@@ -437,12 +450,13 @@ function useCommandModel(onClose?: () => void) {
     if (blocked) { setMessage(blocked[0]); setStep('failed'); return; }
     const simulation = latest.current.simulated;
     if (!simulation && ((!command.remote && !command.settings) || authLoading || method === 'biometrics' && !useBiometrics || method === 'password' && !validOperationPin(pin))) return;
+    if (simulation) { sendSimulated(command); return; }
     const controller = new AbortController();
     operation.current = controller;
-    if (!simulation) {
-      void authorizeSend(command, controller, method, mode);
-      return;
-    }
+    void authorizeSend(command, controller, method, mode);
+  }
+  function sendSimulated(command: Request) {
+    operation.current = new AbortController();
     setStep('sending');
     const confirm = () => {
       if (command.stillRequested && !command.stillRequested()) { close(); return; }
@@ -512,6 +526,7 @@ export function CommandProvider({ children, onClose }: { children: ReactNode; on
   const run = useCommandModel(onClose);
   const model = useModelContext();
   const { command: c, step, send, close } = run;
+  const verifyTemperature = c && temperatureOnly(c) && !model.simulated && !run.useSaved;
   return <Context.Provider value={run}>{children}{c && (step ?
     <Sheet title={c.title} className="cmd-sheet" decorated={false} state={step === 'saved' || step === 'preheatSaved' || step === 'preparationSaved' ? 'confirmed' : step} close={step === 'unconfirmed' || step === 'failed' ? close : undefined}>
       <div className="cmd-circle" aria-hidden="true"><span className="cmd-track" /><span className="cmd-spin" />
@@ -522,16 +537,13 @@ export function CommandProvider({ children, onClose }: { children: ReactNode; on
       {step === 'unconfirmed' || step === 'failed' ? <div className="confirm-btns"><button className="btn ghost" onClick={close}>关闭</button>
         {step === 'unconfirmed' && <button className="btn accent" onClick={() => void run.check()} disabled={run.checking}>{c.kind === 'preheat' || c.kind === 'prepareSchedule' ? '查询预约' : '查询车况'}</button>}</div> : null}
     </Sheet> :
-    <Sheet title={'确认' + c.title + '？'} close={close} decorated={false} className="confirm-sheet">
-      <div className="grabber" /><div className="confirm-head"><div className="confirm-ic"><Icon name={c.icon} size={22} /></div>
-        <div><h2>确认{c.title}？</h2><div className="sub">{model.name} · {model.simulated ? '模拟控车' : '零跑远程控车'}</div></div>
-        {!model.simulated && run.useBiometrics && <button type="button" className="link command-password-entry" disabled={run.verifying}
-          onClick={run.showPassword}>输入密码</button>}</div>
-      {c.kind === 'trunk' && <div className="trunk-preview" aria-hidden="true"><Icon name={c.icon} size={98} /></div>}
+    <Sheet title={verifyTemperature ? '调温前验证身份' : '确认' + c.title + '？'} close={close} showClose className="confirm-sheet">
       {c.description && <p className="confirm-desc">{c.description}</p>}
+      {!model.simulated && run.useBiometrics && <button type="button" className="link command-password-entry" disabled={run.verifying}
+        onClick={run.showPassword}>输入密码</button>}
       {!model.simulated && <>
         {run.loadingAuth ? <p className="confirm-desc">读取本机控车设置…</p> :
-          run.useBiometrics ? null : run.useSaved ? <p className="confirm-desc">使用本机保存的操作密码。</p> :
+          run.useBiometrics || run.useSaved ? null :
             <><div className="field command-pin"><input type="password" inputMode="numeric" autoComplete="off"
               maxLength={6} aria-label="零跑操作密码" placeholder="输入零跑操作密码" value={run.pin}
               onChange={e => run.setPin(e.target.value.replace(/\D/g, ''))} /></div>
@@ -543,7 +555,7 @@ export function CommandProvider({ children, onClose }: { children: ReactNode; on
         <button type="button" className="btn accent" disabled={run.verifying} onClick={() => send('biometrics')}>
           <Icon name="fingerprint" size={17} />{run.verifying ? '验证中…' : '指纹或面容解锁'}
         </button>
-      </div> : <SheetButtons cancel={close} action={() => send()} label={run.verifying ? '验证中…' : '确认发送'}
+      </div> : <SheetButtons cancel={close} action={() => send()} label={run.verifying ? '验证中…' : verifyTemperature ? '验证并发送' : '确认发送'}
         disabled={!model.simulated && (run.loadingAuth || run.confirmDisabled)} />}
     </Sheet>)}</Context.Provider>;
 }
@@ -552,5 +564,7 @@ export function ControlNotice() {
   const { reason } = useCommands();
   const blocked = reason();
   if (blocked?.[1] === '/driving-lock') return <p className="driving-notice" role="status"><Icon name="alert" size={15} /><span>{blocked[0]}</span><Link className="link" to={blocked[1]}>{blocked[2]}</Link></p>;
-  return blocked ? <Hint kind="warn" icon="alert"><span>{blocked[0]}</span> <Link className="link" to={blocked[1]}>{blocked[2]}</Link></Hint> : null;
+  if (!blocked) return null;
+  const Destination = blocked[1] === '/vehicle-access' ? ChildPageLink : Link;
+  return <Hint kind="warn" icon="alert"><span>{blocked[0]}</span> <Destination className="link" to={blocked[1]}>{blocked[2]}</Destination></Hint>;
 }

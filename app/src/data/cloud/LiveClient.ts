@@ -21,9 +21,10 @@ import { cloudDay, dayStart, energyParts, officialCharge, vehicleTimestamp } fro
 import { CloudRateLimited, vehicleRateLimited } from './polling';
 import { ACCOUNT_BASE, APP_SUBVERSION, APP_VERSION, GLOBAL_HOST, GLOBAL_BASE, CAR_BASE, b64urlToBytes, deriveHkdfKeyHex, hmacSha256Hex, randomDeviceId, rsaEncryptPhone, sha256Hex, sortAndConcat } from './liveCrypto';
 import { requestBinary, requestJson, vehicleServiceOrigin } from './liveHttp';
-import { chargePlanState, chargeRepeatDays, encodeRemote, encryptOperationPin, needsParkingSentry, OperationPinRejected, RemoteCommandError } from './remote';
+import { canAdjustTemperature, chargePlanState, chargeRepeatDays, encodeRemote, encryptOperationPin, needsParkingSentry, OperationPinRejected, RemoteCommandError } from './remote';
 import type { ChargePlanPatch, RemoteCommand } from './remote';
 import { chargeControlId, chargeControlReady, permitsChargeControl } from './chargeControl';
+import { bluetoothKeyIssue, shareExpiry } from './bluetoothAccess';
 import { sentryAccessIssue } from './sentryControl';
 import { supportsWindowModes, windowCommandId } from './windowControl';
 import { controlReceipt, controlResult, doorLockCommandId } from './controlReceipts';
@@ -35,6 +36,9 @@ import { allowsPreheat, preheatCommandId, preparePreheatEdit, readPreheatEntries
 
 const REGION = 'CN';
 const LANGUAGE = 'zh-CN';
+
+export class BluetoothKeyDenied extends RemoteCommandError {}
+class BluetoothAddressMismatch extends RemoteCommandError {}
 
 export interface AccountLogin {
   token: string;
@@ -381,6 +385,16 @@ async function signedHeaders(car: CarLogin, userId: string, deviceId: string, pa
   };
 }
 
+function dailyMileage(data: Record<string, unknown>) {
+  return Array.isArray(data.detail) ? data.detail.flatMap(item => {
+    const row = record(item);
+    const day = String(row.day ?? '').slice(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) return [];
+    const km = num(row.accumulatedMileage);
+    return [{ day, km: km !== null && km >= 0 ? km : null }];
+  }) : [];
+}
+
 function num(v: unknown): number | null {
   return numberOf(v);
 }
@@ -588,7 +602,8 @@ export class LiveVehicleClient implements VehicleClient {
           if (key === 'bindcars' && items[existing].shared) items[existing] = { ...vehicle, id: items[existing].id, shared: false, boundOwner: true };
           continue;
         }
-        items.push({ ...vehicle, boundOwner: key === 'bindcars', shared: key === 'sharedcars', grants: key === 'sharedcars' ? sharedGrants(raw as Record<string, unknown>) : undefined });
+        items.push({ ...vehicle, boundOwner: key === 'bindcars', shared: key === 'sharedcars',
+          ...(key === 'sharedcars' ? { grants: sharedGrants(raw), shareExpiresAt: shareExpiry(raw) } : {}) });
       }
     }
     const vehicles = items;
@@ -939,6 +954,76 @@ export class LiveVehicleClient implements VehicleClient {
     }
   }
 
+  private async bluetoothAddress(vehicle: Vehicle) {
+    const { vin } = vehicle;
+    const metadata = await this.carGet('v3/api/vehicleinfo/commonConfig', { appVersion: APP_VERSION, osType: 'Android', vin },
+      vin, false, 12000, vehicle.carType);
+    const data = record(metadata.data);
+    if (data.vin != null && data.vin !== vin) throw new BluetoothAddressMismatch('蓝牙设备与当前车辆不匹配。');
+    const mac = record(record(data.config)['4']).mac;
+    if (typeof mac !== 'string' || !/^(?:[\da-f]{12}|(?:[\da-f]{2}:){5}[\da-f]{2})$/i.test(mac.trim())) {
+      throw new RemoteCommandError('零跑云暂未提供本车的蓝牙地址。');
+    }
+    const address = mac.trim().replaceAll(':', '').toUpperCase();
+    if (/^(?:0{12}|F{12})$/.test(address)) throw new RemoteCommandError('零跑云暂未提供本车的蓝牙地址。');
+    return address.match(/../g)!.join(':');
+  }
+
+  async getBluetoothKey(vehicleId: string, vin: string, signal: AbortSignal, platform: 'android' | 'ios' = 'android',
+    remember?: (vehicles: Vehicle[]) => Promise<void>) {
+    signal.throwIfAborted();
+    const vehicles = await this.getVehicles();
+    signal.throwIfAborted();
+    // Propagate removal and revocation to the native session before attempting enrollment.
+    await remember?.(vehicles);
+    signal.throwIfAborted();
+    const vehicle = vehicles.find(item => item.id === vehicleId && item.vin === vin);
+    if (!vehicle) throw new RemoteCommandError('当前账号未授权此车辆。');
+    const issue = bluetoothKeyIssue(vehicle);
+    if (issue) throw new RemoteCommandError(issue);
+    const origin = await this.appointmentOrigin(vehicle, 12000);
+    signal.throwIfAborted();
+    const fields = { vin, timespan: String(Date.now()), deviceID: this.deviceId,
+      nonce: String(1_000_000 + crypto.getRandomValues(new Uint32Array(1))[0]! % 9_000_000) };
+    const signStr = md5(sortAndConcat({ ...fields, token: this.account.token })).slice(8, 24);
+    const reply = await requestJson('POST', origin + '/carownerservice/v3/api/bluetoothkey/combine/syncBluetoothKeys', {
+      headers: { ...accountHeaders(this.deviceId), 'Content-Type': 'application/x-www-form-urlencoded',
+        'XFX-CDN-VRS': 'v4', 'XFX-CDN-CROSS-NODE': this.account.token },
+      body: new URLSearchParams({ ...fields, signStr }).toString(), timeoutMs: 12000,
+    });
+    signal.throwIfAborted();
+    const codes = [reply.code ?? reply.status, reply.result].filter(code => code != null).map(String);
+    if (Number(reply._status) === 403 || codes.some(code => ['3', '39', '403'].includes(code))) {
+      throw new BluetoothKeyDenied('零跑云未向当前账号提供此车的蓝牙钥匙，请核对车辆授权。');
+    }
+    if (reply._raw || Number(reply._status) >= 400 || reply.success === false ||
+      codes.some(code => !['0', '200'].includes(code))) throw new RemoteCommandError('蓝牙钥匙证书同步失败。');
+    const key = record(record(reply.data).bluetoothKey ?? reply.bluetoothKey ?? reply);
+    if ((vehicle.shared || key.vin != null && key.vin !== '') && key.vin !== vin) throw new RemoteCommandError('蓝牙钥匙与当前车辆不匹配。');
+    const { ecdhPublicKey, passwordCard, plainText, signResult } = key;
+    if (typeof ecdhPublicKey !== 'string' || !ecdhPublicKey || typeof passwordCard !== 'string' || !passwordCard ||
+      typeof plainText !== 'string' || !plainText || typeof signResult !== 'string' || !signResult) {
+      throw new RemoteCommandError('零跑云未返回可用的蓝牙钥匙证书。');
+    }
+    const receivedType = key.keyType ?? 0;
+    if (receivedType !== 0 && receivedType !== '0' && receivedType !== 1 && receivedType !== '1') {
+      throw new RemoteCommandError('零跑云返回了未知的蓝牙钥匙类型。');
+    }
+    const keyType = Number(receivedType);
+    // CoreBluetooth doesn't expose the peripheral's MAC. On iOS this is
+    // an optional hint only when the vehicle advertises its full address.
+    let address: string | undefined;
+    try { address = await this.bluetoothAddress(vehicle); }
+    catch (error) {
+      if (platform !== 'ios' || error instanceof BluetoothAddressMismatch || error instanceof CloudSessionExpired ||
+        vehicleCredentialsRejected(error) || error instanceof ServiceFailure && error.kind === 'forbidden') throw error;
+    }
+    signal.throwIfAborted();
+    const expired = bluetoothKeyIssue(vehicle);
+    if (expired) throw new RemoteCommandError(expired);
+    return { deviceId: this.deviceId, sharedKey: vehicle.shared === true, address, keyType, ecdhPublicKey, passwordCard, plainText, signResult };
+  }
+
   private requireRemoteApproval(response: Record<string, unknown>, verifying: boolean) {
     const status = Number(response._status) || undefined;
     const business = Number(response.code ?? response.result);
@@ -994,11 +1079,17 @@ export class LiveVehicleClient implements VehicleClient {
     if (command.kind !== 'lock' && (before.isDriving || !before.stationaryGear)) {
       throw new RemoteCommandError('未确认车辆已驻车。请停车挂 P 挡并刷新车况。');
     }
+    if (command.kind === 'charge' && 'plan' in command && command.plan.limit !== undefined && before.healthCharging === true) {
+      throw new RemoteCommandError('请先关闭健康充电，再调整充电上限。');
+    }
     if (chargeAction && (before.freshness !== 'fresh' || !chargeControlReady(chargeAction, before))) {
       throw new RemoteCommandError(chargeAction === 'stopCharge' ? '未确认车辆正在充电，请刷新车况。' : '请先结束充电，并确认交流充电枪仍处于锁止状态。');
     }
     const cabinVehicle = { ...vehicle, cabinEvidence: rememberedCabin(cabinMemoryKey(this.account.userId, vin), before) };
     const cabin = cabinCapabilities(cabinVehicle);
+    if (command.kind === 'climate' && command.temperatureOnly && !canAdjustTemperature(command, before, cabin.fanControl)) {
+      throw new RemoteCommandError('空调状态已变化或暂未确认，请刷新车况后重新调温。');
+    }
     if (command.kind === 'seat' && seatFolded(before, command.position ?? 'driver')) throw new RemoteCommandError('该侧二排座椅已折叠，无法调节。');
     const right = shortcutRight(command.kind);
     if (command.kind === 'window' && (command.position === 'full' || command.position === 'half' && !supportsWindowModes(vehicle))) {
@@ -1143,11 +1234,12 @@ export class LiveVehicleClient implements VehicleClient {
     return (Object.keys(intended) as Array<keyof typeof intended>).some(key => previous[key] !== intended[key])
       && (Object.keys(intended) as Array<keyof typeof intended>).every(key => intended[key] === updated[key]);
   }
-  async getEnergy(vehicleId: string, days = 7, signal?: AbortSignal): Promise<EnergyDay[]> {
+  async getEnergy(vehicleId: string, days = 7, signal?: AbortSignal, through?: number): Promise<EnergyDay[]> {
     const vin = await this.resolveVin(vehicleId);
-    const end = Date.now();
-    const today = dayStart(end);
-    const begin = today - (Math.min(31, Math.max(1, days)) - 1) * 86400_000;
+    const now = Date.now();
+    const end = Math.min(now, through ?? now);
+    const today = dayStart(now), lastDay = dayStart(end);
+    const begin = lastDay - (Math.min(31, Math.max(1, days)) - 1) * 86400_000;
     const statusKey = `cloud-energy:${this.account.userId}:${vehicleId}`;
     type DayCache = Record<string, { kwh: number; fetched: number }>;
     const cache = await readDataset<DayCache>(statusKey).catch(() => undefined) ?? {};
@@ -1163,15 +1255,9 @@ export class LiveVehicleClient implements VehicleClient {
       if (error instanceof CloudRateLimited) failures = failureLimit;
       return null;
     });
-    const data = record(res?.data);
-    const detail = Array.isArray(data.detail) ? data.detail : [];
-    const mileage = new Map(detail.map(item => {
-      const row = record(item);
-      const km = num(row.accumulatedMileage);
-      return [String(row.day ?? '').slice(0, 10), km !== null && km >= 0 ? km : null];
-    }));
+    const mileage = new Map(dailyMileage(record(res?.data)).map(row => [row.day, row.km]));
     const rows: EnergyDay[] = [];
-    for (let at = today; at >= begin; at -= 86400_000) {
+    for (let at = lastDay; at >= begin; at -= 86400_000) {
       signal?.throwIfAborted();
       const day = cloudDay(at);
       const cached = cache[day];
@@ -1185,7 +1271,7 @@ export class LiveVehicleClient implements VehicleClient {
           failures = 0;
           if (total !== null) {
             kwh = total;
-            updates[day] = { kwh, fetched: end };
+            updates[day] = { kwh, fetched: now };
           }
         } catch (error) {
           if (vehicleCredentialsRejected(error)) throw error;
@@ -1210,6 +1296,16 @@ export class LiveVehicleClient implements VehicleClient {
     }
     return rows.reverse();
   }
+  // The heatmap only needs mileage. Avoid a per-day energy request for two extra months.
+  async getMileageDays(vehicleId: string, from: string, through: string, signal: AbortSignal) {
+    const vin = await this.resolveVin(vehicleId);
+    signal.throwIfAborted();
+    const response = await this.energyGet('mileage/energy/detail', {
+      vin, begintime: String(Date.parse(from + 'T00:00:00+08:00')),
+      endtime: String(Date.parse(through + 'T23:59:59.999+08:00')),
+    }, vin, true);
+    return dailyMileage(record(response.data)).filter(row => row.day >= from && row.day <= through);
+  }
   async getMileageSummary(vehicleId: string, signal: AbortSignal) {
     const vin = await this.resolveVin(vehicleId);
     const end = Date.now(), monthStart = Date.parse(cloudDay(end).slice(0, 7) + '-01T00:00:00+08:00');
@@ -1232,10 +1328,7 @@ export class LiveVehicleClient implements VehicleClient {
       } catch (error) { if (signal.aborted || vehicleCredentialsRejected(error) || error instanceof CloudRateLimited) throw error; }
     }
     return { deliveryDays, totalKm: nonnegative(month.totalmileage), totalEnergy, monthKm: nonnegative(month.totalAccumulatedMileage),
-      daily: Array.isArray(month.detail) ? month.detail.map(item => {
-        const row = record(item);
-        return { day: String(row.day ?? '').slice(0, 10), km: nonnegative(row.accumulatedMileage) };
-      }) : [] };
+      daily: dailyMileage(month) };
   }
   async getEnergyRank(vehicleId: string) {
     const vin = await this.resolveVin(vehicleId);

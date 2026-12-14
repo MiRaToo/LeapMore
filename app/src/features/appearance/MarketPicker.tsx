@@ -1,9 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { queryOptions, useQuery } from '@tanstack/react-query';
 import { fetchMarketColors, fetchMarketModels, fetchMarketVariants } from '../../data/cloud/market';
 import type { MarketColor, MarketEnergy, MarketVariant } from '../../data/cloud/market';
 
 import { Picker, YearPicker } from '../../ui/Picker';
+import { Icon } from '../../ui/Icon';
+import { paints } from './demoPaints';
+
+// The prototype has two additional white finishes outside the 3D sample palette.
+const marketPaints = new Map<string, string>([...paints, ['光白', '#FFFFFF'], ['光电白', '#FDFCF8']]);
 
 export type MarketSelection = { model: string; year: string; trim: string; energy?: MarketEnergy; variantId?: string;
   color?: string; image?: string; colors?: MarketColor[] };
@@ -13,6 +18,9 @@ async function readMarketSnapshot() {
   const { default: snapshot } = await import('../../data/cloud/marketSnapshot.json');
   return { models: snapshot.models as Record<string, StoredVariant[]>, families: snapshot.queriedModels };
 }
+export const marketSnapshotQuery = queryOptions({
+  queryKey: ['market', 'snapshot'], queryFn: readMarketSnapshot, networkMode: 'always', staleTime: Infinity,
+});
 
 export function MarketPicker({ car, year: carYear, energy: carEnergy, selection, select }: {
   car: string; year?: number; energy: MarketEnergy; selection?: MarketSelection; select: (next: MarketSelection) => void;
@@ -25,7 +33,7 @@ export function MarketPicker({ car, year: carYear, energy: carEnergy, selection,
   const [edition, setEdition] = useState(selection?.variantId || '');
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState('');
-  const snapshot = useQuery({ queryKey: ['market', 'snapshot'], queryFn: readMarketSnapshot, networkMode: 'always', staleTime: Infinity });
+  const snapshot = useQuery(marketSnapshotQuery);
   const catalog = useQuery({ queryKey: ['market', 'catalog'], queryFn: ({ signal }) => fetchMarketModels(signal), staleTime: 3_600_000 });
   const models = new Map((catalog.data ?? []).map(row => [row.name, row.code]));
   for (const family of snapshot.data?.families ?? []) if (!models.has(family)) models.set(family, family);
@@ -46,7 +54,7 @@ export function MarketPicker({ car, year: carYear, energy: carEnergy, selection,
     row.id !== selection?.variantId && other.energy === row.energy && other.trim === row.trim)))];
   const years = [...new Set(rows.map(row => row.year))].sort().reverse();
   const shownYear = year || years[0] || '';
-  const fetching = catalog.isFetching || variants.isFetching || alias.isFetching || probeYear && exact.isFetching;
+  const fetching = snapshot.isPending || catalog.isFetching || variants.isFetching || alias.isFetching || probeYear && exact.isFetching;
   const lookupFailed = variants.isError || alias.isError || probeYear && exact.isError;
   const request = useRef<AbortController>();
   useEffect(() => () => request.current?.abort(), []);
@@ -57,6 +65,8 @@ export function MarketPicker({ car, year: carYear, energy: carEnergy, selection,
   const cachedColors = stored.find(row => row.year === shownYear && row.energy === shownEnergy && row.id === chosen?.id)?.colors ?? [];
   const savedColors = selection?.model === model && selection.year === shownYear && selection.variantId === chosen?.id ? selection.colors : undefined;
   const palette = savedColors?.length ? savedColors : cachedColors;
+  const swatches = model === 'C10' && palette.every(paint => marketPaints.has(paint.color));
+  const selectedColor = savedColors && selection?.color;
 
   function choosePaint(paint: MarketColor, colors: MarketColor[]) {
     if (chosen) select({ model, year: chosen.year, energy: chosen.energy, trim: chosen.trim, variantId: chosen.id, colors, color: paint.color, image: paint.url });
@@ -80,34 +90,42 @@ export function MarketPicker({ car, year: carYear, energy: carEnergy, selection,
     finally { setBusy(false); }
   }
 
-  return <div className="c3d-sec">
-    <div className="c3d-sec-h">2D 商城车模</div>
-    <label className="market-line"><span>车型</span><Picker aria-label="车型" className="setting-select" value={model} disabled={busy} onValue={v => { setModel(v); setBrowseYears(false); setYear(''); setEdition(''); setNote(''); }}>
-      {[...models.keys()].map(name => <option key={name}>{name}</option>)}
-    </Picker></label>
-    <label className="market-line" onClick={() => setBrowseYears(true)}><span>年款</span><YearPicker value={shownYear} years={years} disabled={busy}
-      onValue={v => { setYear(v); setEdition(''); setNote(''); }} /></label>
-    <label className="market-line"><span>动力</span><Picker aria-label="动力" className="setting-select" value={shownEnergy ?? ''} disabled={busy || !energies.length}
-      onValue={v => { setEnergy(v as MarketEnergy); setEdition(''); setNote(''); }}>
-      {!energies.length && <option value="">—</option>}{energies.map(value => <option key={value}>{value}</option>)}
-    </Picker></label>
-    <label className="market-line"><span>版本</span><Picker aria-label="版本" className="setting-select" value={chosen?.id ?? ''} disabled={busy || !chosen}
-      onValue={v => { setEdition(v); setNote(''); }}>
-      {!chosen && <option value="">—</option>}{editions.map(row => <option value={row.id} key={row.id}>{row.trim}</option>)}
-    </Picker></label>
-    <button className="btn secondary sm" disabled={!chosen || busy} onClick={() => void loadColors()}>{busy ? '读取颜色中…' : '查询商城车模'}</button>
-    {palette.length > 0 && <div className="market-line"><span>车漆</span><div className="market-trims" role="group" aria-label="商城车漆">
-      {palette.map(paint => <button key={paint.color} disabled={busy} className={savedColors && selection?.color === paint.color ? 'on' : ''} aria-pressed={!!savedColors && selection?.color === paint.color}
-        onClick={() => { choosePaint(paint, palette); setNote(''); }}>{paint.color}</button>)}
-    </div></div>}
-    {(note || fetching || !chosen) && <p className="tiny muted" role="status">{note || (fetching ? '正在读取商城配置…' :
-      lookupFailed ? '商城连接失败，可重新查询。' : shownYear ? '暂未查到 ' + model + ' ' + shownYear + ' 款的外观图。' : '暂未查到这个车型的商城配置。')}</p>}
+  return <div className="c3d-sec market-picker">
+    <div className="c3d-sec-h">2D 商城车模<span aria-live="polite">{selectedColor || (palette.length ? '选择车漆' : '')}</span></div>
+    <div className="market-options">
+      <label className="market-line"><span>车型</span><Picker aria-label="车型" columns={3} value={model} disabled={busy || !models.size}
+        onValue={v => { if (v === model) return; setModel(v); setBrowseYears(false); setYear(''); setEdition(''); setNote(''); }}>
+        {[...models.keys()].map(name => <option key={name}>{name}</option>)}
+      </Picker></label>
+      <label className="market-line" onClick={() => setBrowseYears(true)}><span>年款</span><YearPicker value={shownYear} years={years} loading={fetching} disabled={busy}
+        onValue={v => { setYear(v); if (v !== shownYear) setEdition(''); setNote(''); }} /></label>
+      <label className="market-line"><span>动力</span><Picker aria-label="动力" columns={energies.length === 2 ? 2 : 1} value={shownEnergy ?? ''} disabled={busy || !energies.length}
+        onValue={v => { if (v === shownEnergy) return; setEnergy(v as MarketEnergy); setEdition(''); setNote(''); }}>
+        {!energies.length && <option value="">—</option>}{energies.map(value => <option key={value}>{value}</option>)}
+      </Picker></label>
+      <label className="market-line"><span>版本</span><Picker aria-label="版本" value={chosen?.id ?? ''} disabled={busy || !chosen}
+        onValue={v => { setEdition(v); setNote(''); }}>
+        {!chosen && <option value="">—</option>}{editions.map(row => <option value={row.id} key={row.id}>{row.trim}</option>)}
+      </Picker></label>
+    </div>
+    {palette.length > 0 && <div className={swatches ? 'swatches' : 'market-trims'} role="group" aria-label="商城车漆">
+      {palette.map(paint => <button key={paint.color} type="button" disabled={busy} className={swatches ? 'swatch' : undefined}
+        aria-label={paint.color} aria-pressed={selectedColor === paint.color} onClick={() => { choosePaint(paint, palette); setNote(''); }}>
+        {swatches ? <><i style={{ background: marketPaints.get(paint.color) }} /><span><Icon name="check" size={12} /></span></> : paint.color}
+      </button>)}
+    </div>}
+    {chosen && <button className="btn secondary market-query" disabled={busy} aria-busy={busy} onClick={() => void loadColors()}>
+      <Icon name={busy ? 'refresh' : 'search'} size={17} />{busy ? '读取颜色中…' : '查询商城车模'}
+    </button>}
+    <p className="market-note" role="status">{note || (fetching ? '正在读取商城配置…' : chosen ?
+      palette.length ? '点选车漆即可预览并用于首页。' : '查询商城车模，获取该版本的车漆和外观图。' :
+      lookupFailed ? '商城连接失败，可重新查询。' : shownYear ? '暂未查到 ' + model + ' ' + shownYear + ' 款的外观图。' : '暂未查到这个车型的商城配置。')}</p>
     {!fetching && !chosen && lookupFailed && <button className="link" onClick={() => {
       if (variants.isError) void variants.refetch();
       if (model !== code && alias.isError) void alias.refetch();
       if (probeYear && exact.isError) void exact.refetch();
     }}>重新查询</button>}
-    {!fetching && !chosen && years.length > 0 && <div className="market-line"><span>可用年款</span><div className="market-trims">
+    {!fetching && !chosen && years.length > 0 && <div className="market-alternatives"><span>可用年款</span><div className="market-trims">
       {years.map(y => <button key={y} onClick={() => { setYear(y); setEdition(''); setNote(''); }}>{y} 款</button>)}</div></div>}
 
   </div>;

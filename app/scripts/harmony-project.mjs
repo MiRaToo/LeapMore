@@ -79,13 +79,16 @@ edit(entry + '/module.json5', source => source.replace(
   /,\s*\{ "name": "ohos\.permission\.(?:APPROXIMATELY_)?LOCATION", "reason": "\$string:EntryAbility_location",\s*"usedScene": \{[^}]*\} \}/g, ''));
 edit(entry + '/resources/base/element/string.json', source => {
   const values = JSON.parse(source);
-  values.string = values.string.filter(item => item.name !== 'EntryAbility_location');
+  values.string = values.string.filter(item => !['EntryAbility_location', 'bluetooth_diagnostics_reason'].includes(item.name));
+  values.string.push({ name: 'bluetooth_diagnostics_reason', value: '在车辆控制的蓝牙诊断中检查手机蓝牙是否可用。' });
   return JSON.stringify(values, null, 2) + '\n';
 });
 edit(entry + '/module.json5', source => source.includes('ohos.permission.GET_NETWORK_INFO') ? source :
   source.replace(/"requestPermissions"\s*:\s*\[/, '$&\n      { "name": "ohos.permission.GET_NETWORK_INFO" },'));
 edit(entry + '/module.json5', source => source.includes('ohos.permission.ACCESS_BIOMETRIC') ? source :
   source.replace(/"requestPermissions"\s*:\s*\[/, '$&\n      { "name": "ohos.permission.ACCESS_BIOMETRIC" },'));
+edit(entry + '/module.json5', source => source.includes('ohos.permission.ACCESS_BLUETOOTH') ? source :
+  source.replace(/"requestPermissions"\s*:\s*\[/, '$&\n      { "name": "ohos.permission.ACCESS_BLUETOOTH", "reason": "$string:bluetooth_diagnostics_reason", "usedScene": { "abilities": ["EntryAbility"], "when": "inuse" } },'));
 
 // hionic's npm installer does not support this pnpm workspace layout. Use the
 // pinned plugin sources and the registration points from their plugin.xml files.

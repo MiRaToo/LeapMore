@@ -17,7 +17,7 @@ export type RemoteCommand =
   | { kind: 'trunk' | 'shade'; open: boolean }
   | { kind: 'window'; position: WindowTarget }
   | { kind: 'find' }
-  | { kind: 'climate'; on: boolean; mode: ClimateMode; temp: number; fan: number; preset?: boolean; checkMode?: boolean }
+  | { kind: 'climate'; on: boolean; mode: ClimateMode; temp: number; fan: number; preset?: boolean; checkMode?: boolean; temperatureOnly?: true }
   | { kind: 'seat'; position?: SeatPosition; feature: 'seat' | 'vent'; level: number }
   | { kind: 'cabinHeat'; feature: CabinHeater; on: boolean }
   | { kind: 'charge'; plan: ChargePlanPatch }
@@ -29,6 +29,15 @@ export type RemoteCommand =
   | { kind: 'prepareSchedule'; edit: PreparationEdit }
   | { kind: 'preheat'; edit: PreheatEdit }
   | { kind: 'navigation'; destination: Destination };
+
+// Command 170 includes mode and fan speed even when the user only changes the setpoint.
+export function canAdjustTemperature(command: Extract<RemoteCommand, { kind: 'climate' }>,
+  state: Pick<CarState, 'climateOn' | 'climateMode' | 'climateFan' | 'freshness'>, fanControl: 'auto' | 'manual' | undefined) {
+  if (!command.temperatureOnly || !command.on || command.preset || command.checkMode ||
+      state.freshness !== 'fresh' || state.climateOn !== true) return false;
+  return fanControl === 'auto' ? command.mode === 'auto' :
+    fanControl === 'manual' && command.mode === state.climateMode && command.fan === state.climateFan;
+}
 
 export function needsParkingSentry(state: CarState, now = Date.now()) {
   const age = now - (state.reportedAt ?? 0);

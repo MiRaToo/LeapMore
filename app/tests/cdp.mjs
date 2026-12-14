@@ -25,6 +25,15 @@ export async function browser(url, width=320, height=700) {
  await send('Emulation.setAutoDarkModeOverride',{enabled:false}).catch(()=>{});
  await send('Runtime.enable');
  await send('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:true});
+ // Keep general UI tests independent of releases published during the run.
+ await send('Page.addScriptToEvaluateOnNewDocument', { source: `(() => {
+   const original = window.fetch.bind(window);
+   window.fetch = (input, options) => {
+     const url = new URL(input instanceof Request ? input.url : input, location.href);
+     return ['api.github.com', 'api.gitcode.com'].includes(url.hostname) && url.pathname.endsWith('/releases')
+       ? Promise.resolve(Response.json([])) : original(input, options);
+   };
+ })()` });
  await navigate(url);
  return {run, click, send, navigate, reload, errors, on:(method, callback)=>events.set(method, callback), close:async()=>{ws.close(); await fetch(cdp + '/json/close/'+target.id);}};
 }

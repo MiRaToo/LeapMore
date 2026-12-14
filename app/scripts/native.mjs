@@ -38,6 +38,9 @@ if (platform === 'android') {
   writeFileSync(main + '/java/com/leapmore/app/T03Signals.java',
     'package com.leapmore.app;\n// Generated from t03-signals.json by native.mjs.\nfinal class T03Signals {\n' +
     Object.entries(columns).map(([name, keys]) => '    static final String ' + name + ' = ' + JSON.stringify(keys.join(' ')) + ';\n').join('') + '}\n');
+  // Capacitor leaves its template package in the generated instrumentation smoke test.
+  const smokeTest = 'android/app/src/androidTest/java/com/getcapacitor/myapp/ExampleInstrumentedTest.java';
+  if (existsSync(smokeTest)) edit(smokeTest, java => java.replace('"com.getcapacitor.app"', '"com.leapmore.app"'));
   cpSync('native/android-test', 'android/app/src/androidTest/java/com/leapmore/app', { recursive: true });
   cpSync('native/android/res', main + '/res', { recursive: true });
   js('scripts/widget-assets.mjs', 'android');
@@ -61,7 +64,21 @@ if (platform === 'android') {
       xml = xml.replace('</manifest>', '    <uses-permission android:name="android.permission.USE_BIOMETRIC" />\n    <uses-permission android:name="android.permission.USE_FINGERPRINT" android:maxSdkVersion="29" />\n</manifest>');
     }
     xml = xml.replace(/^[ \t]*<uses-permission android:name="android\.permission\.(ACCESS_COARSE_LOCATION|ACCESS_FINE_LOCATION|FOREGROUND_SERVICE_LOCATION)"\s*\/>\s*?\n/gm, '');
-    for (const permission of ['ACCESS_NETWORK_STATE', 'FOREGROUND_SERVICE', 'FOREGROUND_SERVICE_DATA_SYNC', 'FOREGROUND_SERVICE_SPECIAL_USE', 'POST_NOTIFICATIONS', 'WAKE_LOCK']) {
+    for (const [permission, attributes] of [
+      ['BLUETOOTH', ' android:maxSdkVersion="30"'],
+      ['BLUETOOTH_ADMIN', ' android:maxSdkVersion="30"'],
+      ['ACCESS_FINE_LOCATION', ' android:maxSdkVersion="30"'],
+      ['BLUETOOTH_CONNECT', ''],
+      ['BLUETOOTH_SCAN', ' android:usesPermissionFlags="neverForLocation"'],
+    ]) {
+      if (!xml.includes(`android.permission.${permission}"`)) {
+        xml = xml.replace('</manifest>', `    <uses-permission android:name="android.permission.${permission}"${attributes} />\n</manifest>`);
+      }
+    }
+    if (!xml.includes('android.hardware.bluetooth_le')) {
+      xml = xml.replace('</manifest>', '    <uses-feature android:name="android.hardware.bluetooth_le" android:required="false" />\n</manifest>');
+    }
+    for (const permission of ['ACCESS_NETWORK_STATE', 'FOREGROUND_SERVICE', 'FOREGROUND_SERVICE_CONNECTED_DEVICE', 'FOREGROUND_SERVICE_DATA_SYNC', 'FOREGROUND_SERVICE_SPECIAL_USE', 'POST_NOTIFICATIONS', 'WAKE_LOCK']) {
       if (!xml.includes('android.permission.' + permission + '"')) {
         xml = xml.replace('</manifest>', '    <uses-permission android:name="android.permission.' + permission + '" />\n</manifest>');
       }
@@ -72,13 +89,17 @@ if (platform === 'android') {
         </service>`;
     if (xml.includes('android:name=".LeapRecordingService"')) xml = xml.replace(/<service android:name="\.LeapRecordingService"[^>]*?(?:\/>|>[\s\S]*?<\/service>)/, service);
     else xml = xml.replace('</application>', '    ' + service + '\n    </application>');
+    if (!xml.includes('android:name=".VehicleKeyService"')) {
+      xml = xml.replace('</application>', '    <service android:name=".VehicleKeyService" android:exported="false" android:foregroundServiceType="connectedDevice" android:stopWithTask="false" />\n    </application>');
+    }
     if (!xml.includes('android:networkSecurityConfig')) xml = xml.replace('<application', '<application android:networkSecurityConfig="@xml/leap_network" android:allowBackup="false"')
       .replace(/\s+android:allowBackup="true"/, '');
     xml = xml.replace(/(<application\b[^>]*>)/, tag => tag
       .replace('android:icon="@mipmap/ic_launcher"', 'android:icon="@mipmap/ic_launcher_simple"')
       .replace('android:roundIcon="@mipmap/ic_launcher_round"', 'android:roundIcon="@mipmap/ic_launcher_simple"'));
-    xml = xml.replace(/\s*<intent-filter>\s*<action android:name="android.intent.action.MAIN"\s*\/>\s*<category android:name="android.intent.category.LAUNCHER"\s*\/>\s*<\/intent-filter>/, match =>
-      xml.includes('android:name=".LauncherSimple"') ? match : '');
+    // Recreate both generated aliases on every sync, including pre-shortcuts projects.
+    xml = xml.replace(/\s*<activity-alias android:name="\.Launcher(?:Simple|Original)"[^>]*>[\s\S]*?<\/activity-alias>/g, '');
+    xml = xml.replace(/\s*<intent-filter>\s*<action android:name="android.intent.action.MAIN"\s*\/>\s*<category android:name="android.intent.category.LAUNCHER"\s*\/>\s*<\/intent-filter>/, '');
     if (!xml.includes('android:scheme="com.leapmore.app"')) xml = xml.replace('</activity>', `
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
@@ -88,16 +109,20 @@ if (platform === 'android') {
                 <data android:scheme="com.leapmore.app" android:host="widget" />
             </intent-filter>
         </activity>`);
-    if (!xml.includes('android:name=".LauncherSimple"')) {
-      const aliases = [['Simple', true, 'ic_launcher_simple', 'ic_launcher_simple'], ['Original', false, 'ic_launcher', 'ic_launcher_round']];
-      xml = xml.replace('</activity>', '</activity>\n\n' + aliases.map(([name, enabled, icon, round]) =>
-        `        <activity-alias android:name=".Launcher${name}" android:targetActivity=".MainActivity" android:exported="true"
+    const aliases = [['Simple', true, 'ic_launcher_simple', 'ic_launcher_simple'], ['Original', false, 'ic_launcher', 'ic_launcher_round']];
+    xml = xml.replace('</activity>', '</activity>\n\n' + aliases.map(([name, enabled, icon, round]) =>
+      `        <activity-alias android:name=".Launcher${name}" android:targetActivity=".MainActivity" android:exported="true"
             android:enabled="${enabled}" android:label="@string/title_activity_main" android:icon="@mipmap/${icon}" android:roundIcon="@mipmap/${round}">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <meta-data android:name="android.app.shortcuts" android:resource="@xml/leap_shortcuts" />
         </activity-alias>`).join('\n'));
+    if (!xml.includes('android:name=".LauncherShortcutActivity"')) {
+      xml = xml.replace('</application>', `    <activity android:name=".LauncherShortcutActivity" android:exported="false"
+            android:taskAffinity="" android:excludeFromRecents="true" android:theme="@android:style/Theme.NoDisplay" />
+    </application>`);
     }
     if (!xml.includes('android.service.quicksettings.action.QS_TILE_PREFERENCES')) {
       xml = xml.replace('</activity>', '<intent-filter><action android:name="android.service.quicksettings.action.QS_TILE_PREFERENCES" /><category android:name="android.intent.category.DEFAULT" /></intent-filter>\n        </activity>');
@@ -139,8 +164,14 @@ if (platform === 'android') {
     if (!xml.includes(orientationProperty)) xml = xml.replace('</application>', '    <property android:name="' + orientationProperty + '" android:value="true" />\n    </application>');
     return xml;
   });
-  edit('android/app/build.gradle', source => source.replace(/versionName\s+"[^"]+"/, `versionName "${version}"`)
-    .replace(/versionCode\s+\d+/, `versionCode ${buildNumber}`));
+  edit('android/app/build.gradle', source => {
+    const gradle = source.replace(/versionName\s+"[^"]+"/, `versionName "${version}"`)
+      .replace(/versionCode\s+\d+/, `versionCode ${buildNumber}`);
+    const dependency = '    implementation "org.bouncycastle:bcprov-jdk18on:1.87"';
+    return gradle.includes('org.bouncycastle:bcprov-jdk18on:')
+      ? gradle.replace(/^[\t ]*implementation ["']org\.bouncycastle:bcprov-jdk18on:[^"']+["']/m, dependency)
+      : gradle.replace(/^dependencies \{/m, 'dependencies {\n' + dependency);
+  });
 } else if (platform === 'ios') {
   if (!existsSync('ios/App')) js(cap, 'add', 'ios', '--packagemanager', 'SPM');
   js(cap, 'sync', 'ios');

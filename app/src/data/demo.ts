@@ -80,16 +80,24 @@ function demoTrip(id: string, startedAt: number, durationMin: number, distanceKm
 }
 
 export function demoActiveTrip(soc: number | null, range: number | null, now = Date.now()) {
-  const trip = demoTrip('demo-active-trip', now - 1_140_000, 19, 12.4, true, soc);
+  const trip = demoTrip('demo-active-trip-' + now, now - 1_140_000, 19, 12.4, true, soc);
   return range === null ? trip : { ...trip, rangeStartKm: range + 16, rangeEndKm: range };
 }
 
-export function demoActiveCharge(soc: number | null, power: number | null, now = Date.now()): Charge {
-  const startedAt = now - 480_000;
-  const kwh = power === null ? null : power * 8 / 60;
-  const startSoc = soc === null || kwh === null ? null : Math.max(0, soc - kwh / 55 * 100);
-  const powerTimeline = Array.from({ length: 9 }, (_, i) => ({ at: startedAt + i * 60_000,
-    value: power, soc: startSoc === null || soc === null ? null : startSoc + (soc - startSoc) * i / 8 }));
+export const demoCapacityKwh = 55;
+export const demoInitialSoc = 42;
+export const demoChargePowerKw = 6.3;
+const demoElapsedMinutes = 8;
+export function demoChargeMetrics(soc: number, capacity = demoCapacityKwh) {
+  const kwh = demoChargePowerKw * demoElapsedMinutes / 60 + Math.max(0, soc - demoInitialSoc) * capacity / 100;
+  return { kwh, elapsed: Math.round(kwh / demoChargePowerKw * 60) };
+}
+export function demoActiveCharge(soc: number | null, power: number | null, now = Date.now(), capacity = demoCapacityKwh): Charge {
+  const startedAt = now - demoElapsedMinutes * 60_000;
+  const kwh = power === null ? null : power * demoElapsedMinutes / 60;
+  const startSoc = soc === null || kwh === null ? null : Math.max(0, soc - kwh / capacity * 100);
+  const powerTimeline = Array.from({ length: demoElapsedMinutes + 1 }, (_, i) => ({ at: startedAt + i * 60_000,
+    value: power, soc: startSoc === null || soc === null ? null : startSoc + (soc - startSoc) * i / demoElapsedMinutes }));
   return { id: 'demo-active-charge', source: 'phone', startedAt, endedAt: null, active: true, type: 'ac',
     position: { ...demoLocation, at: startedAt }, kwh, gridKwh: null, cost: null, partial: false,
     batteryTemperatures: powerTimeline.map(({ at }, i) => ({ at, value: Math.round(176 + i * 1.5) / 10 })),

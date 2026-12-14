@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { memo, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import type { RefObject } from 'react';
 
 const gutter = 12;
@@ -31,6 +31,111 @@ function displacementMap(width: number, height: number, bevel: number, strength:
   context.putImageData(image, 0, 0);
   return canvas.toDataURL();
 }
+
+// Red/green sample along the normal of the curved rim. Reuse the texture
+// on scroll and keep the centre diffuse with a tint instead of a second blur.
+const edgeScale = 44;
+function androidRim(width: number, height: number) {
+  const canvas = document.createElement('canvas');
+  canvas.width = width * 2;
+  canvas.height = height * 2;
+  const context = canvas.getContext('2d');
+  if (!context) return;
+  const image = context.createImageData(canvas.width, canvas.height);
+  const radius = height / 2, depth = Math.min(17, radius * .55);
+  for (let y = 0; y < canvas.height; y++) {
+    for (let x = 0; x < canvas.width; x++) {
+      const px = (x + .5) / 2, py = (y + .5) / 2 - radius;
+      const dx = px - Math.max(radius, Math.min(width - radius, px));
+      const distance = Math.hypot(dx, py);
+      const t = Math.max(0, Math.min(1, (radius - distance) / depth));
+      // Circular cross section: steep at the bevel, tangent to the flat face.
+      const bend = 20 * (1 - Math.sqrt(t * (2 - t))) / Math.max(1, distance);
+      // Long sides also draw the image towards the centre. Taper that pull
+      // through each end cap, where the circular normal takes over.
+      const perspective = .065 * (px - width / 2) * (1 - t) ** 2 * (1 - Math.abs(dx) / radius);
+      const i = 4 * (y * canvas.width + x);
+      image.data[i] = 255 * (.5 - (dx * bend + perspective) / edgeScale);
+      image.data[i + 1] = 255 * (.5 - py * bend / edgeScale);
+      image.data[i + 3] = 255;
+    }
+  }
+  context.putImageData(image, 0, 0);
+  return canvas.toDataURL();
+}
+
+let cachedEdge: { width: number; height: number; image: string } | undefined;
+export const AndroidGlassRefraction = memo(function AndroidGlassRefraction({ bar }: { bar: RefObject<HTMLDivElement> }) {
+  const filterId = `glass-edge-${useId().replace(/[^a-z0-9-]/gi, '')}`;
+  const image = useRef<SVGFEImageElement>(null);
+  // The parent's bar ref attaches after child layout effects.
+  useEffect(() => {
+    const nav = bar.current, source = image.current;
+    if (!nav || !source || !window.ResizeObserver || !window.SVGFEDisplacementMapElement ||
+        !CSS.supports('backdrop-filter', 'url("#glass")')) return;
+    const lens = nav.querySelector('.tab-indicator');
+    const opaque = matchMedia('(prefers-reduced-transparency: reduce), (prefers-contrast: more), (forced-colors: active)');
+    let settling: number | undefined;
+    const rest = () => {
+      window.clearTimeout(settling);
+      nav.removeAttribute('data-lens-travel');
+    };
+    const travel = (event: TransitionEvent) => {
+      if (event.target !== lens || event.propertyName !== 'translate') return;
+      rest();
+      if (event.type === 'transitionrun' && !opaque.matches) {
+        nav.setAttribute('data-lens-travel', '');
+        // Retract while the spring finishes settling, even after a quick retarget.
+        settling = window.setTimeout(rest, 135);
+      }
+    };
+    const clear = () => {
+      rest();
+      nav.removeAttribute('data-edge-refraction');
+      nav.style.removeProperty('--nav-edge-filter');
+    };
+    const measure = () => {
+      if (opaque.matches) { clear(); return; }
+      const width = nav.offsetWidth, height = nav.offsetHeight;
+      if (!width || !height) return;
+      if (cachedEdge?.width !== width || cachedEdge.height !== height) {
+        const map = androidRim(width, height);
+        if (!map) { clear(); return; }
+        cachedEdge = { width, height, image: map };
+      }
+      // WebView resolves the feImage viewport from its owner SVG. A zero-sized
+      // owner shifts the entire backdrop by half the filter scale instead.
+      source.ownerSVGElement?.setAttribute('width', String(width));
+      source.ownerSVGElement?.setAttribute('height', String(height));
+      if (source.getAttribute('href') !== cachedEdge.image) source.setAttribute('href', cachedEdge.image);
+      nav.style.setProperty('--nav-edge-filter', `url("#${filterId}")`);
+      nav.setAttribute('data-edge-refraction', '');
+    };
+    const observer = new ResizeObserver(measure);
+    observer.observe(nav);
+    opaque.addEventListener('change', measure);
+    source.addEventListener('error', clear);
+    nav.addEventListener('transitionrun', travel);
+    nav.addEventListener('transitioncancel', travel);
+    nav.addEventListener('transitionend', travel);
+    measure();
+    return () => {
+      observer.disconnect();
+      opaque.removeEventListener('change', measure);
+      source.removeEventListener('error', clear);
+      nav.removeEventListener('transitionrun', travel);
+      nav.removeEventListener('transitioncancel', travel);
+      nav.removeEventListener('transitionend', travel);
+      clear();
+    };
+  }, [bar, filterId]);
+  return <svg className="glass-filter-defs" width="100%" height="100%" aria-hidden="true" focusable="false">
+    <defs><filter id={filterId} x="0%" y="0%" width="100%" height="100%" colorInterpolationFilters="sRGB">
+      <feImage ref={image} width="100%" height="100%" preserveAspectRatio="none" result="edge-map" />
+      <feDisplacementMap in="SourceGraphic" in2="edge-map" scale={edgeScale} xChannelSelector="R" yChannelSelector="G" />
+    </filter></defs>
+  </svg>;
+});
 
 export function WebGlassRefraction({ bar, dark }: { bar: RefObject<HTMLDivElement>; dark: boolean }) {
   const filterId = `glass-${useId().replace(/[^a-z0-9-]/gi, '')}`;
@@ -97,8 +202,8 @@ export function WebGlassRefraction({ bar, dark }: { bar: RefObject<HTMLDivElemen
 
       const width = lens.width + 12 * lift + lens.width * .14 * stretch;
       const height = lens.height + 16 * lift - 5 * stretch;
-      nav!.style.setProperty('--glass-scale-x', String(width / lens.width));
-      nav!.style.setProperty('--glass-scale-y', String(height / lens.height));
+      indicator!.style.setProperty('--glass-scale-x', String(width / lens.width));
+      indicator!.style.setProperty('--glass-scale-y', String(height / lens.height));
       source!.setAttribute('x', String(center - width / 2));
       source!.setAttribute('y', String(lens.top + lens.height / 2 - glass.top - height / 2));
       source!.setAttribute('width', String(width));
@@ -119,8 +224,7 @@ export function WebGlassRefraction({ bar, dark }: { bar: RefObject<HTMLDivElemen
     }
     const blur = () => release();
     const observer = new MutationObserver(schedule);
-    observer.observe(nav, { attributes: true, attributeFilter: ['data-dragging'] });
-    observer.observe(indicator, { attributes: true, attributeFilter: ['style'] });
+    observer.observe(nav, { attributes: true, attributeFilter: ['data-dragging', 'style'] });
     observer.observe(screen, { attributes: true, attributeFilter: ['class', 'style'] });
     const events = ['transitionrun', 'transitionend', 'transitioncancel'];
     events.forEach(event => nav.addEventListener(event, schedule));
@@ -142,8 +246,8 @@ export function WebGlassRefraction({ bar, dark }: { bar: RefObject<HTMLDivElemen
       motion.removeEventListener('change', schedule);
       nav.removeAttribute('data-refracting');
       nav.removeAttribute('data-glass-lifted');
-      nav.style.removeProperty('--glass-scale-x');
-      nav.style.removeProperty('--glass-scale-y');
+      indicator.style.removeProperty('--glass-scale-x');
+      indicator.style.removeProperty('--glass-scale-y');
     };
   }, [bar, maps]);
 

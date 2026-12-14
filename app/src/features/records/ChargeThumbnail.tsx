@@ -14,7 +14,8 @@ export function ChargeThumbnail({ charge }: { charge: Charge }) {
   const stride = Math.max(1, Math.ceil(points.length / 72));
   const path = points.filter((_, i) => i % stride === 0 || i === points.length - 1).map(p =>
     (4 + 80 * (p.at - start) / duration).toFixed(1) + ',' + (33 - p.value * 27 / peak).toFixed(1)).join(' ');
-  return <div className="charge-thumbnail" role="img" aria-label="充电功率缩略图"><svg viewBox="0 0 88 38" aria-hidden="true">
-    <polyline points={path} fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinejoin="round" strokeLinecap="round" />
+  return <div className="charge-thumbnail" role="img" aria-label="充电功率缩略图"><svg viewBox="0 0 88 38" aria-hidden="true" preserveAspectRatio="none">
+    <polygon points={'4,38 ' + path + ' 84,38'} fill="currentColor" opacity=".12" />
+    <polyline points={path} fill="none" stroke="currentColor" strokeWidth="2" vectorEffect="non-scaling-stroke" strokeLinejoin="round" strokeLinecap="round" />
   </svg></div>;
 }

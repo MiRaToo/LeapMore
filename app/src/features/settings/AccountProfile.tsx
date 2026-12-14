@@ -3,7 +3,8 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import { readDataset, saveDataset } from '../../data/localDatabase';
 import { maskPhone } from '../../data/phoneMask';
-import { Sheet, SheetButtons } from '../../ui/components';
+import { ChildPageLink, useReturnToParent } from '../../ui/pageNavigation';
+import { SettingsPage } from './SettingsPage';
 import { Icon } from '../../ui/Icon';
 import { useModelContext } from '../context';
 
@@ -34,8 +35,8 @@ function Avatar({ image }: { image?: string }) {
   return <span className="avatar">{image ? <img src={image} alt="" /> : <Icon name="user" size={24} />}</span>;
 }
 
-function ProfileEditor({ profile, canEnterPhone, save, close }: {
-  profile: Profile; canEnterPhone: boolean; save: (profile: Profile) => Promise<void>; close: () => void;
+function ProfileEditor({ profile, canEnterPhone, account, phoneText, save }: {
+  profile: Profile; canEnterPhone: boolean; save: (profile: Profile) => Promise<void>; account: string; phoneText?: string;
 }) {
   const [name, setName] = useState(profile.name ?? '');
   const [avatar, setAvatar] = useState(profile.avatar);
@@ -57,23 +58,27 @@ function ProfileEditor({ profile, canEnterPhone, save, close }: {
     catch { setNote('暂时无法保存资料，请重试。'); }
     finally { setSaving(false); }
   }
-  return <Sheet title="编辑个人资料" close={saving ? undefined : close} showClose>
+  return <SettingsPage title="个人资料" className="profile-page">
     <div className="profile-photo-edit"><Avatar image={avatar} />
-      <label className="btn secondary sm">选择头像<input className="sr-only" type="file" accept="image/jpeg,image/png,image/webp" disabled={reading || saving}
+      <label className="link">更换头像<input className="sr-only" type="file" accept="image/jpeg,image/png,image/webp" disabled={reading || saving}
         onChange={event => { const file = event.target.files?.[0]; if (file) void choose(file); }} /></label>
       {avatar && <button className="link" onClick={() => setAvatar(undefined)} disabled={reading || saving}>恢复默认头像</button>}
     </div>
-    <label className="field"><input aria-label="昵称" placeholder="昵称" maxLength={30} value={name} onChange={event => setName(event.target.value)} /></label>
+    <label className="profile-field">昵称<span className="field"><input aria-label="昵称" placeholder={account} maxLength={30} value={name} onChange={event => setName(event.target.value)} /></span></label>
     {canEnterPhone && <label className="field"><input type="tel" inputMode="tel" autoComplete="off" aria-label="本机显示手机号"
       placeholder={profile.maskedPhone ?? '登录手机号，仅保存脱敏结果'} value={phone} onChange={event => setPhone(event.target.value)} /></label>}
+    <dl className="settings-pairs">
+      {phoneText && !canEnterPhone && <div><dt>手机号</dt><dd>{phoneText}</dd></div>}
+      <div><dt>账号类型</dt><dd>{account}</dd></div>
+    </dl>
     {note && <p className="tiny muted" role="status">{note}</p>}
-    <SheetButtons cancel={close} action={() => void submit()} label="保存资料" disabled={reading || saving} />
-  </Sheet>;
+    <button type="button" className="btn ink-button" onClick={() => void submit()} disabled={reading || saving}>{saving ? '保存中…' : '保存资料'}</button>
+  </SettingsPage>;
 }
 
-export function AccountProfile() {
+export function AccountProfile({ edit = false }: { edit?: boolean }) {
   const m = useModelContext();
-  const [editing, setEditing] = useState(false);
+  const close = useReturnToParent('/mine');
   const key = 'account-profile:' + m.profileScope;
   const queryKey = ['local', 'account-profile', m.profileScope];
   const qc = useQueryClient();
@@ -81,18 +86,21 @@ export function AccountProfile() {
   const profile = data ?? {};
   const defaultName = m.demo ? '演示账号' : m.mode === 'ha' ? 'Home Assistant' : '零跑账号';
   const phone = m.demo ? '138****8821' : m.accountMaskedPhone || profile.maskedPhone;
-  return <>
-    <div className="profile"><button type="button" className="profile-edit" aria-label="编辑个人资料" disabled={isPending} onClick={() => setEditing(true)}>
-      <Avatar image={profile.avatar} />
-      <span className="profile-name"><b>{profile.name || defaultName}</b>
-        <small className="muted">{m.mode === 'ha' ? '只读连接' : '车辆账号' + (phone ? ' · ' + phone : '')}</small>
-      </span><Icon name="edit" size={15} />
-    </button>{m.expired ? <Link className="link" to="/login">重新登录</Link> : <span className="pill green">已登录</span>}</div>
-    {editing && <ProfileEditor key={key} profile={profile} canEnterPhone={m.mode === 'cloud' && !m.accountMaskedPhone}
-      close={() => setEditing(false)} save={async next => {
+  if (edit) return isPending ? <SettingsPage title="个人资料"><p>正在读取个人资料…</p></SettingsPage> :
+    <ProfileEditor key={key} profile={profile} account={defaultName} phoneText={phone}
+      canEnterPhone={m.mode === 'cloud' && !m.accountMaskedPhone}
+      save={async next => {
         await saveDataset(key, next);
         qc.setQueryData(queryKey, next);
-        setEditing(false);
-      }} />}
-  </>;
+        close();
+      }} />;
+  return <div className="profile">
+    <ChildPageLink className="profile-edit" aria-label="编辑个人资料" to="/mine/profile">
+      <Avatar image={profile.avatar} />
+      <span className="profile-name"><b>{profile.name || defaultName}</b>
+        <small className="muted">{m.mode === 'ha' ? '只读连接' : '车辆账号' + (phone ? ' · ' + phone.replace(/\*+/g, '••••') : '')}</small>
+      </span><Icon name="chevron" size={16} />
+    </ChildPageLink>
+    {m.expired && <Link className="link" to="/login">重新登录</Link>}
+  </div>;
 }

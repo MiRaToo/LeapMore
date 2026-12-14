@@ -1,14 +1,17 @@
 import { useLayoutEffect, useState } from 'react';
 import type { RefObject } from 'react';
 
-export function usePageScroll(ref: RefObject<HTMLDivElement>, page: string, { hideNavigation, rebound }: { hideNavigation: boolean; rebound: boolean }) {
+export function usePageScroll(ref: RefObject<HTMLDivElement>, page: string, { hideNavigation, rebound, restoredTop, restoredHidden }: {
+  hideNavigation: boolean; rebound: boolean; restoredTop?: number; restoredHidden?: boolean;
+}) {
   const [hidden, setHidden] = useState(false);
   useLayoutEffect(() => {
     const viewport = ref.current;
     const content = viewport?.firstElementChild as HTMLElement | null;
-    setHidden(false);
+    setHidden(hideNavigation && !!restoredHidden && !!restoredTop);
     if (!viewport || !content || !hideNavigation && !rebound) return;
-    let last = viewport.scrollTop, run = 0;
+    // Restoring history must not count as a downward swipe and collapse the dock.
+    let last = restoredTop ?? viewport.scrollTop, run = 0;
     let touch: { x: number; y: number; anchor: number } | null = null;
     let pull = 0;
     const motion = matchMedia('(prefers-reduced-motion: reduce)');
@@ -71,6 +74,6 @@ export function usePageScroll(ref: RefObject<HTMLDivElement>, page: string, { hi
       viewport.removeEventListener('touchend', resetPull);
       viewport.removeEventListener('touchcancel', resetPull);
     };
-  }, [ref, page, hideNavigation, rebound]);
+  }, [ref, page, hideNavigation, rebound, restoredTop, restoredHidden]);
   return hideNavigation && hidden;
 }

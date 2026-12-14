@@ -31,6 +31,7 @@ public class LeapVaultPlugin extends Plugin {
     private static final ExecutorService sessions = Executors.newSingleThreadExecutor();
     private static final String ALIAS = "leapmore.vault.v1";
     private static final String BIOMETRIC_PREFIX = "remote-control-biometric:";
+    private static final String NATIVE_BLUETOOTH_KEY = "native-bluetooth-key";
 
     private SharedPreferences storage() {
         return getContext().getSharedPreferences("leapmore.vault", Context.MODE_PRIVATE);
@@ -51,7 +52,7 @@ public class LeapVaultPlugin extends Plugin {
     @PluginMethod
     public synchronized void set(PluginCall call) {
         String id = call.getString("key"), value = call.getString("value");
-        if (id == null || value == null) { call.reject("参数不完整"); return; }
+        if (id == null || value == null || NATIVE_BLUETOOTH_KEY.equals(id)) { call.reject("参数不完整"); return; }
         try {
             store(getContext(), id, value);
             call.resolve();
@@ -61,7 +62,7 @@ public class LeapVaultPlugin extends Plugin {
     @PluginMethod
     public synchronized void get(PluginCall call) {
         String id = call.getString("key");
-        if (id == null || id.startsWith(BIOMETRIC_PREFIX)) { call.reject("无法读取安全存储"); return; }
+        if (id == null || NATIVE_BLUETOOTH_KEY.equals(id) || id.startsWith(BIOMETRIC_PREFIX)) { call.reject("无法读取安全存储"); return; }
         read(call, id);
     }
 
@@ -181,7 +182,7 @@ public class LeapVaultPlugin extends Plugin {
     @PluginMethod
     public synchronized void remove(PluginCall call) {
         String id = call.getString("key");
-        if (id == null) { call.reject("参数不完整"); return; }
+        if (id == null || NATIVE_BLUETOOTH_KEY.equals(id)) { call.reject("参数不完整"); return; }
         synchronized (LeapVaultPlugin.class) {
             if (storage().edit().remove(id).commit()) call.resolve();
             else call.reject("安全存储删除失败");

@@ -8,7 +8,7 @@ export const releasePlatform = (platform: string): ReleasePlatform =>
 export type Release = { tag: string; url: string; prerelease: boolean; downloadUrl?: string };
 export type PublishedRelease = Release & { source: ReleaseSource };
 
-export type ReleaseUpdate = PublishedRelease & { pages: Record<ReleaseSource, string>; mirrorTag?: string };
+export type ReleaseUpdate = PublishedRelease & { pages: Record<ReleaseSource, string>; mirrorTag?: string; githubNotes?: string };
 export const officialWebsite = 'https://leapmore.mirato66.cloud/';
 export const backupDownloads = 'https://pan.quark.cn/s/9e6168a73f21';
 export const githubRepository = 'MiRaToo/LeapMore';
@@ -82,31 +82,34 @@ export function latestRelease(value: unknown, source: ReleaseSource, repository:
   return latest;
 }
 
-async function checkRelease(source: ReleaseSource, repository: string, platform: ReleasePlatform): Promise<PublishedRelease | null> {
+async function fetchReleases(source: ReleaseSource, repository: string): Promise<unknown> {
   if (!validReleaseRepository(repository)) return null;
   const endpoint = source === 'github' ? 'https://api.github.com/repos/' + repository + '/releases?per_page=30' :
     'https://api.gitcode.com/api/v5/repos/' + repository + '/releases?direction=desc&per_page=30';
-  let list: unknown;
-  try { list = await request(endpoint); }
+  try { return await request(endpoint); }
   catch (error) {
     if (error instanceof NetworkError && error.status === 404) return null;
     throw error;
   }
-  const recent = latestRelease(list, source, repository, platform);
-  return recent && { ...recent, source };
 }
 
 export async function checkUpdates(preferred: ReleaseSource, repositories: Record<ReleaseSource, string>, platform: ReleasePlatform) {
   const [githubResult, gitcodeResult] = await Promise.allSettled([
-    checkRelease('github', repositories.github, platform),
-    checkRelease('gitcode', repositories.gitcode, platform),
+    fetchReleases('github', repositories.github),
+    fetchReleases('gitcode', repositories.gitcode),
   ]);
-  const github = githubResult.status === 'fulfilled' ? githubResult.value : null;
-  const gitcode = gitcodeResult.status === 'fulfilled' ? gitcodeResult.value : null;
+  const githubList = githubResult.status === 'fulfilled' ? githubResult.value : null;
+  const gitcodeList = gitcodeResult.status === 'fulfilled' ? gitcodeResult.value : null;
+  const github = latestRelease(githubList, 'github', repositories.github, platform);
+  const gitcode = latestRelease(gitcodeList, 'gitcode', repositories.gitcode, platform);
   let newest = github ?? gitcode;
+  let source: ReleaseSource = github ? 'github' : 'gitcode';
   if (github && gitcode) {
     const difference = compareVersions(gitcode.tag, github.tag);
-    if (difference > 0 || difference === 0 && preferred === 'gitcode') newest = gitcode;
+    if (difference > 0 || difference === 0 && preferred === 'gitcode') {
+      newest = gitcode;
+      source = 'gitcode';
+    }
   }
   if (!newest) {
     if (githubResult.status === 'rejected' || gitcodeResult.status === 'rejected') throw new Error('暂时无法查询发布版本。');
@@ -114,8 +117,14 @@ export async function checkUpdates(preferred: ReleaseSource, repositories: Recor
   }
   const matchingGitHub = github && compareVersions(github.tag, newest.tag) === 0 ? github : null;
   const matchingGitCode = gitcode && compareVersions(gitcode.tag, newest.tag) === 0 ? gitcode : null;
+  const tag = newest.tag;
+  const githubRelease = Array.isArray(githubList) ? githubList.find(item =>
+    item && item.draft !== true && item.release_status !== 'draft' && typeof item.tag_name === 'string' &&
+    version(item.tag_name) && compareVersions(item.tag_name, tag) === 0) : undefined;
+  const githubNotes = typeof githubRelease?.body === 'string' ? githubRelease.body.trim() || undefined : undefined;
   return {
-    ...newest, downloadUrl: newest.downloadUrl ?? matchingGitHub?.downloadUrl ?? matchingGitCode?.downloadUrl, mirrorTag: gitcode?.tag,
+    ...newest, source, githubNotes,
+    downloadUrl: newest.downloadUrl ?? matchingGitHub?.downloadUrl ?? matchingGitCode?.downloadUrl, mirrorTag: gitcode?.tag,
     pages: {
       github: matchingGitHub?.url ?? releaseRepositoryUrl('github', repositories.github) + '/releases',
       gitcode: matchingGitCode?.url ?? releaseRepositoryUrl('gitcode', repositories.gitcode) + '/releases',

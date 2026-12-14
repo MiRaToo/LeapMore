@@ -14,6 +14,6 @@ export function unproject(x: number, y: number, zoom: number): [number, number] 
 }
 
 export function tileZoomFor(zoom: number, pixelRatio: number) {
-  // A finer tile level adds real detail and avoids magnifying the lower-level bitmaps between zoom steps.
-  return Math.min(maxTileZoom, pixelRatio >= 2 ? Math.floor(zoom) + 1 : Math.ceil(zoom));
+  // A fractional zoom below half a level enlarges the existing labels on standard-density screens.
+  return Math.min(maxTileZoom, pixelRatio >= 2 ? Math.floor(zoom) + 1 : Math.round(zoom));
 }

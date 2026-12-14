@@ -13,8 +13,13 @@ async function fill(sel,value,select=false){
 }
 async function text(pattern,timeout=6500){const end=Date.now()+timeout;let body=''; while(Date.now()<end){body=await b.run('document.body.innerText'); if(pattern.test(body)) return body; await wait(130);} throw new Error('expected '+pattern+' on '+body.slice(0,900));}
 async function route(path){await b.run('location.hash='+JSON.stringify(path));await wait(220);}
+async function choosePeriod(label) {
+  await b.click('.record-range-toggle');
+  await b.run(`[...document.querySelectorAll('.range-menu button')].find(button => button.textContent === ${JSON.stringify(label)}).click()`);
+  await wait(125);
+}
 async function checkLatestDay() {
-  await text(/\d+\.\d km/);
+  await text(/\d+\.\d (km|kWh)/);
   assert.equal(await b.run('document.querySelector(".record-day")?.open'),true);
   assert.equal(await b.run('document.querySelectorAll(".record-day[open]").length'),1);
 }
@@ -39,7 +44,8 @@ async function dragPlot(selector, from, to) {
 }
 const dragTimeline = (from,to) => dragPlot('.sample-timeline',from,to);
 async function checkReadout(expected) {
-  const actual = await b.run("Object.fromEntries([...document.querySelectorAll('.sample-readout dl > div')].map(row => [row.querySelector('dt').textContent, row.querySelector('dd').textContent]))");
+  const actual = await b.run(`Object.fromEntries(document.querySelector('.sample-timeline').getAttribute('aria-valuetext')
+    .split('，').map(pair => [pair.slice(0, pair.indexOf(' ')), pair.slice(pair.indexOf(' ') + 1)]))`);
   for (const [key, value] of Object.entries(expected)) assert.equal(actual[key], value, key);
 }
 async function tap(point) {
@@ -69,7 +75,12 @@ try{
  await click('返回同步设置');
  await text(/立即同步/);
  await route('/home'); const home=await text(/登录零跑查看实时车况/); assert.doesNotMatch(home,/64%|288 km/); assert.match(home,/—/);
- await route('/records'); await checkLatestDay(); const trips=await text(/10.0 km/); assert.match(trips,/HA/); assert.doesNotMatch(trips,/1\.0 km/);
+ await route('/records');
+ await text(/本周行驶/);
+ assert.equal(await b.run('document.querySelector(".record-range-toggle").ariaLabel'), '行程时间范围，本周');
+ // The HA trip starts 55 minutes before the fixture clock and can fall outside the current week.
+ await choosePeriod('本月');
+ await checkLatestDay(); const trips=await text(/10.0 km/); assert.match(trips,/HA/); assert.doesNotMatch(trips,/1\.0 km/);
  assert.ok(await b.run(`(() => {
    const tabs = document.querySelector('.record-tabs'), group = tabs.getBoundingClientRect(), parent = tabs.parentElement.getBoundingClientRect();
    const actions = document.querySelector('.records-actions');
@@ -79,25 +90,26 @@ try{
      parseFloat(active.fontSize) > parseFloat(inactive.fontSize) && active.color !== inactive.color;
  })()`));
  const before=await b.run('document.querySelectorAll(".trip-row").length'); assert.equal(before,1);
- await text(/本月行程/);
- assert.match(await b.run('document.querySelector(\'[aria-label="本月行程统计"]\').innerText'), /平均单段[\s\S]*累计耗时[\s\S]*行程耗电/);
- assert.equal(await b.run('document.querySelector("[aria-label=行程显示]").title'), '缩略图');
+ await b.click('.record-summary-top');
+ assert.match(await b.run('document.querySelector("[aria-label=本月行程统计]").innerText'), /累计用时[\s\S]*行程耗电[\s\S]*平均单段/);
+ const view = kind => b.run('document.querySelector("[aria-label=' + kind + '显示] button[aria-pressed=true]").ariaLabel');
+ assert.equal(await view('行程'), '列表');
+ await b.click('[aria-label="缩略图"]'); assert.equal(await view('行程'), '缩略图');
  await b.run("document.querySelector('.record-day summary').scrollIntoView({block:'center'})");
- for (let i = 0; i < 30 && await b.run('document.querySelectorAll(".record-day .trip-thumbnail-route").length') < 2; i++) await wait(100);
- assert.equal(await b.run('document.querySelectorAll(".record-day .trip-thumbnail-route").length'),2);
- assert.deepEqual(await b.run('[...document.querySelectorAll(".trip-day-totals small")].map(el=>el.textContent.trim())'), ['当天里程 10.0 km', '当天耗时 11 分钟']);
+ for (let i = 0; i < 30 && await b.run('document.querySelectorAll(".record-day .trip-thumbnail-route").length') < 1; i++) await wait(100);
+ assert.equal(await b.run('document.querySelectorAll(".record-day .trip-thumbnail-route").length'),1);
+ assert.deepEqual(await b.run('[...document.querySelectorAll(".trip-day-totals span")].map(el=>el.textContent.trim())'), ['10.0 km', '11 分钟']);
  assert.equal(await b.run('[...document.querySelectorAll(".trip-thumbnail-map")].some(el=>el.textContent.includes("高德地图"))'),false);
- await b.click('[aria-label="行程显示"]'); await text(/卡片/);
- assert.equal(await b.run('document.querySelector(".app-toast").textContent'), '卡片');
- assert.equal(await b.run('document.querySelectorAll(".trip-grid .trip-card").length'),1);
- assert.equal(await b.run('getComputedStyle(document.querySelector(".trip-grid")).gridTemplateColumns.split(" ").length'),3);
- await route('/records?tab=charges'); assert.equal(await b.run('document.querySelector(\'[aria-label="行程显示"]\')'),null);
- assert.equal(await b.run('document.querySelector(\'[aria-label="本月行程统计"]\')'),null);
- await route('/records'); assert.equal(await b.run('document.querySelector(\'[aria-label="行程显示"]\').title'),'卡片');
- await b.click('[aria-label="行程显示"]'); await text(/简洁/);
+ await b.click('[aria-label="卡片"]'); assert.equal(await view('行程'), '卡片');
+ assert.equal(await b.run('document.querySelectorAll(".record-rows[data-view=cards] .trip-card").length'),1);
+ assert.ok(await b.run('document.querySelector(".trip-card").offsetWidth >= 280'));
+ await route('/records?tab=charges'); assert.equal(await view('充电'), '列表');
+ assert.equal(await b.run('document.querySelector("[aria-label=本月行程统计]")'),null);
+ await route('/records'); assert.equal(await view('行程'),'卡片');
+ await b.click('[aria-label="列表"]'); assert.equal(await view('行程'), '列表');
  assert.equal(await b.run('document.querySelector("dialog[open]")'),null);
  await mode('slow-track');
- await route('/trips/ha-trip-ledger-test'); await text(/2.5/);
+ await route('/trips/ha-trip-ledger-test'); await text(/10\.0\s*km/);
  assert.deepEqual(await b.run("[...document.querySelectorAll('.trip-metrics-row:first-child dd b')].map(el => el.textContent)"), ['286', '266', '50.0']);
  const placeholder = await b.run(`(() => {
    const placeholder = document.querySelector('.trip-map-placeholder');
@@ -107,13 +119,13 @@ try{
    root.dataset.theme = 'dark'; const dark = brightness();
    root.dataset.theme = theme;
    const bounds = el => [el.offsetTop, el.offsetWidth, el.offsetHeight];
-   return {light, dark, height: placeholder.clientHeight, layout: ['.amap-view','.trip-info','.trip-legs', '.trip-leg:last-child'].map(sel => bounds(document.querySelector(sel)))};
+   return {light, dark, height: placeholder.clientHeight, layout: ['.amap-view','.record-stack','.trip-legs', '.trip-leg:last-child'].map(sel => bounds(document.querySelector(sel)))};
  })()`);
- assert.equal(placeholder.height, 210);
+ assert.equal(placeholder.height, 249);
  assert.ok(placeholder.light > placeholder.dark, JSON.stringify(placeholder));
  await text(/© 高德地图/);
  assert.equal(await b.run("document.querySelector('.amap-trip .amap-bar')"),null);
- assert.deepEqual(await b.run(`['.amap-view','.trip-info','.trip-legs','.trip-leg:last-child'].map(sel => { const el = document.querySelector(sel); return [el.offsetTop,el.offsetWidth,el.offsetHeight]; })`), placeholder.layout);
+ assert.deepEqual(await b.run(`['.amap-view','.record-stack','.trip-legs','.trip-leg:last-child'].map(sel => { const el = document.querySelector(sel); return [el.offsetTop,el.offsetWidth,el.offsetHeight]; })`), placeholder.layout);
  assert.ok(await b.run(`(() => {
    const dots = [...document.querySelectorAll('.trip-legs .leg-dot')];
    const markers = [...document.querySelectorAll('.amap-route circle')];
@@ -121,28 +133,31 @@ try{
      getComputedStyle(dots[0].parentElement,'::before').borderLeftStyle === 'dashed';
  })()`));
  await mode('normal');
- assert.match(await b.run("document.querySelector('.appbar .title').textContent"), /\d\d:\d\d → \d\d:\d\d/);
- assert.equal(await b.run("document.querySelector('.sample-readout').dataset.sampleAt"),undefined);
+ assert.match(await b.run("document.querySelector('.record-detail-date').textContent"), /\d\d:\d\d – \d\d:\d\d/);
+ assert.ok(await b.run('!!document.querySelector(".record-stack[data-active=data]") && !document.querySelector(".sample-card")'));
+ await b.click('.record-face-switch');
+ const firstSample = await b.run("document.querySelector('.sample-readout').dataset.sampleAt");
+ assert.ok(Number(firstSample) > 0);
  assert.ok(await b.run('document.querySelectorAll(".amap-speed-path").length >= 2'));
  await b.run("document.querySelector('.amap-view').scrollIntoView({block:'center'})");
  const mapPoint = await b.run(`(() => {const r=document.querySelector('.amap-route circle').getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2};})()`);
- await tap(mapPoint); await checkReadout({ 车速: '31.0 km/h', '电量 SOC':'62%', 电池最低温:'-2 °C' });
- assert.equal(await b.run("!!document.querySelector('.trip-info + .chart-card .sample-timeline')"),true);
+ await tap(mapPoint); await checkReadout({ 车速: '31.0 km/h', '电量':'62%', 电池温度:'-2 °C' });
+ assert.equal(await b.run("!!document.querySelector('.record-face:not([hidden]) .sample-timeline')"),true);
  assert.deepEqual(await b.run("[...document.querySelectorAll('.sample-axis-primary')].map(el=>el.textContent)"),['0','40','80']);
- await dragTimeline(.10, .65); await checkReadout({ 车速: '68.0 km/h', '电量 SOC':'60%', 电池最低温:'0 °C' });
+ await dragTimeline(.10, .65); await checkReadout({ 车速: '68.0 km/h', '电量':'60%', 电池温度:'0 °C' });
  assert.equal(await b.run("document.querySelector('.amap-route-cursor').dataset.sampleAt"),
    await b.run("document.querySelector('.sample-readout').dataset.sampleAt"));
  await b.run("document.querySelector('.sample-timeline').dispatchEvent(new KeyboardEvent('keydown',{key:'End',bubbles:true}))");
- await checkReadout({ '电量 SOC':'59%', 电池最低温:'暂无', 定位:'暂无定位' });
+ await checkReadout({ '电量':'59%', 电池温度:'暂无', 定位:'暂无定位' });
  assert.equal(await b.run("document.querySelector('.amap-route-cursor')"),null);
  await b.run("document.querySelector('.amap-view').scrollIntoView({block:'center'})");
  const blankMap = await b.run(`(() => {const r=document.querySelector('.amap-view').getBoundingClientRect();return {x:r.left+12,y:r.bottom-12};})()`);
  await tap(blankMap); await wait(120);
- assert.equal(await b.run("document.querySelector('.sample-readout').dataset.sampleAt"),undefined);
+ assert.equal(await b.run("document.querySelector('.sample-readout').dataset.sampleAt"),firstSample);
  await b.run("document.querySelector('.amap-drag').dispatchEvent(new KeyboardEvent('keydown',{key:'End',bubbles:true}))");
- await checkReadout({ 车速: '68.0 km/h', '电量 SOC':'60%' });
+ await checkReadout({ 车速: '68.0 km/h', '电量':'60%' });
  await b.run("document.querySelector('.amap-drag').dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))");
- assert.equal(await b.run("document.querySelector('.sample-readout').dataset.sampleAt"),undefined);
+ assert.equal(await b.run("document.querySelector('.sample-readout').dataset.sampleAt"),firstSample);
  assert.equal(await b.run('document.querySelector(".trip-coverage")'),null);
  const zoom = () => b.run('Number(document.querySelector(".amap-view").dataset.mapZoom)');
  const zoomBefore = await zoom();
@@ -163,76 +178,92 @@ try{
  };
  await pinch(25, 55);
  assert.ok(await zoom() > zoomBefore + .8);
- assert.equal(await b.run('document.querySelector(".sample-readout").dataset.sampleAt'),undefined);
+ assert.equal(await b.run('document.querySelector(".sample-readout").dataset.sampleAt'),firstSample);
  await pinch(55, 25);
  assert.ok(Math.abs(await zoom() - zoomBefore) < .1);
  await b.click('[aria-label="回到路线"]');
  assert.equal(await zoom(), zoomBefore);
  await route('/records?tab=charges'); await text(/16.2 kWh/);
- assert.equal(await b.run("document.querySelectorAll('.record-day summary').length"), 0);
- await text(/本月电费估算/);
- assert.match(await b.run("document.querySelector('.trip-sum .expense-totals').innerText"),/交流[\s\S]*直流/);
- const chargeHeight = await b.run('document.querySelector(".trip-sum").getBoundingClientRect().height');
- const costLabels = await b.run(`Array.from(document.querySelectorAll('.expense-totals-titled .tiny'), el =>
-   [el.textContent, el.getBoundingClientRect().top - el.closest('.expense-totals-titled').getBoundingClientRect().top])`);
- assert.deepEqual(costLabels.map(([label]) => label), ['本月电费估算','合计','交流','直流']);
- assert.ok(costLabels[1][1] > 0 && costLabels.slice(1).every(([,top]) => top === costLabels[1][1]));
- assert.match(await b.run("document.querySelector('.charge-estimate').textContent"),/约 ¥.*元\/kWh/);
+ await checkLatestDay();
+ await text(/本月充入/); await b.click('.record-summary-top');
+ const summaryLayout = () => b.run(`[...document.querySelectorAll('.period-summary,.record-summary-top')].map(el => {
+   const {x, y, width} = el.getBoundingClientRect();
+   return [x, y, width];
+ })`);
+ const chargeLayout = await summaryLayout();
+ assert.deepEqual(await b.run(`Array.from(document.querySelectorAll('.record-summary-label'), el => el.textContent)`),
+   ['本月充入','充电次数','累计用时','预估电费']);
+ assert.deepEqual(await b.run(`[...document.querySelectorAll('.record-summary-metrics dt')].map(el => el.textContent)`), ['平均单次', '交流', '直流']);
+ assert.match(await b.run("document.querySelector('.charge-estimate').textContent"),/预估 ¥/);
  assert.deepEqual(await b.run("[...document.querySelectorAll('[aria-label=记录类型] [role=tab]')].map(tab=>tab.textContent.trim())"), ['行程','充电']);
  assert.doesNotMatch(await b.run('document.body.innerText'),/31\.4 kWh|22\.8 kWh/);
  assert.equal(await b.run('document.querySelectorAll(".trip-row").length'),1);
- await b.click('.record-range-toggle');
- await b.click('[aria-label=充电时间范围] button:last-child');
- await text(/全部充电/);
- await text(/2 次 · 36.2 kWh/);
+ await choosePeriod('全部');
+ await text(/全部充入/);
+ await text(/36\.2\s*kWh[\s\S]*2 次/);
  await b.click('.record-month:last-of-type > button');
+ await b.click('.record-month:last-of-type .record-day:last-of-type summary'); await wait(300);
  assert.ok(await b.run("document.querySelector('a[href*=older-dc]').checkVisibility()"));
- assert.match(await b.run("document.querySelector('.record-total').textContent"), /2 次 · 36.2 kWh/);
- await route('/charges/ha-charge-older-dc'); await text(/20\.0\s*kWh/); await text(/电池最低温\s*—\s*暂无记录/);
+ assert.match(await b.run("document.querySelector('.period-summary').innerText"), /36\.2\s*kWh[\s\S]*2 次/);
+ await route('/charges/ha-charge-older-dc'); await text(/20\.0\s*kWh/); assert.equal(await b.run("!!document.querySelector('.sample-timeline')"), false);
  await route('/records-source');
  await b.run("[...document.querySelectorAll('.source-opt')].find(el=>el.querySelector('b').textContent==='关闭记录').click()");
  await mode('offline');
  await route('/records?tab=charges'); await b.reload();
- await text(/2 次 · 36.2 kWh/);
+ await text(/36\.2\s*kWh[\s\S]*2 次/);
  await route('/charges/ha-charge-older-dc'); await text(/20\.0\s*kWh/);
  await route('/trips/ha-trip-ledger-test'); await text(/10\.0\s*km/);
  assert.ok(await b.run('!!document.querySelector(".amap-route circle")'), '关闭同步后可离线读取已经查看过的轨迹');
  await mode('normal'); await route('/records-source');
  await b.run("[...document.querySelectorAll('.source-opt')].find(el=>el.querySelector('b').textContent==='HA 同步').click()");
  await route('/records?tab=charges');
- await b.click('.record-range-toggle');
- await b.click('[aria-label=充电时间范围] button:nth-child(3)');
+ await choosePeriod('本月');
  await route('/records');
- assert.equal(await b.run('document.querySelector(".trip-sum").getBoundingClientRect().height'), chargeHeight);
- await route('/charges/ha-charge-ledger-charge'); await text(/充电功率/); await text(/平均采样功率/);
+ assert.deepEqual(await summaryLayout(), chargeLayout);
+ assert.deepEqual(await b.run(`[...document.querySelectorAll('.record-summary-metrics dt')].map(el => el.textContent)`), ['平均单段', '平均用时', '百公里能耗']);
+ const showChargeData = async () => {
+   await text(/充电数据与费用/);
+   // The HA session restores the charge and its samples after the shell has mounted.
+   for (let i = 0; i < 70 && !await b.run('!!document.querySelector(".record-face-switch")'); i++) await wait(90);
+   if (await b.run('!!document.querySelector(".record-stack[data-active=chart]")')) await b.click('.record-face-switch');
+   await text(/预估电费|实付电费/);
+   assert.ok(await b.run('document.querySelector(".charge-info [aria-label=修改本次电费] svg")?.checkVisibility()'));
+   if (await b.run('!!document.querySelector(".trip-metrics-handle[aria-expanded=false]")')) await b.click('.trip-metrics-handle');
+   await wait(300);
+ };
+ await route('/charges/ha-charge-ledger-charge'); await showChargeData(); await text(/平均采样功率/);
  await text(/电池最低温\s*12\.5\s*°C/);
+ await b.click('.record-face-switch');
  assert.deepEqual(await b.run("[...document.querySelectorAll('.sample-axis-primary')].map(el=>el.textContent)"),['0','4','8']);
+ await b.click('.sample-switch [aria-label=电量]');
  assert.deepEqual(await b.run("[...document.querySelectorAll('.sample-axis-soc')].map(el=>el.textContent)"),['0','50','100']);
- await dragTimeline(.10, .50); await checkReadout({ 充电功率:'暂无', '电量 SOC':'55%' });
- await dragTimeline(.50, .75); await checkReadout({ 充电功率:'7.1 kW', '电量 SOC':'67%' });
+ await dragTimeline(.10, .50); await checkReadout({ 充电功率:'暂无', '电量':'55%' });
+ await dragTimeline(.50, .75); await checkReadout({ 充电功率:'7.1 kW', '电量':'67%' });
  await dragTimeline(.75,.99); await checkReadout({ 电池最低温:'19 °C' });
- const feeReading = () => b.run("document.querySelector('.charge-cost-actions').previousElementSibling.querySelector('dd b').textContent");
+ await showChargeData();
+ const feeReading = () => b.run("document.querySelector('.charge-info > dl .tm:nth-child(3) dd b').textContent");
  const autoFee = await feeReading();
- await click('修改本次电费'); await text(/自动估算 ¥/);
+ await b.click('[aria-label=修改本次电费]'); await text(/自动估算 ¥/);
  await fill('[aria-label=本次实付金额]', '-1');
  assert.equal(await b.run("document.querySelector('.charge-fee-form button[type=submit]').disabled"), true);
  await fill('[aria-label=本次实付金额]', '23.45'); await click('保存');
- await text(/本次实付电费\s*23\.45/); await text(/折合电价/);
+ await text(/实付电费\s*23\.45/); await text(/折合电价/);
  await route('/records?tab=charges'); await text(/实付 ¥23\.45/);
- assert.match(await b.run("document.querySelector('.expense-totals').innerText"), /合计\s*¥23\.45/);
+ assert.match(await b.run("document.querySelector('.record-summary-top').innerText"), /实付电费\s*23\.45/);
  await route('/energy?section=cost'); await text(/合计\s*¥23\.45/);
- await route('/charges/ha-charge-ledger-charge'); await b.reload(); await text(/本次实付电费\s*23\.45/);
- await click('修改本次电费');
+ await route('/charges/ha-charge-ledger-charge'); await b.reload(); await showChargeData(); await text(/实付电费\s*23\.45/);
+ await b.click('[aria-label=修改本次电费]');
  assert.equal(await b.run("document.querySelector('.charge-fee-form input').value"), '23.45');
  assert.ok((await b.run("document.querySelector('dialog .sub').textContent")).endsWith(autoFee));
- await fill('[aria-label=本次实付金额]', '0'); await click('保存'); await text(/本次实付电费\s*0\.00/);
- await click('修改本次电费'); await click('恢复自动估算'); await text(/本次预估电费/);
+ await fill('[aria-label=本次实付金额]', '0'); await click('保存'); await text(/实付电费\s*0\.00/);
+ await b.click('[aria-label=修改本次电费]'); await click('恢复自动估算'); await text(/预估电费/);
  assert.equal(await feeReading(), autoFee);
  await route('/charging'); await text(/电池最低温\s*19\.0\s*°C/);
  assert.ok(await b.run(`(() => {
-   const ring = document.querySelector('.charging-status .ring').getBoundingClientRect();
-   const [range, temperature] = [...document.querySelectorAll('.charge-readings > div')].map(el => el.getBoundingClientRect());
-   return range.left >= ring.right && range.left === temperature.left && range.bottom <= temperature.top;
+   const soc = document.querySelector('.charging-status .uc-soc').getBoundingClientRect();
+   const range = document.querySelector('.uc-range').getBoundingClientRect();
+   const temperature = document.querySelector('.uc-metrics > div:nth-child(2)').getBoundingClientRect();
+   return range.left >= soc.right && range.bottom <= temperature.top && temperature.right <= innerWidth;
  })()`));
  await route('/records-source');
  await b.run("[...document.querySelectorAll('button.row')].find(e=>e.innerText.startsWith('电价设置')).click()");
@@ -242,7 +273,7 @@ try{
  assert.ok(await b.run(`(() => {
    const header=document.querySelector('.trend-card .chart-head'), h=header.getBoundingClientRect();
    const title=header.querySelector('h3').getBoundingClientRect();
-   return [...header.querySelectorAll('.seg')].length===2 && [...header.querySelectorAll('.seg')].every(el=>{
+   return [...header.querySelectorAll('.seg,.chart-style')].length===2 && [...header.querySelectorAll('.seg,.chart-style')].every(el=>{
      const r=el.getBoundingClientRect();return r.left>=title.right&&r.right<=h.right+1&&r.top<title.bottom&&r.bottom>title.top;
    });
  })()`));
@@ -267,14 +298,16 @@ try{
  assert.equal(await b.run("document.querySelector('.expense-day-plot').classList.contains('show-guide')"),false);
  assert.equal(await b.run("document.querySelector('#expense-day-reading').dataset.day"),expenseReading);
  await b.click('[aria-label="费用统计范围"] button:nth-child(3)');
- await text(/请登录零跑账号查看排名/); await wait(500);
+ await text(/登录后查看排名/); await wait(500);
  assert.doesNotMatch(await b.run("document.querySelector('[data-energy-card=rank]').innerText"),/超过 8%|18.5/);
  await b.click('[aria-label="编辑"]');
  await b.click('.card-edit-toolbar button');
  await b.click('[aria-label="卡片类别"] button:nth-child(3)');
- await b.click('[data-card-option=composition]');
- await b.click('[aria-label="完成"]');
+ // Exercise fast completion before the browser finishes popping the library route.
+ await b.run(`document.querySelector('[data-card-option=composition]').click();
+   document.querySelector('[aria-label="完成"]').click()`);
  await text(/行驶能耗构成\s*4\.2/);
+ assert.equal(await b.run('location.hash'),'#/energy');
  assert.deepEqual(await b.run("[...document.querySelectorAll('.composition-card .energy-reading-value')].map(el => el.textContent)"),
    ['3.1 kWh','0.9 kWh','0.2 kWh']);
  await b.click('[aria-label="能耗构成周期"] button:nth-child(3)');
@@ -290,7 +323,7 @@ try{
  const beforeStatsReturn = await stats();
  assert.ok(beforeStatsReturn.energy >= 1);
  await route('/mine'); await route('/energy');
- assert.equal(await b.run(`document.querySelector('[aria-label="时间范围"] button[aria-pressed="true"]').textContent`), '月');
+ assert.equal(await b.run(`document.querySelector('[aria-label="时间范围"] button[aria-pressed="true"]').textContent`), '上月');
  assert.equal((await stats()).energy, beforeStatsReturn.energy);
  await route('/ha'); await text(/立即同步/);
  const firstSync = await stats();
@@ -315,18 +348,19 @@ try{
    await (await import('/src/platform/secure.ts')).secureSet('amap-key', 'fixture-key');
    window.dispatchEvent(new Event('leapmore-amap-key-changed'));
  })()`);
- await b.click('.record-range-toggle');
- await b.click('[aria-label=行程时间范围] button:first-child');
+ await choosePeriod('最近一次');
  await text(/正在记录行程/);
  assert.equal(await b.run('document.querySelector(".record-meta-status").textContent'), '正在记录行程');
  assert.match(await b.run('document.querySelector(".trip-info").textContent'), /4.5 km.*实时车速47 km\/h/);
  await text(/最新定位/);
- const latestPosition = () => b.run("document.querySelector('.trip-leg:last-child small')?.textContent");
+ const latestPosition = () => b.run("document.querySelector('.trip-leg:last-child small, .trip-leg:last-child strong:only-of-type:last-child')?.textContent");
  assert.match(await latestPosition(), /^\d+\.\d{5}, \d+\.\d{5}$/);
  assert.equal(await b.run('window.geocodes.length'), 0);
  await route('/trips/ha-trip-ledger-test'); await text(/终点[\s\S]*测试地址/);
  assert.equal(await b.run('window.geocodes.length'), 2);
  await route('/trips/ha-trip-active-trip'); await text(/最新定位/);
+ if (await b.run('!!document.querySelector(".record-stack[data-active=chart]")')) await b.click('.record-face-switch');
+ await b.click('.trip-metrics-handle'); await wait(300);
  assert.deepEqual(await b.run("[...document.querySelectorAll('.trip-metrics-row:first-child dd b')].map(el => el.textContent)"), ['208', '—', '—']);
  assert.match(await b.run('document.querySelector(".trip-info").textContent'), /4.5 km.*实时车速47 km\/h/);
  assert.match(await latestPosition(), /^\d+\.\d{5}, \d+\.\d{5}$/);
@@ -344,10 +378,17 @@ try{
  assert.deepEqual(await b.run("[...document.querySelectorAll('.trip-metrics-row:first-child dd b')].map(el => el.textContent)"), ['208', '—', '—']);
  assert.equal(await b.run('window.geocodes.length'), 4);
  assert.ok(await b.run('document.querySelector(".amap-route [aria-label=终点]") !== null'));
- await b.run(`(async () => { await (await import('/src/platform/secure.ts')).secureRemove('amap-key'); window.dispatchEvent(new Event('leapmore-amap-key-changed')); })()`);
  await route('/records');
- await b.click('.record-range-toggle');
- await b.click('[aria-label=行程时间范围] button:nth-child(3)');
+ await choosePeriod('本月');
+ await b.click('[aria-label=卡片]');
+ const resolvedStops = () => b.run('document.querySelectorAll(".trip-card .record-places > span[title^=测试地址]").length');
+ for(let attempt = 0; attempt < 24 && await resolvedStops() < 2; attempt++) await wait(80);
+ assert.ok(await resolvedStops() >= 2, '已查看的行程卡片应复用详情中的起终点地址');
+ assert.equal(await b.run('window.geocodes.length'), 4, '浏览卡片不应额外发送定位');
+ await b.run(`(async () => { await (await import('/src/platform/secure.ts')).secureRemove('amap-key'); window.dispatchEvent(new Event('leapmore-amap-key-changed')); })()`);
+ for(let attempt = 0; attempt < 24 && await resolvedStops(); attempt++) await wait(80);
+ assert.equal(await resolvedStops(), 0, '移除地图配置后应收起地址');
+ await b.click('[aria-label=列表]');
  await route('/records?tab=charges');
  assert.equal(await b.run('document.querySelectorAll(".recording").length'),0);
  await mode('active-charge'); await route('/ha'); await click('立即同步'); await text(/已读取 1 条行程 · 2 条充电记录/);
@@ -355,12 +396,10 @@ try{
  assert.equal(await b.run('document.querySelectorAll(".recording").length'),0);
  await route('/records?tab=charges'); await text(/正在记录充电/);
  assert.deepEqual(await b.run('[...document.querySelectorAll(".recording dd")].map(e => e.textContent)'), ['61.0%', '4.2 kWh', '7.4 kW']);
- await b.click('.record-range-toggle');
- await b.click('[aria-label=充电时间范围] button:first-child');
+ await choosePeriod('最近一次');
  await text(/正在记录充电/);
  assert.match(await b.run('document.querySelector(".trip-info").textContent'), /当前电量61.0 %.*充电功率7.4 kW/);
- await b.click('.record-range-toggle');
- await b.click('[aria-label=充电时间范围] button:nth-child(3)');
+ await choosePeriod('本月');
  await mode('empty-ledger'); await route('/ha'); await click('立即同步'); await text(/已读取 0 条行程 · 0 条充电记录/);
  await route('/records?tab=charges'); await text(/暂无充电记录/);
  assert.equal(await b.run('document.querySelectorAll(".recording").length'),0);
@@ -388,7 +427,7 @@ try{
  await text(/已读取 1 条行程 · 1 条充电记录/);
  await text(/零跑原始档案暂不可用/);
  await mode('charge-unavailable'); await click('立即同步'); await text(/LeapToHA 充电记录暂不可用/);
- await route('/records?tab=charges'); await text(/16.2 kWh/);
+ await route('/records?tab=charges'); await choosePeriod('本月'); await text(/16.2 kWh/);
  await mode('multi'); await route('/ha'); await click('立即同步'); await text(/请选择要同步的车辆/);
  assert.doesNotMatch(await b.run('document.body.innerText'),/已读取 \d 条行程/);
  await fill('[aria-label="HA 车辆"]','LFB1A2B3C4D000002',true); await text(/已读取 1 条行程 · 0 条充电记录/);

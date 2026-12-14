@@ -527,9 +527,9 @@ function fitPreviewCamera(){
   }
   // 车身边缘随车型和取景宽高比变化，两次投影为左右与顶部留出余量。
   for(let i=0;i<2;i++){
-    const scale=projectedCarScale(v.camera,editing ? .94 : homeView ? .70 : .78,editing ? .79 : homeView ? .65 : .63);
+    const scale=projectedCarScale(v.camera,editing ? .94 : homeView ? .91 : .78,editing ? .79 : homeView ? .65 : .63);
     if(Math.abs(scale-1)<.04)break;
-    radius=bound(radius*scale,editing ? (c.minDistance??7) : 9.75,homeView?22:28);
+    radius=bound(radius*scale,editing ? (c.minDistance??7) : homeView ? 8 : 9.75,homeView?22:28);
     c.setRadiusImmediately(radius);commitCamera(c);
   }
 }
@@ -542,7 +542,9 @@ function configureCamera(){
     if(configuredSurface&&configuredSurface!=='wrap'&&defaultOrbit)surfaceOrbits.set(configuredSurface,{view:cameraState(controls),zoom:orbitZoom});
     configuredSurface=desiredSurface;
     homeView=configuredSurface==='home';appearanceView=!homeView;
-    radius=homeView ? 11.5 : cfg.radius;offset=homeView ? .04 : 0;drop=homeView ? 18 : 0;
+    radius=homeView ? 11.5 : cfg.radius;offset=homeView ? .04 : 0;
+    // Leave room for the floating mode and settings buttons above the roof.
+    drop=homeView ? 18 : configuredSurface==='appearance' ? 10 : 0;
   }
   controls.minPolarAngle=.001;
   controls.maxPolarAngle=appearanceView?5*Math.PI/12:Math.PI/2;

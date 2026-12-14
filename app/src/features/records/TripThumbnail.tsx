@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useQueries } from '@tanstack/react-query';
 import { useModelContext } from '../context';
 import { haTripTrack } from '../../data/ha/ledger';
@@ -25,7 +25,7 @@ function drawableRuns(points: (Point | undefined)[]) {
 }
 
 export function TripThumbnail({ trips, mapStyle, daily = false }: { trips: Trip[]; mapStyle: MapStyle; daily?: boolean }) {
-  const { ha, canSee, usesHA } = useModelContext();
+  const { ha, canSee, usesHA, simulated } = useModelContext();
   const permitted = canSee('location');
   const element = useRef<HTMLDivElement>(null);
   const [near, setNear] = useState(false);
@@ -35,7 +35,7 @@ export function TripThumbnail({ trips, mapStyle, daily = false }: { trips: Trip[
     if (typeof IntersectionObserver !== 'function') { setNear(true); return; }
     const observer = new IntersectionObserver(([entry]) => {
       if (entry.isIntersecting) { setNear(true); observer.disconnect(); }
-    }, { rootMargin: '48px' });
+    }, { root: node.closest('.app-view'), rootMargin: '180px 0px' });
     observer.observe(node);
     return () => observer.disconnect();
   }, [near, permitted]);
@@ -51,16 +51,17 @@ export function TripThumbnail({ trips, mapStyle, daily = false }: { trips: Trip[
       enabled: connected, staleTime: 30 * 60_000, gcTime: 30 * 60_000, retry: false,
     };
   }) });
-  const runs = near && permitted ? trips.flatMap(trip => drawableRuns(trip.route)).concat(
+  const local = useMemo(() => near && permitted ? trips.flatMap(trip => drawableRuns(trip.route)) : [], [near, permitted, trips]);
+  const runs = previews.length ? local.concat(
     previews.flatMap(query => drawableRuns(query.data?.map(sample => sample.position) ?? [])),
-  ) : [];
+  ) : local;
   const loading = permitted && (!near || previews.some(query => query.isFetching));
   const unavailable = previews.some(query => query.isError || !connected && !query.data);
   const label = !permitted ? '定位未授权' : runs.length ? daily ? '当日合并轨迹' : '行程轨迹缩略图' :
     loading ? '正在读取轨迹' : unavailable ? '轨迹暂不可用' : daily ? '当天无轨迹' : '暂无轨迹';
 
   return <div className="trip-thumbnail" ref={element} role="img" aria-label={label} data-preview-status={runs.length ? 'ready' : loading ? 'loading' : 'unavailable'}>
-    {runs.length ? <RouteThumbnail runs={runs} mapStyle={mapStyle} /> : <span className="trip-thumbnail-empty">
+    {runs.length ? <RouteThumbnail illustrated={simulated} runs={runs} mapStyle={mapStyle} /> : <span className="trip-thumbnail-empty">
       <Icon name="map" size={15} />{label}
     </span>}
   </div>;

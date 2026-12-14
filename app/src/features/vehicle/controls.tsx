@@ -1,25 +1,27 @@
-import { climateFanLevel, seats, seatFolded, seatInfo, seatReading, type FridgePosition, type SeatLevels, type SeatPosition, type SeatFeature } from '../../data/cabin';
+import { climateFanLevel, validClimate, seats, seatFolded, seatInfo, seatReading, type FridgePosition, type SeatLevels, type SeatPosition, type SeatFeature } from '../../data/cabin';
 import { readSetting, saveSetting } from '../../data/localDatabase';
 import { createContext, useContext, useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { useModelContext } from '../context';
+import { useLiveSentry } from './useLiveSentry';
 import { useCommands, type CabinCommand } from './commands';
 import { Capacitor } from '@capacitor/core';
 import { App as NativeApp } from '@capacitor/app';
 import { widgetBridge } from '../../platform/widgets';
-import { Row, Sheet } from '../../ui/components';
+import { Sheet } from '../../ui/components';
 import { Icon } from '../../ui/Icon';
 import type { IconName } from '../../ui/Icon';
 import { presetSeats, type PreparationPreset } from '../../data/cloud/preparation';
 import type { CabinHeater, ClimateMode, RemoteCommand } from '../../data/cloud/remote';
 import { reportedWindowPosition, weekdays } from '../../data/cloud/remote';
 import { supportsWindowModes, type WindowTarget } from '../../data/cloud/windowControl';
+import './comfort.css';
 
 import { availableClimatePresets, climatePresets as presets, findClimatePreset, quickClimatePreset } from '../../data/cloud/climatePresets';
 export { presets };
 type Climate = { on: boolean; temp: number; mode: ClimateMode; fan: number; seat: number; vent: number; preset: string };
-const windowChoices = ['vent', 'half'] as const;
+const windowChoices = ['closed', 'vent', 'half', 'full'] as const;
 const windows = {
   closed: { status: '全关', command: '关闭车窗', icon: 'sideWindow' },
   vent: { label: '微开', status: '微开', command: '车窗通风', icon: 'sideWindowVent' },
@@ -35,6 +37,21 @@ const initial = {
   limit: 90, health: true, schedule: false, start: '22:00', end: '06:00', days: weekdays,
 };
 export const chargeLabels = { unplugged: '未插枪', plugged: '已插枪', charging: '充电中', done: '充电完成', unknown: '状态未知' } as const;
+const demoPlugStates = ['unplugged', 'plugged', 'charging', 'done', 'stopped'] as const;
+export const demoPlugLabels = { ...chargeLabels, stopped: '充电已停止' };
+export function useDemoPlug() {
+  const m = useModelContext();
+  const { settings } = useVehicleControls();
+  function choose(value: string) {
+    const charging = demoPlugStates.find(state => state === value);
+    if (!m.simulated || !charging || charging === m.debug.charging) return;
+    m.setDebug(s => ({
+      ...s, charging, chargeUnlocked: false,
+      chargeSoc: charging === 'done' ? settings.limit : charging === 'charging' || charging === 'stopped' ? undefined : s.chargeSoc,
+    }));
+  }
+  return { states: demoPlugStates, state: m.debug.charging, choose };
+}
 const seatFeatures = ['heat', 'vent'] as const;
 const cabinHeaters = {
   steeringHeat: { title: '方向盘加热', icon: 'steering', activeIcon: 'heatedSteering' },
@@ -73,8 +90,10 @@ function useControlsModel() {
   const nativeDemo = model.simulated && nativeDemoPlatform();
   const demoControlsReady = !nativeDemo || demoLoaded;
   const settings = (nativeDemo ? demoSettings : settingsByVehicle)[model.vehicleId] ?? initial;
-  const [sheet, setSheet] = useState<'seat' | 'windows' | null>(null);
+  const [sheet, setSheet] = useState<'seat' | null>(null);
   const current = model.current;
+  const healthCharging = useRef(false);
+  healthCharging.current = model.simulated ? settings.health : current.healthCharging === true;
   const targetTemp = model.simulated ? settings.climate.temp : current.climateTemp;
   const climate = model.simulated ? settings.climate : {
     ...initial.climate, mode: current.climateMode ?? initial.climate.mode, temp: current.climateTemp ?? 24, fan: climateFanLevel(model.vehicle, current.climateFan),
@@ -89,7 +108,10 @@ function useControlsModel() {
   const availablePresets = availableClimatePresets(model.vehicle);
   useEffect(() => setSheet(null), [model.profileScope, model.vehicleId]);
   const locked = model.simulated ? settings.locked : model.current.locked;
-  const sentry = model.simulated ? settings.sentry : current.sentry;
+  const [kept, setKept] = useState<Record<string, boolean>>(() => readSetting('demo-sentry-kept', {}));
+  const liveSentry = useLiveSentry();
+  const keepSentry = model.simulated ? kept[model.vehicleId] === true : liveSentry.enabled;
+  const sentry = model.simulated ? keepSentry || settings.sentry : current.sentry;
   const sentryActive = sentry === true && !model.expired && model.scenario !== 'offline' && model.scenario !== 'stale';
   const climateOn = model.simulated ? climate.on : model.current.climateOn;
   const trunk = model.simulated ? settings.trunk : model.current.trunkOpen;
@@ -101,10 +123,10 @@ function useControlsModel() {
   const window = windows[windowPosition];
   const windowOpen = windowPosition !== 'closed' && windowPosition !== 'unknown';
   const canToggleWindow = windowPosition !== 'unknown' && model.scenario !== 'stale' && !cmd.reason('window');
-  const canChooseWindowMode = canToggleWindow && windowPosition === 'closed' && supportsWindowModes(model.vehicle);
-  useEffect(() => {
-    if (sheet === 'windows' && !canChooseWindowMode) setSheet(null);
-  }, [sheet, canChooseWindowMode]);
+  const canChooseWindowMode = canToggleWindow && supportsWindowModes(model.vehicle);
+  // The live client does not support fully opening the windows.
+  const windowOptions = windowChoices.filter(key => key !== 'full' || model.simulated)
+    .map(key => ({ key, ...windows[key], selected: key === windowPosition }));
   const lockTitle = locked === false ? '上锁车门' : '解锁车门';
   const climateTitle = climateOn ? '关闭空调' : '开启空调';
   const trunkTitle = trunk ? '关闭后备箱' : '打开后备箱';
@@ -152,13 +174,30 @@ function useControlsModel() {
     globalThis.addEventListener('focus', visible);
     return () => { mounted = false; globalThis.removeEventListener('storage', changed); void listener.then(l => l.remove()).catch(() => {}); document.removeEventListener('visibilitychange', visible); globalThis.removeEventListener('focus', visible); };
   }, [model.mode, model.booted]);
-  function toggleSentry(on: boolean) {
-    cmd.ask({ kind: 'sentry', title: (on ? '开启' : '关闭') + '哨兵模式', icon: 'shield',
-      remote: { kind: 'sentry', on }, apply: () => patch({ sentry: on }) });
+  function toggleSentry(on: boolean, keep = false) {
+    const remember = on && keep;
+    if (!model.simulated && (!liveSentry.key || cmd.reason('sentry'))) return;
+    // Only the local preference changes when switching between single and keep while already on.
+    if (!model.simulated && sentry === on) {
+      liveSentry.save(remember);
+      return;
+    }
+    void cmd.ask({ kind: 'sentry', title: remember ? '保持哨兵模式' : (on ? '开启' : '关闭') + '哨兵模式', icon: 'shield',
+      description: model.simulated ? undefined : remember
+        ? '本次开启后，每次打开 App 或回到前台时，若车辆已挂 P 挡且哨兵关闭，将按控车验证设置尝试开启。驻车监测会消耗车辆电量。'
+        : keepSentry ? '同时取消本车的保持哨兵设置。' : undefined,
+      remote: { kind: 'sentry', on, ...(remember && { onlyWhenParkedOff: true }) },
+      onComplete: model.simulated ? undefined : () => liveSentry.save(remember),
+      apply: () => {
+        const next = { ...kept, [model.vehicleId]: remember };
+        saveSetting('demo-sentry-kept', next);
+        setKept(next);
+        patch({ sentry: on });
+      } });
   }
   function setDoorLock(target: boolean) {
     cmd.ask({ kind: 'lock', title: target ? '上锁车门' : '解锁车门', icon: target ? 'doorLock' : 'doorUnlock',
-      description: target ? '请确认已带出钥匙。' : undefined, remote: { kind: 'lock', locked: target }, apply: () => patch({ locked: target }) });
+      description: target ? '请确认已带出钥匙。' : '请确认车辆周围安全，解锁后他人可打开车门。', remote: { kind: 'lock', locked: target }, apply: () => patch({ locked: target }) });
   }
   function lock() { setDoorLock(locked === false); }
   function toggleTrunk() {
@@ -170,12 +209,6 @@ function useControlsModel() {
     const target = windows[position];
     cmd.ask({ kind: 'window', title: target.command, icon: target.icon,
       description: '请确认车窗周围无遮挡。', remote: { kind: 'window', position }, apply: () => patch({ window: position }) });
-  }
-  function toggleWindow() {
-    if (!canToggleWindow) return;
-    if (windowOpen) setWindow('closed');
-    else if (canChooseWindowMode) setSheet('windows');
-    else setWindow('vent');
   }
   function shade() {
     cmd.ask({ kind: 'shade', title: shadeOpen ? '关闭遮阳帘' : '打开遮阳帘', icon: shadeOpen ? 'roofShade' : 'roofShadeOpen',
@@ -191,6 +224,15 @@ function useControlsModel() {
   }
   function setClimatePower(on: boolean) { cmd.ask(powerCommand(on)); }
   function toggleClimate() { setClimatePower(!climateOn); }
+  function adjustTemperature(temp: number, onComplete?: () => void) {
+    if (!climateOn || !model.cabin.action(170) || !validClimate(model.vehicle, temp, climate.fan)) return;
+    if (temp === targetTemp) { onComplete?.(); return; }
+    const mode = model.cabin.fanControl === 'auto' ? 'auto' : climate.mode;
+    void cmd.ask({ kind: 'climate', title: '发送空调设置', icon: 'climateFan', description: '目标温度 ' + temp + '℃',
+      remote: { kind: 'climate', on: true, mode, fan: climate.fan, temp, temperatureOnly: true },
+      apply: () => patch(before => before.climate.on ? { climate: { ...before.climate, temp, preset: '' } } : {}),
+      onComplete });
+  }
   function climateCommand(update: Partial<Climate>, description: string, after?: () => void): CabinCommand {
     const target = { ...climate, ...update, on: true, preset: '' };
     if (model.cabin.fanControl === 'auto') target.mode = 'auto';
@@ -237,11 +279,14 @@ function useControlsModel() {
     const { limit, schedule, start, end, days, health } = update;
     const remote: RemoteCommand = health !== undefined ? { kind: 'charge', health } :
       { kind: 'charge', plan: { limit, enabled: schedule, start, end, days } };
-    cmd.ask({ kind: 'charge', title, icon: 'plug', description, remote, onComplete, apply: () => patch(update) });
+    cmd.ask({ kind: 'charge', title, icon: 'plug', description, remote, onComplete,
+      stillRequested: limit === undefined ? undefined : () => !healthCharging.current,
+      apply: () => patch(update) });
   }
   function find() { cmd.ask({ kind: 'find', title: '鸣笛寻车', icon: 'carHorn', description: '车辆将闪灯并鸣笛。', remote: { kind: 'find' } }); }
-  return { ...cmd, availablePresets, demoControlsReady, settings, sentry, sentryActive, toggleSentry, applyPreparation, setDoorLock, setClimatePower, climate, targetTemp, heating, hasComfort, cabinWritable, cabinCommand, sheet, setSheet, locked, lockTitle, climateOn, climateTitle, trunk, trunkTitle,
-    window, windowOpen, canToggleWindow, shadeOpen, lock, toggleTrunk, setWindow, toggleWindow, shade, toggleClimate, powerCommand, climateCommand, presetCommand, preset, seatLevel, charging, find };
+  const chargeLabel = model.simulated ? demoPlugLabels[model.debug.charging] : chargeLabels[model.current.charging];
+  return { ...cmd, availablePresets, demoControlsReady, settings, chargeLabel, sentry, sentryActive, keepSentry, toggleSentry, cancelKeepSentry: () => liveSentry.save(false), applyPreparation, setDoorLock, setClimatePower, climate, targetTemp, heating, hasComfort, cabinWritable, cabinCommand, sheet, setSheet, locked, lockTitle, climateOn, climateTitle, trunk, trunkTitle,
+    window, windowOpen, canToggleWindow, shadeOpen, lock, toggleTrunk, setWindow, canChooseWindowMode, windowOptions, shade, toggleClimate, adjustTemperature, powerCommand, climateCommand, presetCommand, preset, seatLevel, charging, find };
 }
 const Controls = createContext<ReturnType<typeof useControlsModel> | null>(null);
 export const useVehicleControls = () => useContext(Controls)!;
@@ -286,7 +331,9 @@ export function useCabinDraft() {
 }
 type CabinDraft = ReturnType<typeof useCabinDraft>;
 
-function CabinHeaterButton({ feature, side, draft }: { feature: CabinHeater; side?: 'left' | 'right'; draft: CabinDraft }) {
+function CabinHeaterButton({ feature, side, draft, wide }: {
+  feature: CabinHeater; side?: 'left' | 'right'; draft: CabinDraft; wide?: boolean;
+}) {
   const c = useVehicleControls();
   const { cabin } = useModelContext();
   const ability = cabin.heater(feature);
@@ -296,15 +343,19 @@ function CabinHeaterButton({ feature, side, draft }: { feature: CabinHeater; sid
   const { title, icon, activeIcon } = cabinHeaters[feature];
   const label = (side === 'left' ? '左' : side === 'right' ? '右' : '') + title;
   const state = checked == null ? '未上报' : checked ? '已开启' : '已关闭';
-  const detail = [target && '待发送', state, side && '左右同步', !ability.writable && '只读'].filter(Boolean).join(' · ');
-  return <button type="button" className="cabin-switch" data-pending={!!target || undefined} data-place={side ?? 'steering'} role={checked == null ? undefined : 'switch'}
+  const mirrors = feature === 'mirrorHeat';
+  const detail = [target && '待发送', state, mirrors && '左右同步', !ability.writable && '只读'].filter(Boolean).join(' · ');
+  return <button type="button" className={wide ? 'comfort-tool' : 'cabin-switch'} data-pending={!!target || undefined}
+    data-place={side ?? (mirrors ? 'mirrors' : 'steering')} role={checked == null ? undefined : 'switch'}
     aria-checked={checked ?? undefined} aria-label={label} aria-description={detail} title={label + ' · ' + detail}
     disabled={!ability.writable || checked == null || !!c.reason('cabinHeat')} onClick={() => draft.toggleHeater(feature)}>
-    <Icon name={checked ? activeIcon : icon} size={19} /><span>{side ? '后视镜' : '方向盘'}{checked == null ? ' —' : checked ? ' 开' : ' 关'}</span>
+    <Icon name={checked ? activeIcon : icon} size={wide ? 27 : 19} />
+    {wide ? <span>{title}<small>{mirrors && '双侧'}{state}</small></span>
+      : <span>{side ? '后视镜' : '方向盘'}{checked == null ? ' —' : checked ? ' 开' : ' 关'}</span>}
   </button>;
 }
 
-function CabinFridge({ position }: { position: FridgePosition }) {
+function CabinFridge({ position, wide }: { position: FridgePosition; wide?: boolean }) {
   const m = useModelContext();
   const [open, setOpen] = useState(false);
   const reading = m.cabinReport?.fridges?.[position];
@@ -314,10 +365,11 @@ function CabinFridge({ position }: { position: FridgePosition }) {
   const stale = m.scenario === 'stale' || m.scenario === 'offline';
   const temperature = target == null ? '未上报' : target + ' ℃';
   return <>
-    <button type="button" className="cabin-fridge" data-place={position} data-running={power === 1 && !stale ? mode : undefined}
+    <button type="button" className={wide ? 'comfort-tool' : 'cabin-fridge'} data-place={position} data-running={power === 1 && !stale ? mode : undefined}
       aria-haspopup="dialog" aria-label={title} aria-description={(stale ? '上次上报 · ' : '') + state + ' · 设定温度 ' + temperature + ' · 只读'}
       onClick={() => setOpen(true)}>
-      <Icon name="fridge" size={22} /><span>{target == null ? '—' : target + '°'}</span>
+      <Icon name="fridge" size={wide ? 27 : 22} />
+      {wide ? <span>{title}<small>{temperature} · 只读</small></span> : <span>{target == null ? '—' : target + '°'}</span>}
     </button>
     {open && <Sheet title={title} sub="只读" showClose close={() => setOpen(false)}>
       <dl className="fridge-readings"><div><dt>{stale ? '上次上报状态' : '运行状态'}</dt><dd>{state}</dd></div>
@@ -333,45 +385,47 @@ function SeatLevelButton({ position, feature, draft, folded }: {
   const m = useModelContext();
   const [choose, setChoose] = useState(false);
   const hold = useRef<ReturnType<typeof setTimeout>>();
-  const held = useRef(false);
+  const skipTap = useRef(false);
   const origin = useRef({ x: 0, y: 0 });
-  function cancelHold() { clearTimeout(hold.current); }
+  function cancelHold() { clearTimeout(hold.current); hold.current = undefined; }
+  function cancelTap() { cancelHold(); skipTap.current = true; }
   useEffect(() => cancelHold, []);
   const target = draft.seat(position, feature);
   const level = target?.kind === 'seat' ? target.level : c.seatLevel(position, feature);
   const canWrite = m.cabin.seat(position, feature).writable;
   const disabled = !canWrite || folded || level == null || !!c.reason('seat');
-  const title = seatInfo(position).label + (feature === 'heat' ? '座椅加热' : '座椅通风');
+  const mode = feature === 'heat' ? '加热' : '通风';
+  const title = seatInfo(position).label + '座椅' + mode;
   const reading = level == null ? '未上报' : level === 0 ? '关闭' : level + ' 档';
   const detail = [target && '待发送', reading, folded ? '座椅已折叠' : !canWrite ? '只读' : ''].filter(Boolean).join(' · ');
-  function openLevels() { cancelHold(); held.current = true; setChoose(true); }
+  function openLevels() { if (!disabled) { cancelTap(); setChoose(true); } }
   return <><button type="button" className="cabin-level" data-pending={!!target || undefined}
-    data-feature={feature} data-level={level ?? 'unknown'} data-active={level != null && level > 0}
+    data-feature={feature} data-mode={mode} data-level={level ?? 'unknown'} data-active={level != null && level > 0}
     aria-label={title} aria-description={detail} title={title + ' · ' + detail} disabled={disabled}
     aria-keyshortcuts="ArrowDown" aria-haspopup="dialog" aria-expanded={choose}
     onPointerDown={e => {
-      if (!e.isPrimary || e.button !== 0) return;
-      cancelHold(); held.current = false;
+      if (disabled || !e.isPrimary) return;
+      cancelHold(); skipTap.current = false;
+      if (e.button !== 0) return;
       origin.current = { x: e.clientX, y: e.clientY };
       hold.current = setTimeout(openLevels, 450);
     }} onPointerMove={e => {
-      if (Math.hypot(e.clientX - origin.current.x, e.clientY - origin.current.y) > 10) cancelHold();
-    }} onPointerUp={cancelHold} onPointerLeave={cancelHold} onPointerCancel={cancelHold}
-    onContextMenu={e => { e.preventDefault(); openLevels(); }}
+      if (hold.current !== undefined && Math.hypot(e.clientX - origin.current.x, e.clientY - origin.current.y) > 8) cancelTap();
+    }} onPointerUp={cancelHold} onPointerLeave={cancelHold} onPointerCancel={cancelTap}
+    onContextMenu={e => { e.preventDefault(); if (!skipTap.current) openLevels(); }}
     onKeyDown={e => { if (e.key === 'ArrowDown') { e.preventDefault(); openLevels(); } }}
-    onClick={e => { if (!held.current || e.detail === 0) draft.selectSeat(position, feature); held.current = false; }}>
+    onClick={e => { if (!skipTap.current || e.detail === 0) draft.selectSeat(position, feature); skipTap.current = false; }}>
     <Icon name={feature === 'heat' ? 'seatHeater' : level === 0 ? 'fanOff' : 'climateFan'} size={24} />
     <span>{level == null ? '—' : level || '关'}</span>
   </button>
   {choose && createPortal(<Sheet title={title} close={() => setChoose(false)} showClose>
-    <div className="seat-level-choices">{[0, 1, 2, 3].map(n => <button key={n} type="button" className="btn secondary"
+    <div className="seat-level-choices" data-feature={feature}>{[0, 1, 2, 3].map(n => <button key={n} type="button" className="btn secondary"
       aria-pressed={level === n} disabled={disabled} onClick={() => { draft.selectSeat(position, feature, n); setChoose(false); }}>
       {n ? n + ' 档' : '关闭'}</button>)}</div>
   </Sheet>, document.body)}</>;
 }
 
 export function CabinMap({ draft, inSheet = false }: { draft: CabinDraft; inSheet?: boolean }) {
-  const c = useVehicleControls();
   const m = useModelContext();
   const positions = seats.map(s => ({ ...s, features: seatFeatures.filter(f => m.cabin.seat(s.position, f).present) }))
     .filter(s => s.features.length > 0);
@@ -379,34 +433,54 @@ export function CabinMap({ draft, inSheet = false }: { draft: CabinDraft; inShee
   const lastRow = Math.max(0, ...positions.map(s => s.row), ...fridges.map(p => p === 'front' ? 1 : 2));
   const threeRows = m.cabin.rows === 3 || lastRow === 3;
   const writable = positions.some(s => s.features.some(f => m.cabin.seat(s.position, f).writable));
-  return <div className="cabin-panel" data-sheet={inSheet}>
+  function seatControl({ position, label, row, side, features }: typeof positions[number]) {
+    const folded = seatFolded(m.cabinReport, position);
+    return <div className={inSheet ? 'comfort-seat' : 'cabin-seat'} data-row={row} data-side={side}
+      role="group" aria-label={label} key={position}>
+      <span className={inSheet ? 'comfort-position' : 'cabin-seat-label'}>{label}{folded && ' · 已折叠'}</span>
+      <div className={inSheet ? 'comfort-actions' : 'cabin-seat-actions'}>{features.map(feature =>
+        <SeatLevelButton key={feature} position={position} feature={feature} draft={draft} folded={folded} />)}</div>
+    </div>;
+  }
+  if (inSheet) return <div className="cabin-panel comfort-panel">
+    <div className="cabin-map comfort-grid" role="group" aria-label="座舱舒适控制">
+      {[...new Set(positions.map(s => s.row))].map(row =>
+        <div className="comfort-seats" key={row}>{positions.filter(s => s.row === row).map(seatControl)}</div>)}
+      <div className="comfort-tools">
+        {heaterKeys.map(feature => <CabinHeaterButton key={feature} feature={feature} draft={draft} wide />)}
+        {fridges.map(p => <CabinFridge key={p} position={p} wide />)}
+      </div>
+    </div>
+    <SeatActions draft={draft} seatsPresent={positions.length > 0} writable={writable} />
+  </div>;
+  return <div className="cabin-panel">
     <div className="cabin-map" data-layout={threeRows ? 'three' : 'two'} data-last-row={lastRow} role="group" aria-label="座舱位置图">
       <div className="cabin-stage">
         <CabinHeaterButton draft={draft} feature="mirrorHeat" side="left" />
         <CabinHeaterButton draft={draft} feature="steeringHeat" />
         <CabinHeaterButton draft={draft} feature="mirrorHeat" side="right" />
         {fridges.map(p => <CabinFridge key={p} position={p} />)}
-        {positions.map(({ position, label, row, side, features }) => {
-          const folded = seatFolded(m.cabinReport, position);
-          return <div className="cabin-seat" data-row={row} data-side={side} role="group" aria-label={label} key={position}>
-            <div className="cabin-seat-actions">{features.map(feature =>
-              <SeatLevelButton key={feature} position={position} feature={feature} draft={draft} folded={folded} />)}</div>
-            <span className="cabin-seat-label">{label}{folded && ' · 已折叠'}</span>
-          </div>;
-        })}
+        {positions.map(seatControl)}
       </div>
     </div>
     {positions.length > 0 && <p className="cabin-hint">{writable ? '点按切档，长按直选档位' : '座椅状态只读'}</p>}
   </div>;
 }
 
+function SeatActions({ draft, seatsPresent, writable }: { draft: CabinDraft; seatsPresent: boolean; writable: boolean }) {
+  const c = useVehicleControls();
+  const hint = seatsPresent ? writable ? '点按切档，长按选择档位' : '座椅状态只读'
+    : c.cabinWritable ? '点按切换加热状态' : '加热状态只读';
+  return <footer className="comfort-footer">
+    {draft.commands.length ? <button type="button" className="btn" disabled={!!c.reason('seat')}
+      onClick={() => c.askSettings(draft.commands)}>发送座舱设置</button> : <p>{hint}</p>}
+  </footer>;
+}
+
 function SeatSheet({ name, close }: { name: string; close: () => void }) {
   const draft = useCabinDraft();
-  const c = useVehicleControls();
-  return <Sheet title="座椅与加热" sub={name} close={close} showClose>
+  return <Sheet title="座椅与加热" sub={name} close={close} showClose className="comfort-sheet">
     <CabinMap draft={draft} inSheet />
-    {draft.commands.length > 0 && <button className="btn secondary" disabled={!!c.reason('seat')}
-      onClick={() => c.askSettings(draft.commands)}>发送座舱设置</button>}
   </Sheet>;
 }
 
@@ -416,18 +490,51 @@ export function ControlsProvider({ children }: { children: ReactNode }) {
   const close = () => c.setSheet(null);
   return <Controls.Provider value={c}>
     {children}
-    {c.sheet === 'windows' && <Sheet title="车窗" sub={name + ' · 四窗'} close={close} showClose>
-      {windowChoices.map(position =>
-        <Row icon={windows[position].icon} title={windows[position].label} key={position} onClick={() => c.setWindow(position)} />)}
-    </Sheet>}
     {c.sheet === 'seat' && c.hasComfort && <SeatSheet key={profileScope + ':' + vehicleId} name={name} close={close} />}
 
   </Controls.Provider>;
 }
 
-export function QuickButton({ icon, label, title, status, active, onClick, disabled }: {
-  icon: IconName; label: string; title: string; status: string; active: boolean; onClick: () => void; disabled?: boolean;
+function QuickButton({ icon, label, title, status, active, onClick, disabled, expanded, detail }: {
+  icon: IconName; label: string; title: string; status: string; active: boolean; onClick: (button: HTMLButtonElement) => void; disabled?: boolean; expanded?: boolean; detail?: string;
 }) {
+  if (detail) return <button type="button" aria-label={title} aria-description={status} data-open={active || undefined}
+    disabled={disabled} aria-expanded={expanded} onClick={e => onClick(e.currentTarget)}>
+    <Icon name={icon} size={23} /><span>{label}</span><small>{detail}</small>
+  </button>;
   return <div className="act" data-open={active || undefined}><button className="circ" aria-label={title} aria-description={status}
-    title={status} disabled={disabled} onClick={onClick}><Icon name={icon} size={25} /></button><span className="act-label">{label}</span></div>;
+    title={status} disabled={disabled} aria-expanded={expanded} onClick={e => onClick(e.currentTarget)}><Icon name={icon} size={25} /></button><span className="act-label">{label}</span></div>;
+}
+
+export function VehicleShortcuts({ compact = false, visible = true }: { compact?: boolean; visible?: boolean }) {
+  const { cabin, vehicleId } = useModelContext();
+  const c = useVehicleControls();
+  const [anchor, setAnchor] = useState<HTMLButtonElement>();
+  useEffect(() => { if (!visible || !c.canChooseWindowMode) setAnchor(undefined); }, [visible, c.canChooseWindowMode]);
+  useEffect(() => setAnchor(undefined), [vehicleId]);
+  const state = (open: boolean | null) => open === null ? '状态未知' : open ? '已打开' : '已关闭';
+  return <>
+    <div className={compact ? 'control-shortcuts' : 'hero-actions'}>
+      {cabin.action(110) && <QuickButton icon={c.locked === false ? 'doorLock' : 'doorUnlock'} label={compact ? '车门' : c.locked === false ? '上锁' : '解锁'} title={c.lockTitle}
+        detail={compact ? c.locked === null ? '状态未知' : c.locked ? '已上锁' : '未上锁' : undefined}
+        status={c.locked === null ? '车门锁状态未知' : c.locked ? '车门已锁' : '车门未锁'} active={c.locked === false} onClick={c.lock} disabled={!!c.reason('lock')} />}
+      {cabin.action(130) && <QuickButton icon={c.trunk ? 'tailgateOpen' : 'tailgate'} label="后备箱" title={c.trunkTitle}
+        detail={compact ? state(c.trunk) : undefined}
+        status={c.trunk === null ? '后备箱状态未知' : c.trunk ? '后备箱未关' : '后备箱已关'} active={c.trunk === true} onClick={c.toggleTrunk} disabled={!!c.reason('trunk')} />}
+      {cabin.action(230) && <QuickButton icon={c.window.icon} label="车窗" title="车窗" status={c.window.status} active={c.windowOpen}
+        detail={compact ? c.window.status === '全关' ? '已关闭' : c.window.status.replace('车窗', '') : undefined}
+        expanded={c.canChooseWindowMode ? !!anchor : undefined} onClick={button => c.canChooseWindowMode ? setAnchor(button) : c.setWindow(c.windowOpen ? 'closed' : 'vent')}
+        disabled={!c.canToggleWindow} />}
+      {cabin.action(240) && <QuickButton icon={c.shadeOpen ? 'roofShadeOpen' : 'roofShade'} label="遮阳帘" title="遮阳帘"
+        detail={compact ? state(c.shadeOpen) : undefined}
+        status={c.shadeOpen === null ? '遮阳帘状态未知' : c.shadeOpen ? '遮阳帘未关' : '遮阳帘已关'} active={c.shadeOpen === true} onClick={c.shade} disabled={!!c.reason('shade')} />}
+    </div>
+    {visible && anchor && c.canChooseWindowMode &&
+      <Sheet anchor={anchor} title="车窗开度 · 四窗同步调整" className="window-bubble" close={() => setAnchor(undefined)} decorated={false}>
+        {c.windowOptions.map(o => <button key={o.key} aria-pressed={o.selected} onClick={() => {
+          setAnchor(undefined);
+          if (!o.selected) c.setWindow(o.key);
+        }}><Icon name={o.icon} size={26} />{o.status}</button>)}
+      </Sheet>}
+  </>;
 }

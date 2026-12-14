@@ -8,11 +8,12 @@ export type Point = { at: number; lat: number; lon: number; coordinate: 'gcj02' 
 export type MetricSample = { at: number; value: number | null; soc?: number | null };
 export type TrackSample = MetricSample & { position?: Point; distanceKm?: number };
 export type Reading = Partial<Record<Field, number | string | null>> & { position?: Point | null; rangeBasis?: string };
-export type Frame = { at: number; data: Reading; changed: Field[]; tripBoundary?: 'interrupted' | 'ended' | 'parked'; chargeBoundary?: true; chargeOnly?: true; pollIntervalMs?: number };
+export type Frame = { at: number; data: Reading; changed: Field[]; tripBoundary?: 'interrupted' | 'ended' | 'parked' | 'manual'; tripStartedAt?: number; chargeBoundary?: true; chargeOnly?: true; pollIntervalMs?: number };
 export type Trip = TripSummary & { route: Point[]; speeds: { at: number; value: number }[]; gap: boolean; group?: 'archive';
   socStart?: number | null; socEnd?: number | null; socSamples?: MetricSample[]; batteryTemperatures?: MetricSample[];
   rangeStartKm?: number | null; rangeEndKm?: number | null; rangeComparable?: boolean; reconstructed?: boolean;
   startOdometerKm?: number | null; endOdometerKm?: number | null; lastSampleAt?: number; formerIds?: string[];
+  expiresAt?: number; manuallyEnded?: boolean;
   mileageRemainder?: boolean };
 export type Charge = ChargeSession & { position?: Point; powers: { at: number; value: number }[]; powerTimeline?: MetricSample[]; socSamples?: MetricSample[]; batteryTemperatures?: MetricSample[]; group?: 'archive'; active?: boolean;
   energyBasis?: 'official' | 'soc'; sampledId?: string; minRecordedBatteryTempC?: number };
@@ -193,10 +194,11 @@ function activeValue(frame: Frame, kind: 'trip' | 'charge') {
   return state === 'unknown' ? null : state === 'charging';
 }
 
-interface Segment { frames: Frame[]; start: number; end: number | null; partial: boolean; reconstructed?: boolean; formerIds?: string[] }
+interface Segment { frames: Frame[]; start: number; end: number | null; partial: boolean; reconstructed?: boolean; formerIds?: string[]; expiresAt?: number; manuallyEnded?: boolean }
 
 export const cloudSampleGap = 90_000;
 export const cloudFrozenTime = 30 * 60_000;
+export const cloudTripTimeout = 10 * 60_000;
 export const parkingConfirmation = (frame: Frame) => Math.max(60_000, 3 * (frame.pollIntervalMs ?? 6000));
 const maxOdometerJump = 1500;
 const pluggedIn = (frame: Frame) => ['charging', 'plugged', 'done'].includes(String(frame.data.charge));
@@ -224,6 +226,13 @@ function splitCloudTrips(frames: Frame[], now?: number): Segment[] {
   }
 
   for (let frame of frames) {
+    if (frame.tripBoundary === 'manual') {
+      if (active && active.start === frame.tripStartedAt) {
+        active.manuallyEnded = true;
+        finish(false);
+      }
+      continue;
+    }
     if (frame.tripBoundary) {
       finish(frame.tripBoundary === 'interrupted');
       if (frame.tripBoundary === 'parked') {
@@ -237,7 +246,7 @@ function splitCloudTrips(frames: Frame[], now?: number): Segment[] {
     }
     // Empty markers in older databases carry no vehicle observation.
     if (frame.chargeOnly || !frame.changed.length || previous && frame.at <= previous.at) continue;
-    if (previous && frame.at - previous.at > cloudFrozenTime) finish(true);
+    if (active?.expiresAt !== undefined && frame.at >= active.expiresAt) finish(true);
     const rawMeter = numberOf(frame.data.odometer);
     if (rawMeter !== null && rawMeter >= 0) {
       if (meter !== null && Math.abs(rawMeter - meter) > maxOdometerJump) {
@@ -277,6 +286,7 @@ function splitCloudTrips(frames: Frame[], now?: number): Segment[] {
       }
       active.partial ||= !!previous && frame.at - previous.at > cloudSampleGap;
       active.frames.push(frame);
+      if (driving || advanced || parked || plugged) active.expiresAt = frame.at + cloudTripTimeout;
       if (driving || advanced && !parked && !plugged) {
         lastMovingAt = frame.at;
         parkedSince = undefined;
@@ -292,7 +302,7 @@ function splitCloudTrips(frames: Frame[], now?: number): Segment[] {
     else if (plugged) baseline = undefined;
     previous = frame;
   }
-  if (active && now !== undefined && previous && now - previous.at > cloudFrozenTime) finish(true);
+  if (now !== undefined && active?.expiresAt !== undefined && now >= active.expiresAt) finish(true);
   if (active) trips.push({ ...active, partial: true });
   return trips;
 }
@@ -389,6 +399,8 @@ function tripFrom(segment: Segment, id: string, source: 'ha' | 'phone' | 'live',
     avgSpeedKmh: usableTime ? avg : null, ...(segment.reconstructed && { reconstructed: true }),
     ...(source === 'live' && { startOdometerKm: numberOf(first.odometer), endOdometerKm: numberOf(last.odometer), lastSampleAt: frames.at(-1)?.at }),
     ...(segment.formerIds && { formerIds: segment.formerIds }),
+    ...(end === null && segment.expiresAt !== undefined && { expiresAt: segment.expiresAt }),
+    ...(segment.manuallyEnded && { manuallyEnded: true }),
     pointCount: route.length || null, route, speeds, complete: !partial && (fullOdometer || usableRoute),
     gap: partial || !route.length || !usableRoute,
     socStart, socEnd, socSamples, batteryTemperatures: batteryTemperatureSamples(frames, start, end ?? Infinity),
@@ -424,7 +436,7 @@ function chargeFrom(segment: Segment, id: string, source: 'ha' | 'phone' = 'ha')
 export function deriveTrips(frames: Frame[], source: 'ha' | 'phone' | 'live', capacityKwh: number | null = null, now?: number) {
   const segments = source === 'live' ? splitCloudTrips(frames, now) : split(frames, 'trip');
   const trips = segments.map(s => tripFrom(s, s.reconstructed ? 'live-gap-' + s.start + '-' + s.end : source + '-' + s.start, source, capacityKwh));
-  return (source === 'live' ? trips.filter(t => t.endedAt === null || t.distanceKm === null || t.distanceKm >= .2) : trips).reverse();
+  return (source === 'live' ? trips.filter(t => t.endedAt === null || t.manuallyEnded || t.distanceKm === null || t.distanceKm >= .2) : trips).reverse();
 }
 export function deriveHistory(frames: Frame[], source: 'ha' | 'phone' = 'ha') {
   return {

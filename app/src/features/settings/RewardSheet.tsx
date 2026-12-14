@@ -1,13 +1,14 @@
 import { useState } from 'react';
 import { Capacitor } from '@capacitor/core';
 import { nativeSettings } from '../../platform/settings';
-import { Sheet, asset } from '../../ui/components';
+import { SettingsPage } from './SettingsPage';
+import { asset } from '../../ui/components';
 import { Icon } from '../../ui/Icon';
 import { useExternalLink } from './useExternalLink';
 
 const rewardImage = asset('wechat-reward-qr.png');
 
-export function RewardSheet({ close }: { close: () => void }) {
+export function RewardPage() {
   const { open, error } = useExternalLink();
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState('');
@@ -22,7 +23,9 @@ export function RewardSheet({ close }: { close: () => void }) {
     finally { setSaving(false); }
   }
 
-  return <Sheet title="赞赏作者" className="reward-sheet" close={close} showClose>
+  return <SettingsPage title="赞赏作者" className="reward-sheet">
+    <div className="reward-heading"><Icon name="heart" size={24} /><div><strong>支持开发者</strong>
+      <p>LeapMore 免费提供，赞赏完全自愿。</p></div></div>
     <a className="row" href="https://afdian.com/a/mirato" target="_blank" rel="noreferrer" onClick={open}>
       <span className="ic"><Icon name="heart" size={19} /></span><span className="t">爱发电赞赏</span>
       <span className="v"><Icon name="external" size={16} /></span>
@@ -37,5 +40,5 @@ export function RewardSheet({ close }: { close: () => void }) {
         <a className="link reward-download" aria-label="下载微信赞赏码" href={rewardImage} download="LeapMore-微信赞赏码.png">下载</a>}
     </div>
     {notice && <p role="status" className="small">{notice}</p>}
-  </Sheet>;
+  </SettingsPage>;
 }

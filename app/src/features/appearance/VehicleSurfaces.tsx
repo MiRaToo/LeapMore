@@ -5,7 +5,7 @@ import type { AppearancePanel } from './pages';
 import { useVehicleVisual, VehicleModel } from './VehicleModel';
 import type { Face, ModelStatus } from './VehicleModel';
 
-export function VehicleSurfaces({ view }: { view: 'home' | 'appearance' | null }) {
+export function VehicleSurfaces({ view, nightSky }: { view: 'home' | 'appearance' | null; nightSky: boolean }) {
   const [paused, setPaused] = useState(false);
   const [status, setStatus] = useState<ModelStatus>('loading');
   const [panel, setPanel] = useState<AppearancePanel>('settings');
@@ -35,10 +35,11 @@ export function VehicleSurfaces({ view }: { view: 'home' | 'appearance' | null }
     return () => observer.disconnect();
   }, [view]);
 
-  return <div className="vehicle-surfaces" data-view={view} ref={root} hidden={!view}>
+  return <div className="vehicle-surfaces" data-view={view} data-night-sky={nightSky || undefined}
+    data-icons={visual.iconsOnly || undefined} ref={root} hidden={!view}>
     <div hidden={!atHome}><Home active={atHome} modelSlot={homeSlot} /></div>
     <div className="appearance-route" hidden={view !== 'appearance'}>
-      <AppearancePage active={view === 'appearance'} show={panel} setShow={setPanel} visual={visual} setPaused={setPaused} modelStatus={status} modelSlot={appearanceSlot} focusFace={focusFace} />
+      {view === 'appearance' && <AppearancePage active show={panel} setShow={setPanel} visual={visual} setPaused={setPaused} modelStatus={status} modelSlot={appearanceSlot} focusFace={focusFace} />}
     </div>
     <div className="vehicle-scene" ref={scene}>
       <VehicleModel visual={visual} home={atHome} editingWrap={view === 'appearance' && panel === 'wrap'} onStatus={setStatus} />

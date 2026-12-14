@@ -22,6 +22,24 @@ export function previousEnergyWeek(today: string) {
   return { from: isoDay(monday - 7 * dayMs), through: isoDay(monday - dayMs) };
 }
 
+export function previousEnergyMonth(today: string) {
+  const first = new Date(energyWindow('month', today).from);
+  const through = isoDay(first.getTime() - dayMs);
+  first.setUTCMonth(first.getUTCMonth() - 1);
+  return { from: isoDay(first.getTime()), through };
+}
+
+/** Three calendar months. Rows start on Monday and the last week may include future days. */
+export function drivingCalendar(today: string) {
+  const first = new Date(today.slice(0, 7) + '-01');
+  const last = new Date(Date.UTC(first.getUTCFullYear(), first.getUTCMonth() + 1, 0));
+  first.setUTCMonth(first.getUTCMonth() - 2);
+  const offset = (first.getUTCDay() + 6) % 7;
+  const length = 1 + (+last - +first) / dayMs;
+  const days = Array.from({ length }, (_, i) => isoDay(+first + i * dayMs));
+  return { days, offset, weeks: Math.ceil((length + offset) / 7), elapsed: days.indexOf(today) + 1 };
+}
+
 export function sumEnergyComposition(rows: { day: string; composition?: EnergyComposition }[], from: string, through: string) {
   const values = new Map<string, EnergyComposition>();
   for (const row of rows) {

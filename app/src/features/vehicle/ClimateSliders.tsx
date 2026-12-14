@@ -7,7 +7,7 @@ export function TemperatureSlider({ reading, value, range, step = .5, disabled, 
 }) {
   return <div className="climate-setting">
     <div className="climate-reading"><div className="climate-caption">目标温度</div>
-      <div className="climate-target num">{formatValue(reading, step === 1 ? 0 : 1)}{reading == null ? <span className="sr-only">未上报</span> : <small>℃</small>}</div>
+      <div className="climate-target num">{formatValue(reading, step === 1 || Number.isInteger(reading) ? 0 : 1)}{reading == null ? <span className="sr-only">未上报</span> : <small>℃</small>}</div>
     </div>
     {onChange && <div className="climate-slider">
       <button type="button" aria-label="降低目标温度" disabled={disabled || value <= range.min}
