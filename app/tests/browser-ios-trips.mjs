@@ -256,9 +256,20 @@ try {
   assert.ok(await b.run('document.querySelector(".manual-trip button").getBoundingClientRect().height >= 44'), '缩小记录卡后仍应保留按钮的触控区域');
   await capture('trip-idle');
   const route = async path => { await b.run('location.hash=' + JSON.stringify(path)); };
+  const checkHomeTools = () => until(`(() => {
+    const tools = [...document.querySelectorAll('.app-view .home-entries .entry')];
+    const cards = document.querySelector('.app-view .home-cards .grid2')?.getBoundingClientRect();
+    return cards && tools.map(item => item.textContent).join() === '充电,胎压,控制,外观' && tools.every(item => {
+      const box = item.getBoundingClientRect();
+      const label = item.querySelector('.entry-title').getBoundingClientRect();
+      return box.height >= 44 && box.top >= cards.bottom - 1 && label.bottom < innerHeight - 64 &&
+        item.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
+    });
+  })()`);
   await route('/home'); await until(`!!document.querySelector('.hero-tools button[aria-label="刷新"]:not(:disabled)')`);
   assert.equal(await b.run('!!document.querySelector("[data-gesture-diagnostics]")'), false, 'The temporary gesture overlay is no longer installed');
   await until('!document.querySelector(".tabbar") && window.glassNavigationUpdates.at(-1)?.visible === true');
+  await checkHomeTools();
   const nativeIcons = await b.run('window.glassNavigationUpdates.find(update => update.visible && update.systemTabBar)?.iconMasks');
   assert.equal(new Set(nativeIcons).size, 4, 'The system tab bar receives a distinct original icon for each tab');
   assert.ok(nativeIcons.every(icon => icon.startsWith('iVBORw0KGgo')), 'The original icons are encoded as PNG masks');
@@ -378,6 +389,7 @@ try {
   assert.equal(await b.run('!!document.querySelector(".swipe-back-snapshot .home")'), true, 'The vehicle appearance settings heading can start an interactive return');
   await touch('touchEnd');
   await until('location.hash === "#/home" && !document.querySelector(".swipe-back-snapshot")');
+  await checkHomeTools();
   const detailRoute = '/charges/edge-back-fixture';
   const chargeBack = '.appbar a[aria-label="返回"][href="#/records?tab=charges"]';
   await route(detailRoute); await until(`!!document.querySelector('${chargeBack}')`);

@@ -201,8 +201,9 @@ html.widget-control-window, .widget-control-window body, .widget-control-window 
 .app-screen :where(input:not([type=range],[type=checkbox],[type=color],[type=file]), select, textarea) { font-size: 16px; }
 .app-dialog :where(input:not([type=range],[type=checkbox],[type=color],[type=file]), select, textarea) { font-size: 16px; }
 .home-mini-map .amap-view { border-radius: 0; }
-.home-entries { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); padding: 0; }
-.home-entries .entry { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center;
+/* WebKit 16 can place the grid row outside this flex item after a tab switch. */
+.home-entries { display: flex; padding: 0; }
+.home-entries .entry { position: relative; flex: 0 0 25%; min-width: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
   appearance: none; min-height: 60px; gap: 5px; padding: 8px 4px; border: 0; background: transparent;
   text-align: center; font: inherit; color: inherit; cursor: pointer; }
 .home-entries .entry-ic { width: 24px; height: 24px; color: var(--icon-outline); background: none; }

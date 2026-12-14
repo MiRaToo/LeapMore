@@ -72,6 +72,8 @@ function useCommandModel(onClose?: () => void) {
   const operation = useRef<AbortController | null>(null);
   const lockOperation = useRef<AbortController | null>(null);
   const [lockPending, setLockPending] = useState(false);
+  const healthOperation = useRef<AbortController | null>(null);
+  const [pendingHealth, setPendingHealth] = useState<boolean | null>(null);
   const vehicle = model.vehicle?.id;
   const session = useRef({ scope, vehicle, mode: model.mode });
   const sameVehicle = () => latest.current.operationScope === scope && latest.current.vehicle?.id === vehicle && latest.current.mode === model.mode;
@@ -81,14 +83,17 @@ function useCommandModel(onClose?: () => void) {
     timers.current.forEach(clearTimeout);
     timers.current = [];
   };
-  useEffect(() => () => { clear(); lockOperation.current?.abort(); }, []);
+  useEffect(() => () => { clear(); lockOperation.current?.abort(); healthOperation.current?.abort(); }, []);
   useLayoutEffect(() => {
     const before = session.current;
-    if (before.scope === scope && before.vehicle === vehicle && before.mode === model.mode && !(model.expired && lockOperation.current)) return;
+    if (before.scope === scope && before.vehicle === vehicle && before.mode === model.mode && !(model.expired && (lockOperation.current || healthOperation.current))) return;
     session.current = { scope, vehicle, mode: model.mode };
     lockOperation.current?.abort();
     lockOperation.current = null;
     setLockPending(false);
+    healthOperation.current?.abort();
+    healthOperation.current = null;
+    setPendingHealth(null);
     clear(); setCommand(null); setStep(null); setPin(''); setChecking(false); setVerifying(false);
   }, [scope, vehicle, model.mode, model.expired]);
 
@@ -125,6 +130,7 @@ function useCommandModel(onClose?: () => void) {
   }
   async function ask(next: Request) {
     if (operation.current || !sameVehicle() || next.stillRequested && (command || !next.stillRequested())) return;
+    if (healthOperation.current && next.remote?.kind === 'charge' && ('health' in next.remote || next.remote.plan.limit !== undefined)) return;
     const blocked = reason(next.kind);
     if (blocked) { latest.current.setToast(blocked[0]); return; }
     if (!latest.current.simulated && !next.remote && !next.settings?.length) return;
@@ -200,8 +206,6 @@ function useCommandModel(onClose?: () => void) {
       signal.throwIfAborted();
       accepted = true;
       onProgress?.('accepted');
-      setStep('accepted');
-      after(650, () => setStep(current => current === 'accepted' ? 'waiting' : current));
       const readReceipt = receipt.msgId ? (pollSignal: AbortSignal) => client.queryCommand(receipt, pollSignal) : undefined;
       const readFeedbackState = async (pollSignal: AbortSignal) => {
         const frame = await client.getState(receipt.vehicleId, 3_000);
@@ -209,6 +213,35 @@ function useCommandModel(onClose?: () => void) {
         m.showControlState(frame);
         return frame;
       };
+      if (remote.kind === 'charge' && 'health' in remote && !onClose) {
+        // Acceptance of the dedicated health endpoint is not a vehicle acknowledgement.
+        // Keep the readback independent of the next foreground command.
+        const controller = operation.current!;
+        healthOperation.current = controller;
+        operation.current = null;
+        setPendingHealth(remote.health);
+        setCommand(null);
+        setStep(null);
+        try {
+          const result = await waitForControlFeedback(signal, readReceipt, async pollSignal => {
+            const frame = await readFeedbackState(pollSignal);
+            return frame && matchesReportedCommand(remote, receipt.before, frame, receipt.sentAt) ? 'observed' : 'pending';
+          });
+          if (signal.aborted || !sameVehicle() || result === 'cancelled') return;
+          if (result === 'confirmed') m.showConfirmedControl(remote, receipt.before, receipt.sentAt);
+          const action = remote.health ? '开启' : '关闭';
+          m.setToast(result === 'confirmed' || result === 'observed' ? '健康充电已' + action :
+            result === 'failed' ? '车辆未能' + action + '健康充电' : '健康充电指令已发送，尚未确认，请刷新车况核对');
+        } finally {
+          if (healthOperation.current === controller) {
+            healthOperation.current = null;
+            setPendingHealth(null);
+          }
+        }
+        return;
+      }
+      setStep('accepted');
+      after(650, () => setStep(current => current === 'accepted' ? 'waiting' : current));
       if (remote.kind === 'lock') {
         const controller = operation.current!;
         lockOperation.current = controller;
@@ -514,7 +547,7 @@ function useCommandModel(onClose?: () => void) {
     }
   }
 
-  return { ask, askSettings, reason, command, step, send, close, check, checking, pin, setPin, message, partIndex, lockPending,
+  return { ask, askSettings, reason, command, step, send, close, check, checking, pin, setPin, message, partIndex, lockPending, pendingHealth,
     useSaved, useBiometrics, showPassword: () => { setManual(true); setAuthNote(''); }, authNote, verifying,
     loadingAuth: authLoading || !command?.shortcut && mode === 'verify' && savedBioPin && biometrics.isLoading,
     confirmDisabled: authLoading || verifying || !useSaved && !validOperationPin(pin),
