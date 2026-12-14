@@ -1,8 +1,11 @@
-"""Render GitHub's designated latest public release into the two marked HTML blocks."""
+"""Mirror the latest public release and link the verified packages from Pages."""
 
+import hashlib
 import json
 import re
+import subprocess
 import sys
+import tempfile
 from html import escape
 from pathlib import Path
 from textwrap import indent
@@ -24,11 +27,60 @@ def package_assets(release, extension):
     for asset in release["assets"]:
         name = asset["name"]
         if (asset["state"] == "uploaded" and asset["size"] > 0
+                and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._+-]*", name)
                 and name.lower().endswith("." + extension.lower())
                 and asset["browser_download_url"] == prefix + quote(name, safe="")):
             files.append(asset)
     current = [asset for asset in files if not re.search(r"-build\d+\b", asset["name"], re.I)]
     return current or files
+
+
+def select_packages(release):
+    packages = {}
+    for platform, _, extension in PLATFORMS:
+        files = package_assets(release, extension)
+        if len(files) != 1:
+            raise ValueError(f"Expected one current {extension}, found {len(files)}. Keeping the previous release.")
+        asset = files[0]
+        if not re.fullmatch(r"sha256:[0-9a-f]{64}", asset.get("digest") or ""):
+            raise ValueError(f"Missing SHA-256 for {asset['name']}")
+        packages[platform] = asset
+    return packages
+
+
+def verified(path, asset):
+    if not path.is_file() or path.stat().st_size != asset["size"]:
+        return False
+    digest = hashlib.sha256()
+    with path.open("rb") as package:
+        for chunk in iter(lambda: package.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return "sha256:" + digest.hexdigest() == asset["digest"]
+
+
+def mirror_packages(packages, directory):
+    directory.mkdir(exist_ok=True)
+    current = {asset["name"] for asset in packages.values()}
+    # Keep the working copy intact until every new or replaced asset verifies.
+    with tempfile.TemporaryDirectory(dir=directory) as staging:
+        for asset in packages.values():
+            name = asset["name"]
+            if verified(directory / name, asset):
+                continue
+            pending = Path(staging) / name
+            subprocess.run([
+                "curl", "--fail", "--silent", "--show-error", "--location",
+                "--proto", "=https", "--retry", "3", "--max-time", "120",
+                "--output", str(pending), asset["browser_download_url"],
+            ], check=True)
+            if not verified(pending, asset):
+                raise ValueError(f"Size or SHA-256 mismatch for {name}")
+        for pending in Path(staging).iterdir():
+            pending.replace(directory / pending.name)
+    extensions = {"." + ext.lower() for _, _, ext in PLATFORMS}
+    for path in directory.iterdir():
+        if path.is_file() and path.suffix.lower() in extensions and path.name not in current:
+            path.unlink()
 
 
 def system_requirements(body, platform):
@@ -41,15 +93,12 @@ def system_requirements(body, platform):
     return ""
 
 
-def platform_card(release, platform, title, extension, label, release_url):
-    files = package_assets(release, extension)
-    asset = files[0] if len(files) == 1 else None
+def platform_card(release, platform, title, extension, label, asset):
     details = [label]
     minimum = system_requirements(release["body"], platform)
     if minimum:
         details.append(minimum)
-    if asset:
-        details.append(f"{asset['size'] / 1048576:.1f} MiB")
+    details.append(f"{asset['size'] / 1048576:.1f} MiB")
     title_id = "platform-title" if platform == "android" else platform + "-title"
     lines = [
         f'<article class="platform-panel" id="download-{platform}" aria-labelledby="{title_id}">',
@@ -57,9 +106,9 @@ def platform_card(release, platform, title, extension, label, release_url):
         f'<div><h3 id="{title_id}">{title}</h3><p>{escape(" · ".join(details))}</p></div></div>',
     ]
     # These versions have a documented additional OS requirement for the small widget.
-    if asset and platform == "ios" and release["tag_name"] in {"v0.1.0", "v0.1.1"}:
+    if platform == "ios" and release["tag_name"] in {"v0.1.0", "v0.1.1"}:
         lines.append('  <p class="requirements">小号桌面小组件的交互按钮需要 iOS / iPadOS 17.0 或以上。</p>')
-    unsigned = asset and re.search(r"[-_.]unsigned[-_.]", asset["name"], re.I)
+    unsigned = re.search(r"[-_.]unsigned[-_.]", asset["name"], re.I)
     description = ""
     if unsigned:
         testing = {"v0.1.0": "尚未进行真机安装测试。",
@@ -67,16 +116,14 @@ def platform_card(release, platform, title, extension, label, release_url):
                        release["tag_name"], "请核对本版发布说明中的安装要求。")
         lines.append(f'  <p class="signing-note" id="{platform}-signing">此 {extension} 未签名，真机安装前需自行签名。{testing}</p>')
         description = f' aria-describedby="{platform}-signing"'
-    if asset:
-        target = asset["browser_download_url"]
-        action = f'下载未签名 {extension}' if unsigned else f'免费下载 {extension}'
-    else:
-        target = release_url
-        action = f'前往发布页选择 {extension}' if files else f'本版暂无 {extension} · 查看发布说明'
+    # A replacement build may reuse both the tag and the filename.
+    revision = asset["digest"].split(":")[1][:16]
+    target = f"./downloads/{quote(asset['name'], safe='')}?v={revision}"
+    action = f'下载未签名 {extension}' if unsigned else f'免费下载 {extension}'
     button_id = ' id="platform-link"' if platform == "android" else ""
-    lines.append(f'  <a class="button primary"{button_id}{description} href="{escape(target)}">'
+    lines.append(f'  <a class="button primary"{button_id}{description} download href="{escape(target)}">'
                  f'<svg class="icon" aria-hidden="true"><use href="#i-download"/></svg>{action}</a>')
-    if platform == "ios" and files:
+    if platform == "ios":
         lines.append('  <div class="ios-install-help">')
         lines.append('    <p>iPhone 和 iPad 需要侧载安装 IPA。如果设备上已安装巨魔商店（TrollStore），可用它打开下载的 IPA。也可以按下方教程使用 SideStore 侧载。</p>')
         if "Keep App Extensions" in release["body"]:
@@ -104,14 +151,14 @@ def replace_block(page, name, content):
     return page
 
 
-def render(page, release):
+def render(page, release, packages):
     tag = release["tag_name"]
     if not tag or release["draft"] or release["prerelease"]:
         raise ValueError("Expected the published release marked latest on GitHub")
     release_url = f"{REPO}/releases/tag/{quote(tag, safe='')}"
     label = f"{tag} 正式版"
     version = f'<a class="version" href="{release_url}">{escape(label)} · 版本说明</a>'
-    cards = [platform_card(release, *platform, label, release_url) for platform in PLATFORMS]
+    cards = [platform_card(release, *platform, label, packages[platform[0]]) for platform in PLATFORMS]
     mirror = re.search(r"https://pan\.quark\.cn/s/[a-zA-Z0-9_-]+\b", release["body"] or "")
     mirror_url = mirror[0] if mirror else QUARK
     cards.append(f'<a class="button secondary mirror-download" href="{mirror_url}">'
@@ -124,7 +171,9 @@ if __name__ == "__main__":
     source = path.read_text(encoding="utf-8")
     release = json.load(sys.stdin)
     release["body"] = release.get("body") or ""
-    rendered = render(source, release)
+    packages = select_packages(release)
+    rendered = render(source, release, packages)
+    mirror_packages(packages, Path("downloads"))
     if rendered != source:
         path.write_text(rendered, encoding="utf-8")
     print("Latest release:", release["tag_name"])
