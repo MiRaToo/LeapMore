@@ -211,18 +211,30 @@ try {
   await b.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
   await until('document.querySelector(".uc-dial").ariaValueNow === "100"');
   await b.click('dialog[open] [aria-label=关闭]');
+  const batteryLayout = () => b.run(`['.charging-status','.uc-soc','.uc-range','.uc-temperature'].map(selector=>{
+    const el = document.querySelector(selector);
+    return [el.offsetLeft, el.offsetTop, el.offsetHeight, el.offsetWidth];
+  })`);
   async function plug(state) {
     await b.click('[aria-label=模拟插枪状态]');
     await click(state, 'dialog[open] .charge-option');
-    await until('document.querySelector(".charging-status .uc-status")?.textContent === ' + JSON.stringify(state));
+    await until('!document.querySelector("dialog[open]") && document.querySelector(".charging-status")?.dataset.live === ' + JSON.stringify(String(state === '充电中')));
+    if (state !== '充电中') await checkIdle();
+  }
+  async function checkIdle() {
+    assert.deepEqual(await batteryLayout(), chargingLayout, '缺少充电数据时，电池卡和保留读数的位置与尺寸不变');
+    assert.deepEqual(await b.run('Array.from(document.querySelectorAll(".uc-metrics dt"), item => item.textContent)'), ['电池最低温']);
+    assert.doesNotMatch(await b.run('document.querySelector(".charging-status").innerText'), /上次充电|本次充入|充电时长|更新/);
   }
   await plug('充电中');
+  const chargingLayout = await batteryLayout();
+  assert.ok(chargingLayout[0][2] >= 235);
   assert.ok(await b.run('!!document.querySelector(".charging-status[data-live=true] .uc-wave-front")'));
-  const delivered = await b.run('document.querySelector(".uc-metrics div:last-child dd")?.textContent');
+  assert.match(await b.run('document.querySelector(".uc-metrics").innerText'), /本次充入/);
   await click('结束充电');
   await click('确认发送');
-  await until('!document.querySelector("dialog[open]") && document.querySelector(".uc-status")?.textContent === "充电已停止"');
-  assert.equal(await b.run('document.querySelector(".uc-metrics div:last-child dd")?.textContent'), delivered);
+  await until('!document.querySelector("dialog[open]") && document.querySelector(".charging-status")?.dataset.live === "false"');
+  await checkIdle();
   await click('解锁充电枪');
   await click('确认发送');
   await until('!document.querySelector("dialog[open]") && document.querySelector(".charge-status-action:disabled")?.textContent === "充电枪已解锁"');
@@ -256,9 +268,9 @@ try {
   await click('返回车辆位置');
   await click('驻车照片');
   await until('document.querySelector(".parking-view img")?.naturalWidth > 0');
-  await click('放大', '.parking-heading button');
+  await b.click('.parking-heading [aria-label=放大]'); await wait(160);
   assert.ok(await b.run('document.querySelector(".parking-view").scrollLeft > 0'));
-  await click('还原', '.parking-heading button');
+  await b.click('.parking-heading [aria-label=还原]'); await wait(160);
   assert.equal(await b.run('document.querySelectorAll(".parking-photo-sheet input[type=file]").length'), 0);
   for (const [width, height] of [[1600, 600], [600, 600], [600, 1200]]) {
     await b.run(`(() => {
@@ -313,19 +325,35 @@ try {
   await until('document.querySelector(".paint-channel input[aria-label=饱和度]")?.value === "0"');
   await click('完成', '.appearance-sheet button');
   await click('夜间', '[aria-label=背景] button');
+  assert.equal(await b.run('document.querySelector("[aria-label=首页悬浮按钮]")'), null);
+  await route('mine', 'a[href="#/mine/appearance"]');
+  assert.match(await b.run(`document.querySelector('a[href="#/mine/appearance"]').innerText`), /应用外观/);
+  await route('mine/appearance', '[aria-label=首页悬浮按钮]');
+  assert.equal(await b.run('document.querySelector("[aria-label=首页悬浮按钮] button:first-child[aria-pressed=true]")?.textContent'), '仅图标');
+  await click('图标与文字');
   await click('仅图标');
   await b.reload();
   await route('home', '.vehicle-surfaces[data-icons] .home-entries');
   await until('document.querySelector(".vehicle-surfaces[data-night-sky]") && document.querySelector("meta[name=theme-color]").content === "#0d1728"');
   assert.equal(await b.run('getComputedStyle(document.querySelector(".energy-val")).color'), 'rgb(237, 243, 248)');
-  const buttons = await b.run(`[...document.querySelectorAll('.tile-actions button')].map(button =>
-    [button.ariaLabel, getComputedStyle(button.querySelector('span')).fontSize, button.clientWidth])`);
-  assert.equal(buttons.length, 4);
-  assert.ok(buttons.every(([label, size, width]) => label && size === '0px' && width >= 44));
+  assert.equal(await b.run('document.querySelector(".home-caption")'), null);
+  for (const size of [44, 48]) {
+    await b.run(`document.querySelector('.home').style.setProperty('--tap-size', '${size}px')`);
+    const buttons = await b.run(`[...document.querySelectorAll('.tile-actions button')].map(button => {
+      const face = button.querySelector('span');
+      const style = getComputedStyle(face);
+      return !!button.ariaLabel && style.fontSize === '0px' && style.borderRadius === '50%' &&
+        face.clientWidth === ${size} && face.clientWidth === face.clientHeight;
+    })`);
+    assert.deepEqual(buttons, [true, true, true, true]);
+  }
+  await b.run("document.querySelector('.home').style.removeProperty('--tap-size')");
   await route('appearance', '.appearance-sheet');
   await b.click('.swatches [aria-label=冰川蓝]');
   await click('跟随主题', '[aria-label=背景] button');
+  await route('mine/appearance', '[aria-label=首页悬浮按钮]');
   await click('图标与文字');
+  await route('home', '.vehicle-surfaces:not([data-icons]) .home-entries');
   await route('vehicle-manage/energy', '.vehicle-energy-page');
   const efficiency = () => b.run('Number(document.querySelector("[aria-label=交流充电效率]").value)');
   const old = await efficiency();
@@ -422,7 +450,7 @@ try {
       assert.ok(await b.run(`(() => {
         const bar = document.querySelector('.tabbar').getBoundingClientRect();
         const labels = [...document.querySelectorAll('.home-entries .entry-title')];
-        return labels.length === 4 && labels.every(n => n.getBoundingClientRect().bottom < bar.top);
+        return labels.length === 3 && labels.every(n => n.getBoundingClientRect().bottom < bar.top);
       })()`), width + ' × ' + height + ' 车辆工具不应被底栏遮住');
     }
     await route('energy', '.drive-grid');
@@ -432,6 +460,8 @@ try {
     for (const [view, label] of [['cards', '卡片'], ['thumbnail', '缩略图'], ['simple', '列表']]) {
       await b.click('[aria-label=充电显示] [aria-label=' + label + ']');
       await until('!!document.querySelector(".record-rows[data-view=' + view + '] .charge-estimate")');
+      if (view === 'cards') assert.deepEqual(await b.run('Array.from(document.querySelector(".charge-legend").children, item => item.dataset.series)'),
+        ['bolt', 'battery', 'thermometer']);
       assert.ok(await b.run(`(() => {
         const sameSize = (amount, fee) => amount?.checkVisibility() && fee?.checkVisibility() &&
           parseFloat(getComputedStyle(amount).fontSize) > 0 && getComputedStyle(amount).fontSize === getComputedStyle(fee).fontSize;

@@ -1,4 +1,4 @@
-import { createContext, useContext, useLayoutEffect, useRef } from 'react';
+import { createContext, useContext, useLayoutEffect, useRef, type RefObject } from 'react';
 
 export const MotionRefresh = createContext(0);
 const pending = new WeakMap<Element, () => void>();
@@ -31,6 +31,29 @@ export function whenVisible(node: Element, play: () => Animation[]) {
 }
 
 const ease = 'cubic-bezier(.23,1,.32,1)';
+// The statistics page stays mounted between tab visits. Animate its first
+// viewport once, independently of subsequent data, edits or refreshes.
+export function useCardEntrance(page: RefObject<HTMLElement | null>, mileage: boolean) {
+  useLayoutEffect(() => {
+    const root = page.current;
+    if (!root || !mileage || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const visible: { card: HTMLElement; delay: number }[] = [];
+    const rowDelays = new Map<number, number>();
+    for (const card of root.querySelectorAll<HTMLElement>('.energy-card:not(.editing) > .card')) {
+      const { top, bottom } = card.getBoundingClientRect();
+      if (bottom <= 0 || top >= innerHeight) continue;
+      const delay = rowDelays.get(top) ?? Math.min(90, rowDelays.size * 30);
+      rowDelays.set(top, delay);
+      visible.push({ card, delay });
+    }
+    const animations = visible.map(({ card, delay }) => card.animate([
+      { opacity: 0, transform: 'translateY(8px)' },
+      { opacity: 1, transform: 'translateY(0)' },
+    ], { duration: 200, delay, easing: ease, fill: 'backwards' }));
+    return () => animations.forEach(animation => animation.cancel());
+  }, [page, mileage]);
+}
+
 function draw(root: Element) {
   const animations: Animation[] = [];
   function marks(selector: string) {

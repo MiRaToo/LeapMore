@@ -168,6 +168,11 @@ try {
   await wait(280);
   assert.equal(await b.run('location.hash'), '#/mine/privacy');
   assert.equal(await b.run('document.querySelector(".settings-title").textContent'), '隐私与免责声明');
+  const privacy = await b.run('document.querySelector(".privacy-page").innerText');
+  assert.match(privacy, /自愿使用.*车辆实际状态/);
+  assert.match(privacy, /开发者不承担责任.*未核实车况.*相应责任/);
+  assert.match(privacy, /隐私说明[\s\S]+保存在本机/);
+  assert.doesNotMatch(privacy, /OpenStreetMap|在法律允许的范围内|无过错时|诊断导出|地图与地址/);
   await b.click('.settings-back [data-page-back]'); await wait(230);
   await clickLabel('演示情景'); await wait(280);
   const handleY = await b.run(`(() => { const r = document.querySelector('.sheet-swipe-handle').getBoundingClientRect(); return r.top + r.height / 2; })()`);
@@ -469,15 +474,31 @@ try {
   await b.click('.record-face-switch'); await wait(260);
   assert.ok(await b.run("!!document.querySelector('.record-face:not([hidden]) .trip-info') && !!document.querySelector('.record-face[hidden] .sample-card')"));
   assert.ok(await b.run("document.querySelector('.trip-info').lastElementChild.matches('.trip-metrics-handle') && !document.querySelector('.trip-metrics-handle svg')"));
-  const checkBatteryFooter = async () => {
+  assert.ok(await b.run(`(() => {
+    const [from, to] = document.querySelectorAll('.trip-leg');
+    const label = from.querySelector('strong');
+    const old = label.textContent;
+    label.textContent = '上海市浦东新区世纪公园停车场地下二层南侧电梯厅附近的慢充车位';
+    const line = getComputedStyle(from, '::before');
+    const center = leg => {
+      const dot = leg.querySelector('.leg-dot').getBoundingClientRect();
+      return dot.top + dot.height / 2;
+    };
+    const rect = from.getBoundingClientRect();
+    const aligned = rect.height >= 40 && Math.abs(rect.top + parseFloat(line.top) - center(from)) < 1 &&
+      Math.abs(rect.bottom - parseFloat(line.bottom) - center(to)) < 1;
+    label.textContent = old;
+    return aligned;
+  })()`), '地址折行后，两端圆点仍与虚线对齐');
+  const checkMetricsHandle = async () => {
     await until(`(() => {
-      const footer = document.querySelector('.trip-info > .trip-metrics-extra + .detail-source');
-      if (!footer?.nextElementSibling?.matches('.trip-metrics-handle') || !/电量 .*% → .*%/.test(footer.textContent)) return false;
+      const footer = document.querySelector('.trip-info > .trip-metrics-extra + .trip-metrics-handle');
+      if (!footer || document.querySelector('.trip-info .detail-source')) return false;
       const last = [...document.querySelectorAll('.trip-info > dl, .trip-info .trip-metrics-row[aria-hidden=false]')].at(-1);
       return last.getBoundingClientRect().bottom <= footer.getBoundingClientRect().top + 1;
     })()`);
   };
-  await checkBatteryFooter();
+  await checkMetricsHandle();
   const handle = await b.run(`(() => {
     const button = document.querySelector('.trip-metrics-handle');
     button.scrollIntoView({block:'center'});
@@ -488,12 +509,12 @@ try {
   assert.equal(await b.run("document.querySelector('.trip-metrics-handle').getAttribute('aria-expanded')"),'true');
   const rows = () => b.run("Number(document.querySelector('.trip-metrics-extra').dataset.rows)");
   assert.equal(await rows(),1);
-  await checkBatteryFooter();
+  await checkMetricsHandle();
   assert.match(await b.run("document.querySelector('.trip-metrics-row[aria-hidden=false]').textContent"),/起始表显续航.*结束表显续航.*续航达成率/);
   assert.ok(await b.run("!!document.querySelector('.trip-info > dl ~ .trip-metrics-extra')"));
   await b.click('.trip-metrics-handle');
   assert.equal(await rows(),2);
-  await checkBatteryFooter();
+  await checkMetricsHandle();
   assert.match(await b.run("document.querySelector('.trip-metrics-row:last-child').textContent"),/最高速度.*零速时长/);
   await b.click('[aria-label=地图设置]');
   assert.equal(await b.run("document.querySelector('.amap-tools-panel input[type=range]')"),null);
@@ -695,10 +716,10 @@ try {
   const defaultOption = () => b.run(`[...document.querySelectorAll('.source-opt')].filter(b => b.querySelector('.pill')?.textContent === '默认')
     .map(b => [b.querySelector('b').textContent, b.getAttribute('aria-pressed')])`);
   assert.deepEqual(await defaultOption(), [['关闭记录', 'false']]);
-  await b.run(`[...document.querySelectorAll('.source-opt')].find(b => b.querySelector('b').textContent === '手机记录').click()`);
+  await b.run(`[...document.querySelectorAll('.source-opt')].find(b => b.querySelector('b').textContent === 'App 后台记录').click()`);
   await b.reload();
   assert.deepEqual(await defaultOption(), [['关闭记录', 'false']]);
-  assert.equal(await b.run("document.querySelector('.source-opt[aria-pressed=true] b').textContent"), '手机记录');
+  assert.equal(await b.run("document.querySelector('.source-opt[aria-pressed=true] b').textContent"), 'App 后台记录');
   assert.deepEqual(b.errors, []);
   await b.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 420, deviceScaleFactor: 1, mobile: true });
   await route('/records?tab=charges');

@@ -11,7 +11,6 @@ import { App } from '@capacitor/app';
 import { Capacitor } from '@capacitor/core';
 import { clearCloud3DCache, cloud3DCacheBytes } from '../../data/cloud/modelCache';
 import { useModelContext, useVehicleRefreshing } from '../context';
-import { disclaimer } from '../account/pages';
 import { clearAmapAddressCache } from '../vehicle/amapServices';
 import { AmapKeyForm, useAmapKey } from '../vehicle/AmapKey';
 import { biometricsAvailable, secureGet, secureRemove, secureSet } from '../../platform/secure';
@@ -26,6 +25,7 @@ import { Icon } from '../../ui/Icon';
 import { ChildPageLink, useSavedPageView } from '../../ui/pageNavigation';
 import { defaultStateIdentity, stateIdentityLabels, type StateIdentity } from '../../data/cloud/stateIdentity';
 import { Diagnostics } from './Diagnostics';
+import { useHomeTileButtons } from '../appearance/VehicleModel';
 import { AccountProfile } from './AccountProfile';
 
 const appIcons = [
@@ -75,6 +75,7 @@ export function AppAppearance({ androidGlass, setAndroidGlass }: {
   androidGlass: boolean; setAndroidGlass: (enabled: boolean) => void;
 }) {
   const { theme, setTheme, themeAccent, setThemeAccent, colorScheme } = useModelContext();
+  const { iconsOnly, setIconsOnly } = useHomeTileButtons();
   return <SettingsPage title="应用外观" className="theme-page">
     <Section title="界面模式" className="app-theme-modes">
       <div role="group" aria-label="主题" className="theme-modes">
@@ -95,8 +96,11 @@ export function AppAppearance({ androidGlass, setAndroidGlass }: {
     {Capacitor.getPlatform() === 'android' && <Section title="底部导航" className="android-nav-style">
       <Seg label="底栏样式" options={[[0, '轻量'], [1, '液态玻璃']]} current={androidGlass ? 1 : 0}
         choose={value => setAndroidGlass(value === 1)} />
-      <p className="tiny muted">{androidGlass ? '实时折射底栏边缘的背景。滑动卡顿时可切换为轻量。' : '保留跟手滑动，关闭背景模糊和折射，减少卡顿。'}</p>
     </Section>}
+    <Section title="首页悬浮按钮">
+      <Seg label="首页悬浮按钮" options={[['icon', '仅图标'], ['label', '图标与文字']]}
+        current={iconsOnly ? 'icon' : 'label'} choose={style => setIconsOnly(style === 'icon')} />
+    </Section>
     <AppIconSettings />
   </SettingsPage>;
 }
@@ -165,7 +169,7 @@ export function Mine({ showBack = true }: { showBack?: boolean }) {
       </> : <Row list icon="key" title="车辆授权" to="/vehicle-access" keepOrigin />}
     </Section>
     <Section title="应用设置">
-      <Row list icon="sun" title="外观" right={themeModes[m.theme]} to="/mine/appearance" keepOrigin />
+      <Row list icon="sun" title="应用外观" right={themeModes[m.theme]} to="/mine/appearance" keepOrigin />
       <Row list icon="spark" title="实验功能" to="/mine/experiments" keepOrigin />
       <Row list icon="layout" title={Capacitor.getPlatform() === 'ios' ? '桌面卡片与控制中心' : '桌面卡片与快捷方式'} to="/widgets?from=mine" keepOrigin />
       {Capacitor.getPlatform() === 'ios' && <Row list icon="layout" title="控制中心" to="/quick-controls" keepOrigin />}
@@ -190,11 +194,12 @@ export function Mine({ showBack = true }: { showBack?: boolean }) {
 
 export function PrivacyPage() {
   return <SettingsPage title="隐私与免责声明" className="privacy-page">
-    <Section title="使用与风险"><p>{disclaimer}</p></Section>
-    <Section title="本地记录"><p>系统版本将授权凭据保存在平台安全存储。退出登录后，本机记录与设置会保留。</p></Section>
-    <Section title="地图与地址"><p>显示位置或轨迹时，地图服务会收到对应区域。系统地图使用 Apple 地图，高德地图使用高德服务，瓦片加载失败时可能使用 OpenStreetMap。搜索时会向所选服务发送关键词和附近坐标。配置高德 Key 后，查询停车地天气也会使用高德服务。</p></Section>
-    <Section title="诊断导出"><p>脱敏 CSV 只包含日期与记录摘要。分享前请检查文件内容。</p>
-      <Row list icon="file" title="查看诊断与导出" to="/states" keepOrigin /></Section>
+    <Section title="免责声明">
+      <p>你自愿使用 LeapMore，请以车辆实际状态为准。因应用或第三方服务异常造成的损失，开发者不承担责任。因误操作或未核实车况造成的损失，由你承担相应责任。</p>
+    </Section>
+    <Section title="隐私说明">
+      <p>应用经你授权读取车况，行程和充电记录保存在本机。使用位置服务时，相关服务商会收到必要的位置或查询信息。</p>
+    </Section>
   </SettingsPage>;
 }
 
@@ -211,6 +216,12 @@ export function OperationPin() {
   return <><SettingsHeader title="车辆操作密码" back="/vehicle-manage" parent="车辆管理" /><div className="page no-nav settings-detail operation-page"><Hint>登录零跑账号并选择车辆后可设置。</Hint></div></>;
 }
 
+function PinStatus({ status }: { status: string }) {
+  const { name } = useModelContext();
+  return <div className="pin-status"><span><Icon name="shield" size={24} /></span>
+    <div><strong>{name}</strong><small>{status}</small></div></div>;
+}
+
 function CloudOperationPin({ scope }: { scope: string }) {
   const qc = useQueryClient();
   const auth = useQuery({ queryKey: operationAuthKey(scope), queryFn: () => operationAuth(scope), staleTime: Infinity });
@@ -218,9 +229,9 @@ function CloudOperationPin({ scope }: { scope: string }) {
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState('');
   const options = [
-    ['reuse', '直接确认', '首次验证后保存密码，之后每次点「确认发送」即可。'],
-    ['verify', '每次验证', biometric.data ? '可用操作密码或系统指纹、面容验证。' : '使用零跑操作密码验证。'],
-    ['instant', '发送前不确认', '保存密码后，点控车按钮即发送指令，容易误触。'],
+    ['reuse', '点击验证', '保存后，点「确认发送」即可。'],
+    ['verify', '密码或者指纹面容验证', biometric.data ? '优先指纹或面容，失败后输入密码。' : '输入操作密码后发送。'],
+    ['instant', '不二次确认', '保存后点按即发送，容易误触。'],
   ] as const;
   async function update(mode?: OperationMode) {
     setBusy(true);
@@ -236,12 +247,15 @@ function CloudOperationPin({ scope }: { scope: string }) {
     } finally { setBusy(false); }
   }
   return <><SettingsHeader title="车辆操作密码" back="/vehicle-manage" parent="车辆管理" /><div className="page no-nav settings-detail operation-page">
+    <PinStatus status={auth.isLoading ? '读取中…' : auth.isError ? '无法读取本机密码状态' : auth.data?.mode === 'verify' && auth.data.biometric && biometric.data ? '已启用指纹或面容验证' :
+      auth.data?.saved || auth.data?.biometric ? '操作密码已加密保存' : '本机未保存操作密码'} />
     <Section title="发送前验证">
       {options.map(([mode, title, detail]) => <button type="button" className={'source-opt' + (auth.data?.mode === mode ? ' on' : '')} key={mode}
         aria-pressed={auth.data?.mode === mode} disabled={busy || auth.isLoading}
-        onClick={() => void update(mode)}><span className="radio" /><span className="so-body"><b>{title}</b>
-          <small className={mode === 'instant' ? 'operation-warning' : undefined}>{detail}</small></span></button>)}
-      {(auth.data?.saved || auth.data?.biometric) && <button className="btn ghost sm" disabled={busy} onClick={() => void update()}>移除本机密码</button>}
+        onClick={() => void update(mode)}><Icon name={mode === 'instant' ? 'bolt' : mode === 'verify' ? (biometric.data ? 'fingerprint' : 'key') : 'check'} size={21} />
+          <span className="so-body"><b>{title}</b><small className={mode === 'instant' ? 'operation-warning' : undefined}>{detail}</small></span>
+          <span className="radio" /></button>)}
+      {(auth.data?.saved || auth.data?.biometric) && <button className="btn ghost sm forget-pin" disabled={busy} onClick={() => void update()}>移除本机密码</button>}
       {note && <p role="status" className="tiny muted">{note}</p>}
     </Section>
   </div></>;
@@ -267,13 +281,18 @@ function DemoOperationPin() {
       setNote('操作密码已保存。');
     } catch { setNote('操作密码无法安全保存。'); }
   }
-  return <><SettingsHeader title="车辆操作密码" back="/vehicle-manage" parent="车辆管理" /><div className="page no-nav settings-detail operation-page"><Section title={saved ? '已加密保存 · 4 位' : '未设置'}>
-    <div className="field"><input type="password" inputMode="numeric" maxLength={4} value={pin} onChange={e => setPin(e.target.value)} placeholder="设置 4 位操作密码" aria-label="设置操作密码" /></div>
-    <div className="field"><input type="password" inputMode="numeric" maxLength={4} value={again} onChange={e => setAgain(e.target.value)} placeholder="再次输入密码" aria-label="确认操作密码" /></div>
-    <button className="btn accent" onClick={() => void save()}>{saved ? '更新操作密码' : '保存操作密码'}</button>
+  return <SettingsPage title="车辆操作密码" back="/vehicle-manage" parent="车辆管理" className="operation-page">
+    <PinStatus status={saved ? '操作密码已加密保存' : '尚未设置操作密码'} />
+    <form className="pin-form" onSubmit={e => { e.preventDefault(); void save(); }}>
+      <label>新密码<input type="password" inputMode="numeric" autoComplete="new-password" maxLength={4} value={pin}
+        onChange={e => setPin(e.target.value.replace(/\D/g, ''))} placeholder="4 位数字" aria-label="设置操作密码" /></label>
+      <label>确认密码<input type="password" inputMode="numeric" autoComplete="new-password" maxLength={4} value={again}
+        onChange={e => setAgain(e.target.value.replace(/\D/g, ''))} placeholder="再次输入" aria-label="确认操作密码" /></label>
+      <button className="btn accent" disabled={pin.length !== 4 || again.length !== 4}>{saved ? '更新操作密码' : '保存操作密码'}</button>
+    </form>
     <p className="tiny muted">密码校验值仅存本机。模拟指令确认后直接发送。</p><p role="status">{note}</p>
-    <button className="btn ghost" onClick={() => navigate('/vehicle-manage')}>完成</button>
-  </Section></div></>;
+    {saved && <button className="btn ghost" onClick={() => navigate('/vehicle-manage')}>完成</button>}
+  </SettingsPage>;
 }
 
 const backgroundBrands = {
@@ -314,13 +333,13 @@ function IOSBackgroundGuide() {
   const m = useModelContext();
   return <><AppBar title="后台记录设置" back="/records-source" returnToOrigin /><div className="page no-nav">
     <Section title="iPhone 记录方式">
-      {supportsManualTrips() ? <><p>选择「手机记录」或「手机记录 + HA 同步」会向 iOS 申请后台记录。运行时间由系统决定。中断前的采样会保存在本机，可在数据源、行程或充电页点「继续记录」。</p>
+      {supportsManualTrips() ? <><p>选择「App 后台记录」或「App 后台记录 + HA 同步」会向 iOS 申请后台记录。运行时间由系统决定。中断前的采样会保存在本机，可在数据源、行程或充电页点「继续记录」。</p>
         <p>后台记录运行时，可在锁定屏幕查看进度，或长按灵动岛展开。停车等候下一次行程或充电时，实时活动也可能继续显示。点「结束记录」会同时停止手机后台采样。</p>
         <Row icon="route" title="前往行程记录" to="/records?tab=trips" /></> : <><p>打开 LeapMore 并保持在前台时，手机可以采集车辆上报。锁屏或切换 App 后，iOS 可能挂起采样。</p>
       <p className="small muted">iOS 没有为车况轮询提供永久常驻开关。</p></>}
     </Section>
     <Section title="锁屏期间持续记录">
-      <p>在持续运行的 Home Assistant 中配置零跑车辆集成，并启用历史记录。然后在 LeapMore 连接 Home Assistant，在「记录与数据源」选择「HA 同步」或「手机记录 + HA 同步」。</p>
+      <p>在持续运行的 Home Assistant 中配置零跑车辆集成，并启用历史记录。然后在 LeapMore 连接 Home Assistant，在「记录与数据源」选择「HA 同步」或「App 后台记录 + HA 同步」。</p>
       <Row icon="server" title={m.ha.connected && !m.ha.expired ? '管理 Home Assistant 连接' : '连接 Home Assistant'} to="/ha" keepOrigin />
       <Row icon="route" title="选择记录数据源" to="/records-source" keepOrigin />
     </Section>
@@ -346,7 +365,7 @@ function BackgroundRecorderGuide() {
     catch { setNote('请在系统设置中打开 LeapMore 的权限页。'); }
   }
   return <><AppBar title="后台常驻设置" back="/records-source" returnToOrigin sub={status ? `${status.brand} · Android ${status.release}` : undefined} /><div className="page no-nav">
-    <Hint>手机记录通过零跑云查询车辆车况。轨迹使用车辆上报的位置，需要车辆定位授权。</Hint>
+    <Hint>App 后台记录通过零跑云查询车辆车况。轨迹使用车辆上报的位置，需要车辆定位授权。</Hint>
     {supported && <>
       <Section className="background-check" title="后台检查">
         <div className="background-lock-note"><Icon name="lock" size={18} />
@@ -461,13 +480,12 @@ function StateIdentityChoice() {
 export function States() {
   const refreshing = useVehicleRefreshing();
   const m = useModelContext();
-  const [platform, setPlatform] = useState(Capacitor.getPlatform());
+  const [platform, setPlatform] = useState(Capacitor.getPlatform() + ' · ' + __LEAPMORE_VERSION__);
   const helpOpen = useSavedPageView()?.folds['diagnostic-help'] ?? !!(m.ha.error || m.expired || m.ha.expired);
   useEffect(() => { if (Capacitor.isNativePlatform()) void App.getInfo().then(info => setPlatform(Capacitor.getPlatform() + ' · ' + info.version)).catch(() => {}); }, []);
   return <><SettingsHeader title="故障诊断与导出" back={!m.mode || m.expired ? "/login" : !m.vehicle ? "/vehicles" : "/mine"}
-    parent={!m.mode || m.expired ? '登录' : !m.vehicle ? '车辆' : '我的'} /><div className="page no-nav settings-page diagnostics-page">
-    <p className="tiny muted">{platform}</p>
-    <Diagnostics key={JSON.stringify([m.profileScope, m.cloudKey])} />
+    parent={!m.mode || m.expired ? '登录' : !m.vehicle ? '车辆' : '我的'} /><div className="page no-nav settings-page settings-detail diagnostics-page">
+    <Diagnostics platform={platform} key={JSON.stringify([m.profileScope, m.cloudKey])} />
     <div className="card diagnostic-folds">
       <details className="diagnostic-fold" data-page-fold="diagnostic-help" open={helpOpen}>
         <summary>常见问题与处理<Icon name="chevrond" size={16} /></summary>

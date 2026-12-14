@@ -1,3 +1,12 @@
+.dm-pending {
+  display: inline-block;
+  width: 2em;
+  height: .58em;
+  vertical-align: .06em;
+  border-radius: .18em;
+  background: currentColor;
+  opacity: .09;
+}
 .dm-value {
   position: relative;
   display: inline-block;

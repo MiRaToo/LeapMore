@@ -25,7 +25,7 @@ export type Command = { kind: RemoteCommand['kind']; title: string; description?
   stillRequested?: () => boolean; remote?: RemoteCommand; apply?: () => void; onComplete?: () => void };
 type CabinOperation = Extract<RemoteCommand, { kind: 'climate' | 'seat' | 'cabinHeat' }>;
 export type CabinCommand = Command & { kind: CabinOperation['kind']; remote: CabinOperation };
-type Request = Command & { settings?: CabinCommand[]; shortcut?: boolean };
+type Request = Command & { settings?: CabinCommand[]; shortcut?: boolean; directVerification?: boolean };
 type Success = 'confirmed' | 'saved' | 'preheatSaved' | 'preparationSaved';
 const status = {
   sending: '正在发送', accepted: '云端已受理', waiting: '等待车辆确认',
@@ -157,6 +157,20 @@ function useCommandModel(onClose?: () => void) {
       staleTime: 0, retry: false, networkMode: 'always' }).catch(() => null);
     if (controller.signal.aborted || !sameVehicle()) return;
     if (next.stillRequested && !next.stillRequested()) { close(); return; }
+    // Only a deliberate in-app action can immediately request biometrics.
+    // Keep external links and automatic parking reminders on the review path.
+    const inApp = !onClose && !widgetLink && !(next.kind === 'sentry' && next.stillRequested);
+    if (inApp && prefs?.mode === 'verify') {
+      const request = { ...next, directVerification: true };
+      setCommand(request);
+      if (prefs.biometric && biometrics.data !== false) {
+        await authorizeSend(request, controller, 'biometrics', prefs.mode);
+      } else {
+        setManual(true);
+        operation.current = null;
+      }
+      return;
+    }
     setCommand(next);
     // Public widget URLs open a review sheet. Opening a URL alone is not a control-button tap.
     if (!onClose && !widgetLink && prefs?.saved && (prefs.mode === 'instant' || directTemperature && prefs.mode === 'reuse')) {
@@ -436,21 +450,26 @@ function useCommandModel(onClose?: () => void) {
       let password: string | null = pin;
       try {
         if (method !== 'password') {
-          password = next.shortcut ? await readSurfacePin('shortcut', scope) : await readOperationPin(scope, method);
+          password = next.shortcut ? await readSurfacePin('shortcut', scope) : await readOperationPin(scope, method, next.title);
         }
-      } catch {
-        if (!signal.aborted && method !== 'biometrics') setAuthNote('无法读取本机密码，请重新输入。');
+      } catch (error) {
+        if (signal.aborted || !sameVehicle()) return;
+        if (method === 'biometrics' && (error as { code?: string } | null)?.code === 'BIOMETRIC_CANCELLED') {
+          close();
+          return;
+        }
+        if (method !== 'biometrics') setAuthNote('无法读取本机密码，请重新输入。');
         password = null;
       }
       if (signal.aborted || !sameVehicle()) return;
       setVerifying(false);
       if (!password || !validOperationPin(password)) {
-        if (method === 'biometrics') setAuthNote('生物识别未通过，可使用操作密码。');
-        else setManual(true);
+        setManual(true);
         setStep(null);
         operation.current = null;
         return;
       }
+      if (next.stillRequested && !next.stillRequested()) { close(); return; }
       const blocked = reason(next.kind);
       if (blocked) { setMessage(blocked[0]); setStep('failed'); return; }
       if (method === 'biometrics') deadline = startDeadline();
@@ -549,7 +568,7 @@ function useCommandModel(onClose?: () => void) {
 
   return { ask, askSettings, reason, command, step, send, close, check, checking, pin, setPin, message, partIndex, lockPending, pendingHealth,
     useSaved, useBiometrics, showPassword: () => { setManual(true); setAuthNote(''); }, authNote, verifying,
-    loadingAuth: authLoading || !command?.shortcut && mode === 'verify' && savedBioPin && biometrics.isLoading,
+    loadingAuth: authLoading || !manual && !command?.shortcut && mode === 'verify' && savedBioPin && biometrics.isLoading,
     confirmDisabled: authLoading || verifying || !useSaved && !validOperationPin(pin),
     saveOnVerify: !command?.shortcut && (mode !== 'verify' && !savedPin || mode === 'verify' && !!biometrics.data && !savedBioPin) };
 }
@@ -560,6 +579,11 @@ export function CommandProvider({ children, onClose }: { children: ReactNode; on
   const model = useModelContext();
   const { command: c, step, send, close } = run;
   const verifyTemperature = c && temperatureOnly(c) && !model.simulated && !run.useSaved;
+  const passwordPrompt = c?.directVerification && !step && !run.verifying && !run.loadingAuth;
+  const pinInput = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (passwordPrompt) pinInput.current?.focus({ preventScroll: true });
+  }, [passwordPrompt]);
   return <Context.Provider value={run}>{children}{c && (step ?
     <Sheet title={c.title} className="cmd-sheet" decorated={false} state={step === 'saved' || step === 'preheatSaved' || step === 'preparationSaved' ? 'confirmed' : step} close={step === 'unconfirmed' || step === 'failed' ? close : undefined}>
       <div className="cmd-circle" aria-hidden="true"><span className="cmd-track" /><span className="cmd-spin" />
@@ -570,14 +594,16 @@ export function CommandProvider({ children, onClose }: { children: ReactNode; on
       {step === 'unconfirmed' || step === 'failed' ? <div className="confirm-btns"><button className="btn ghost" onClick={close}>关闭</button>
         {step === 'unconfirmed' && <button className="btn accent" onClick={() => void run.check()} disabled={run.checking}>{c.kind === 'preheat' || c.kind === 'prepareSchedule' ? '查询预约' : '查询车况'}</button>}</div> : null}
     </Sheet> :
-    <Sheet title={verifyTemperature ? '调温前验证身份' : '确认' + c.title + '？'} close={close} showClose className="confirm-sheet">
+    c.directVerification && !passwordPrompt ? null :
+    <Sheet title={verifyTemperature ? '调温前验证身份' : passwordPrompt ? c.title : '确认' + c.title + '？'}
+      close={close} showClose={!passwordPrompt} className={passwordPrompt ? 'command-auth-sheet' : 'confirm-sheet'}>
       {c.description && <p className="confirm-desc">{c.description}</p>}
       {!model.simulated && run.useBiometrics && <button type="button" className="link command-password-entry" disabled={run.verifying}
         onClick={run.showPassword}>输入密码</button>}
       {!model.simulated && <>
         {run.loadingAuth ? <p className="confirm-desc">读取本机控车设置…</p> :
           run.useBiometrics || run.useSaved ? null :
-            <><div className="field command-pin"><input type="password" inputMode="numeric" autoComplete="off"
+            <><div className="field command-pin"><input ref={pinInput} type="password" inputMode="numeric" autoComplete="off"
               maxLength={6} aria-label="零跑操作密码" placeholder="输入零跑操作密码" value={run.pin}
               onChange={e => run.setPin(e.target.value.replace(/\D/g, ''))} /></div>
               {run.saveOnVerify && <p className="confirm-desc">验证通过后加密保存到本机。</p>}</>}
@@ -588,7 +614,7 @@ export function CommandProvider({ children, onClose }: { children: ReactNode; on
         <button type="button" className="btn accent" disabled={run.verifying} onClick={() => send('biometrics')}>
           <Icon name="fingerprint" size={17} />{run.verifying ? '验证中…' : '指纹或面容解锁'}
         </button>
-      </div> : <SheetButtons cancel={close} action={() => send()} label={run.verifying ? '验证中…' : verifyTemperature ? '验证并发送' : '确认发送'}
+      </div> : <SheetButtons cancel={close} action={() => send()} label={run.verifying ? '验证中…' : verifyTemperature || passwordPrompt ? '验证并发送' : '确认发送'}
         disabled={!model.simulated && (run.loadingAuth || run.confirmDisabled)} />}
     </Sheet>)}</Context.Provider>;
 }

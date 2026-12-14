@@ -62,8 +62,8 @@ export function texture(face: Decoration) {
 
 function useVisualPreferences() {
   const [mode, setMode] = useSetting<'3d' | '2d'>('visualMode', '3d');
-  const [background, setBackground] = useSetting('visualBackground', 'auto');
-  const [iconsOnly, setIconsOnly] = useSetting('homeTileIconsOnly', false);
+  const [background, setBackground] = useSetting('visualBackground', 'day');
+  const [iconsOnly, setIconsOnly] = useSetting('homeTileIconsOnly', true);
   const [quality, setQuality] = useSetting('visualQuality', 'high');
   const { vehicleId, setToast, colorScheme } = useModelContext();
   const scene = background === 'auto' ? colorScheme === 'dark' ? 'night' : 'day' : background;
@@ -90,6 +90,11 @@ export function VehicleVisualProvider({ children }: { children: ReactNode }) {
   return <Preferences.Provider value={useVisualPreferences()}>{children}</Preferences.Provider>;
 }
 
+export function useHomeTileButtons() {
+  const { iconsOnly, setIconsOnly } = useContext(Preferences)!;
+  return { iconsOnly, setIconsOnly };
+}
+
 export function useVehicleScene() {
   const { mode, scene } = useContext(Preferences)!;
   return mode === '3d' ? scene : '2d';
@@ -98,7 +103,7 @@ export function useVehicleScene() {
 export function useVehicleVisual(paused = false, visible = true, diagnostic = false) {
   const m = useModelContext();
   const qc = useQueryClient();
-  const { mode: preferredMode, setMode, iconsOnly, setIconsOnly, background, scene, setBackground, quality, setQuality, wrap, setWrap, marketByVehicle, setMarketByVehicle, sources, setSources } = useContext(Preferences)!;
+  const { mode: preferredMode, setMode, background, scene, setBackground, quality, setQuality, wrap, setWrap, marketByVehicle, setMarketByVehicle, sources, setSources } = useContext(Preferences)!;
   const mode = diagnostic ? '3d' : preferredMode;
   const pictureKey = JSON.stringify([m.profileScope, m.vehicleId, m.vehicle?.vin]);
   const saved = marketByVehicle[pictureKey] ?? marketByVehicle[m.vehicleId];
@@ -182,7 +187,7 @@ export function useVehicleVisual(paused = false, visible = true, diagnostic = fa
     window.addEventListener('online', reset);
     return () => window.removeEventListener('online', reset);
   }, [failureKey]);
-  return { mode, setMode, iconsOnly, setIconsOnly, demoC10: demoC10 && picture?.[0] === 'local', background, scene, setBackground, quality, setQuality, wrap, setWrap, market, modelName, queryKey, source, setSource, manifestKey,
+  return { mode, setMode, demoC10: demoC10 && picture?.[0] === 'local', background, scene, setBackground, quality, setQuality, wrap, setWrap, market, modelName, queryKey, source, setSource, manifestKey,
     setMarket: (next: MarketSelection) => setMarketByVehicle(previous => ({ ...previous, [pictureKey]: next })),
     paint, colors, picture, failPicture, retryPicture, pictureNote, canRetryPicture: !fetchingPhoto && (readOfficial || source === 'market' && !!market?.image), cloud, visible, autoPicture, fetchingPhoto,
     noModel, retryingModel: matchingRetry && modelRetry.isPending, canRetryModel: read3D && !diagnostic,

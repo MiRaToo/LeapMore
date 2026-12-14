@@ -19,13 +19,14 @@ export function CompositionReadings({ parts, total, percentages = false }: {
 }) {
   const reveal = useChartReveal<HTMLDivElement>(total ? categories.map(([key]) => parts?.[key]).join(',') : null);
   return <>
-    {total !== null && total > 0 && <div className="stackbar" data-grow="X" ref={reveal}>{categories.map(([key, , color]) =>
-      <i key={key} style={{ width: (parts?.[key] ?? 0) / total * 100 + '%', background: color }} />)}</div>}
+    <div className="stackbar" data-grow="X" ref={reveal}>{total !== null && total > 0 && categories.map(([key, , color]) =>
+      <i key={key} style={{ width: (parts?.[key] ?? 0) / total * 100 + '%', background: color }} />)}</div>
     <div className="energy-readings">{categories.map(([key, name, color], i) => {
       const n = parts?.[key];
       return <div key={key}><span className="energy-reading-label"><i style={{ background: color }} />{name}</span>
         <b className="energy-reading-value"><MotionValue text={value(n, 1)} index={i} /> kWh</b>
-        {percentages && total !== null && total > 0 && n != null && <small className="composition-percent"><MotionValue text={value(n * 100 / total, 1)} index={i} />%</small>}
+        {percentages && <small className="composition-percent">{total !== null && total > 0 && n != null
+          ? <><MotionValue text={value(n * 100 / total, 1)} index={i} />%</> : '—'}</small>}
       </div>;
     })}</div>
   </>;
@@ -61,7 +62,7 @@ export function EnergyCompositionCard({ active, today, haDays, haLoading, haErro
       <b className="num composition-total" aria-live="polite">{partial && <small>小计 </small>}<MotionValue text={value(total, 1)} /> <small>kWh</small></b></div>
       <Seg options={periods} current={period} choose={setPeriod} label="能耗构成周期" /></div>
     <CompositionReadings parts={parts} total={total} percentages />
-    {(!parts || ha && ha.count < range.days) && <p className="composition-note" role="status">{parts && ha ? '已有 ' + ha.count + ' / ' + range.days + ' 天的完整分项'
+    {(!parts || ha && ha.count < range.days) && <p className={loading && !parts ? 'sr-only' : 'composition-note'} role="status">{parts && ha ? '已有 ' + ha.count + ' / ' + range.days + ' 天的完整分项'
       : loading ? '正在读取能耗构成…' : failed ? '暂时无法读取该时段的能耗构成。' : '该时段暂无能耗分项数据。'}</p>}
   </section>;
 }

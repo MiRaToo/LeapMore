@@ -60,6 +60,7 @@ try {
   await until("document.body.innerText.includes('最近失败')");
   await click('检测网络与车辆');
   await until("document.body.innerText.includes('已收到 HTTP 响应')");
+  await click('导出报告');
   await click('导出 TXT');
   await until('!!window.testReport');
   const report = await tab.run('window.testReport');
@@ -88,12 +89,12 @@ try {
     await tab.reload();
     await until(`JSON.parse(localStorage.getItem('leapmore.source')) === ${JSON.stringify(expected)} && document.querySelectorAll('.source-opt').length === 4`);
     assert.deepEqual(await tab.run("[...document.querySelectorAll('.source-opt')].map(row=>[row.querySelector('b').textContent,row.disabled,row.getAttribute('aria-pressed')])"),
-      [['手机记录',true,'false'],['HA 同步',false,String(expected==='ha')],['手机记录 + HA 同步',true,'false'],['关闭记录',false,String(expected==='off')]]);
-    assert.equal(await tab.run("[...document.querySelectorAll('.source-opt:disabled')].every(row=>row.innerText.includes('无法使用')&&row.innerText.includes('后台持续采集车况'))"), true);
+      [['App 后台记录',true,'false'],['HA 同步',false,String(expected==='ha')],['App 后台记录 + HA 同步',true,'false'],['关闭记录',false,String(expected==='off')]]);
+    assert.equal(await tab.run("[...document.querySelectorAll('.source-opt:disabled')].every(row=>row.innerText.includes('无法使用')&&row.getAttribute('aria-description')?.includes('后台持续采集车况'))"), true);
   }
   await tab.click('.source-opt:last-of-type');
   await until("JSON.parse(localStorage.getItem('leapmore.source')) === 'off'");
   await tab.run('location.hash="/background-guide"');
   await until("document.body.innerText.includes('鸿蒙版无法在后台持续采集车况')");
-  console.log('鸿蒙模拟桥回归通过：登录与网络诊断、手机记录禁用、旧版数据源迁移和 HA 同步入口。');
+  console.log('鸿蒙模拟桥回归通过：登录与网络诊断、App 后台记录禁用、旧版数据源迁移和 HA 同步入口。');
 } finally { await tab.close(); }

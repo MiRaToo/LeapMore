@@ -89,6 +89,7 @@ try {
   await match(/确认开启空调/);
   await click('取消');
   await route('/climate');
+  await match(/目标温度/);
   await b.click('.climate-deck [aria-label=提高目标温度]');
   await click('发送空调设置');
   await match(/确认发送空调设置/);
@@ -220,6 +221,7 @@ try {
   await b.click(keySwitch);
   await b.click('[aria-label="解闭锁方式"]');
   assert.equal(await b.run("document.querySelectorAll('dialog[open] [role=switch]').length"), 0);
+  assert.equal(await b.run("document.querySelectorAll('dialog[open] .bluetooth-key-setting small').length"), 0);
   await b.click('[aria-label="仅自动闭锁"]');
   assert.equal(await b.run("document.querySelector('dialog[open] input:checked').getAttribute('aria-label')"), '仅自动闭锁');
   await b.click('dialog[open] [aria-label="关闭"]');
@@ -485,7 +487,8 @@ try {
   await b.click('.location-page details summary');
   await click('去配置');
   await match(/Web 服务 Key/);
-  await click('取消','dialog button');
+  await b.click('dialog [aria-label="关闭"]');
+  await wait(300);
   for (const label of ['公司', '家']) {
     await b.click('[aria-label=在地图显示' + label + ']');
     await wait(90);
@@ -501,7 +504,8 @@ try {
   assert.ok(await b.run('[...document.querySelectorAll(".amap-favorite")].every(pin => !pin.textContent && pin.querySelector("svg") && pin.offsetWidth <= 32)'));
   assert.deepEqual(pins.sort(), ['公司', '家']);
   await b.click('.location-bar [aria-label=返回]');
-  await match(/模拟数据/);
+  await match(/车内空调/);
+  assert.equal(await b.run('document.querySelector(".home-caption")'), null);
   assert.equal(await b.run('location.hash'), '#/home');
   assert.equal(await b.run('document.querySelectorAll(".home .amap-favorite").length'), 0);
   await b.reload();
@@ -596,6 +600,7 @@ try {
   await route('/appearance');
   if (process.env.LEAPMORE_TEST_3D === '1') {
     await match(/本地车模/,23000);
+    assert.equal(await b.run('document.querySelector(".scene-picker [aria-pressed=true] [data-sky]")?.dataset.sky'), 'day', '未设置 3D 背景时默认选中日间');
     assert.equal(await b.run("document.querySelector('[aria-label=\"3D 设置\"]').getAttribute('aria-expanded')"),'true');
     assert.ok(await b.run(`(() => {
       const preview=document.querySelector('.appearance-preview').getBoundingClientRect();
@@ -606,6 +611,27 @@ try {
       return settings.top - preview.top >= 190 && preview.bottom - settings.top <= 14 &&
         tip.bottom <= settings.top && window.appearanceFrame && !document.querySelector('dialog[open]');
     })()`), '浮层上方应完整显示车模操作区及手势提示');
+    for (const label of ['影棚', '极光', '花海', '沙滩', '稻田', '雪地']) {
+      await click(label, '[aria-label="背景"] button');
+      let ready = false;
+      for (let attempt=0; attempt<30 && !ready; attempt++) {
+        ready = await b.run(`(() => {
+          const selected=document.querySelector('.scene-picker [aria-pressed=true] [data-sky]')?.dataset.sky;
+          const u=window.appearanceFrame.contentWindow.__api?.skyNode()?.material.uniforms;
+          const image=u?.dayTexture.value.image;
+          if(!selected || !image?.src?.endsWith('/hd-'+selected+'.webp'))return false;
+          const [widthScale,heightScale,overlap]=u.panoramaSize.value;
+          const horizontalPixels=image.width*2*(1-overlap)*widthScale/(2*Math.PI);
+          const verticalPixels=image.height*.5*heightScale;
+          const [front,rear,base,surface]=u.trackProfile.value;
+          const expected=selected==='winter'?1:selected==='summer'?-1:0;
+          const tracksReady=surface===expected && (!expected || (front>0 && rear>0 && base>0));
+          return tracksReady && horizontalPixels>1200 && Math.abs(horizontalPixels-verticalPixels)<.1;
+        })()`);
+        if (!ready) await wait(140);
+      }
+      assert.ok(ready, label + '应使用等比例高清背景，且仅雪地与沙滩显示车辙');
+    }
     await click('夜间','[aria-label="背景"] button');
     for(let attempt=0;attempt<15;attempt++){
       if(await b.run(`(() => {const node=window.appearanceFrame.contentWindow.__api?.skyNode(), u=node?.material.uniforms;
@@ -620,6 +646,19 @@ try {
       const expected=[1,3,5].map(offset=>Number.parseInt(floor.slice(offset,offset+2),16));
       return expected.every((value,i)=>pixel[i]===value && value<60);
     })()`),true);
+    await route('/home');
+    await wait(600);
+    assert.ok(await b.run(`(() => {
+      const frame = document.querySelector('.home-model iframe');
+      const bounds = frame.getBoundingClientRect();
+      const camera = frame.contentWindow.viewer.camera;
+      const stage = frame.contentWindow.__api.skyNode().material.uniforms.stage;
+      return frame === window.appearanceFrame && Math.abs(bounds.top - document.querySelector('.hero').getBoundingClientRect().top) < 1 &&
+        camera.view?.enabled && camera.view.offsetY < 0 && stage.value[0] === -1;
+    })()`), '夜间背景应铺到首页顶部，车模沿用原来的取景位置');
+    await route('/appearance');
+    await wait(600);
+    assert.equal(await b.run('window.appearanceFrame.contentWindow.viewer.camera.view?.enabled'), false, '进入外观时恢复预览镜头');
     await b.click('[aria-label=冰川蓝]');
     await match(/冰川蓝/);
     await b.click('[aria-label=自定义车漆]');
@@ -893,7 +932,7 @@ try {
   await b.send('Emulation.setDeviceMetricsOverride', { width: 320, height: 700, deviceScaleFactor: 1, mobile: true });
   assert.ok(await b.run(`(() => {
     const links = [...document.querySelectorAll('.about-channels a')];
-    return links.length === 3 && links.every(link => link.checkVisibility() && !link.closest('details'));
+    return links.length === 4 && links.every(link => link.checkVisibility() && !link.closest('details'));
   })()`));
   const destinations = await b.run(`[...document.querySelectorAll('.about-sheet a')].map(link =>
     ({ href: link.href, label: link.textContent.trim(), button: link.classList.contains('btn'), fits: link.clientWidth >= link.scrollWidth }))`);
@@ -902,8 +941,8 @@ try {
   assert.equal(new Set(destinations.map(link => link.href)).size, destinations.length);
   assert.ok(destinations.every(link => link.button && link.fits));
   assert.deepEqual(destinations.map(link => link.href), [
-    'https://github.com/MiRaToo/LeapMore/releases', 'https://gitcode.com/MiraRato/LeapMore',
-    'https://pan.quark.cn/s/9e6168a73f21', 'https://leapmore.mirato66.cloud/',
+    'https://leapmore.mirato66.cloud/', 'https://github.com/MiRaToo/LeapMore/releases', 'https://gitcode.com/MiraRato/LeapMore',
+    'https://pan.quark.cn/s/9e6168a73f21',
   ]);
   assert.equal(await b.run(`!!document.querySelector('.about-sheet [aria-label="首选更新源"]')`), false);
   await b.click('.about-sheet .about-license summary');
@@ -913,7 +952,7 @@ try {
   // The iOS build exposes the same Capacitor platform name to the shared UI.
   await b.run("window.Capacitor.getPlatform = () => 'ios'");
   await route('/records-source');
-  await click('查看 iPhone 后台记录指南');
+  await b.click('.records-source a[href="#/background-guide"]');
   await match(/iPhone 记录方式/);
   assert.equal(await b.run("!!document.querySelector('.background-check')"), false);
   await click('连接 Home Assistant');
@@ -1039,8 +1078,8 @@ try {
     await b.click('.prep-editor [aria-label=关闭]'); await b.click('.prep-schedules [aria-label=关闭]');
   }
   await route('/vehicle-manage');
-  assert.deepEqual(await b.run("[...document.querySelectorAll('.vcard .meta:last-child')].map(el => el.textContent)"),
-    ['车主账号', '车主账号', '车主账号', '授权账号']);
+  assert.equal(await b.run("document.querySelectorAll('.manage-vehicles .vcard .meta').length"), 0);
+  assert.equal(await b.run("document.querySelectorAll('.vehicle-grants small').length"), 4);
   await b.click('.vcard:last-of-type');
   await route('/control');
   assert.equal(await b.run(`!!document.querySelector(${JSON.stringify(sentrySwitch)})`), false);

@@ -39,7 +39,7 @@ cd android
 
 iPhone 和 iPad 在所有受支持的系统版本上使用 UIKit 原生标签栏。图标由 LeapMore 提供，玻璃效果和降低透明度等辅助功能由系统处理。「行程」和「充电」共用「记录」入口。
 
-Android 默认使用轻量底栏，可在「我的 → 外观 → 底部导航」启用液态玻璃。设备会保留用户选择。鸿蒙使用轻量底栏。网页预览可在「我的 → 实验功能」切换玻璃效果。
+Android 默认使用轻量底栏，可在「我的 → 应用外观 → 底部导航」启用液态玻璃。设备会保留用户选择。鸿蒙使用轻量底栏。网页预览可在「我的 → 实验功能」切换玻璃效果。
 
 使用 SideStore 导入 IPA 时选择「Keep App Extensions」，让主应用和小组件一起重签。安装后打开 LeapMore 同步一次车况，再添加小组件。使用 LiveContainer 可导入同一文件运行主应用，容器内的小组件无法注册到系统桌面。[LiveContainer 官方说明](https://github.com/LiveContainer/livecontainer.github.io/blob/main/docs/faq.md)
 

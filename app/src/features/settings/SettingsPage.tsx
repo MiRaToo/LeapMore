@@ -10,7 +10,7 @@ export function SettingsHeader({ title, back = '/mine', parent = '我的', actio
       <ParentPageLink to={back} aria-label="返回" data-page-back><Icon name="back" size={18} />{parent}</ParentPageLink>
       {action}
     </header>
-    <h1 className="settings-title">{title}</h1>
+    {title && <h1 className="settings-title">{title}</h1>}
   </>;
 }
 

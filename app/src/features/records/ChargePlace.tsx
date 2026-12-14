@@ -27,7 +27,7 @@ export function ChargePlace({ point, detail = false }: { point?: Point; detail?:
   }, [point, simulated, visible]);
   const coordinates = point ? `${point.lat.toFixed(5)}, ${point.lon.toFixed(5)}` : '暂无定位';
   return <span className={'charge-place' + (detail ? ' charge-place-detail' : '')} ref={line}>
-    <Icon name="locate" size={detail ? 16 : 12} /><span className={detail ? 'charge-place-label' : 'sr-only'}>充电位置</span>
+    <Icon name="locate" size={detail ? 16 : 12} /><span className="sr-only">充电位置</span>
     <span className="charge-place-value">{point && point.coordinate !== 'unknown' && visible && !simulated ?
       <ChargeAddress point={point} fallback={coordinates} detail={detail} /> : coordinates}</span>
   </span>;

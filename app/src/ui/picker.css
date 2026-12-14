@@ -9,7 +9,6 @@
 .choice-trigger[aria-expanded=true] > svg { color: var(--accent); transform: rotate(180deg); }
 .choice-trigger:disabled, .choice-sheet button:disabled { opacity: .42; cursor: default; }
 .schedule-grid .choice-trigger { padding: 4px; }
-.tariff-grid .choice-trigger { width: 100%; }
 
 .app-dialog .choice-sheet { font-variant-numeric: tabular-nums; }
 .choice-sheet .sheet-heading { margin-bottom: 14px; }
@@ -102,3 +101,8 @@
 @media (prefers-reduced-motion: reduce) {
   .time-wheel .choice-row > span { transform: none !important; opacity: 1 !important; }
 }
+
+.time-range-trigger { width: 100%; }
+.time-range-wheels { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 16px; text-align: center; }
+.time-range-wheels b { display: block; margin-bottom: 6px; color: var(--text2); font-size: 14px; font-weight: 500; }
+.time-range-error { color: var(--error); text-align: center; font-size: 13px; }

@@ -53,6 +53,13 @@ public class WidgetLayoutTest {
              "odometer":"12,345 km","simulated":true,"canLock":true,"canControl":true}
             """);
         data.put("colorScheme", theme).put("canLocate", canLocate);
+        if ("snapshot".equals(theme)) {
+            Bitmap bitmap = Bitmap.createBitmap(256, 256, Bitmap.Config.ARGB_8888);
+            bitmap.eraseColor(0xff2875bb);
+            java.io.ByteArrayOutputStream bytes = new java.io.ByteArrayOutputStream();
+            bitmap.compress(Bitmap.CompressFormat.JPEG, 85, bytes);
+            data.put("simulated", false).put("mapImage", android.util.Base64.encodeToString(bytes.toByteArray(), android.util.Base64.NO_WRAP));
+        }
         RemoteViews remote = new LeapWidget.Card(context, data, true).render(size, false, width, height);
         View view = remote.apply(context, new FrameLayout(context));
         view.measure(View.MeasureSpec.makeMeasureSpec(dp(width), View.MeasureSpec.EXACTLY),
@@ -84,8 +91,9 @@ public class WidgetLayoutTest {
     @Test
     public void launcherSizesKeepRangeAndControlsVisible() throws Exception {
         for (String theme : new String[] {"light", "dark"}) {
-            for (int[] spec : new int[][] {{2, 156, 156}, {4, 322, 156}, {4, 368, 156}, {6, 322, 330}, {6, 368, 330}}) {
+            for (int[] spec : new int[][] {{2, 156, 156}, {4, 322, 156}, {4, 368, 156}, {6, 230, 230}, {6, 300, 240}, {6, 322, 330}, {6, 368, 330}}) {
                 View view = render(spec[0], spec[1], spec[2], theme, true);
+                assertNull(view.findViewById(R.id.widget_car));
                 TextView range = view.findViewById(R.id.widget_range);
                 assertEquals("195 km", range.getText().toString());
                 assertEquals(0, range.getLayout().getEllipsisCount(0));
@@ -110,6 +118,32 @@ public class WidgetLayoutTest {
                 }
             }
         }
+    }
+
+    @Test
+    public void tallMediumUsesExtraSpaceForMetrics() throws Exception {
+        assertEquals(View.VISIBLE, render(4, 368, 254, "light", true).findViewById(R.id.widget_metrics).getVisibility());
+        assertEquals(View.GONE, render(4, 368, 156, "light", true).findViewById(R.id.widget_metrics).getVisibility());
+    }
+
+    @Test
+    public void tallLauncherPlacesMapAcrossFullWidth() throws Exception {
+        View view = render(6, 368, 520, "light", true);
+        Rect map = bounds(view, R.id.widget_location);
+        assertTrue(map.top >= bounds(view, R.id.widget_range).bottom);
+        assertTrue(map.width() > dp(320));
+        assertTrue(map.height() > dp(160));
+    }
+
+    @Test
+    public void realMapUsesSnapshotWithoutDemoPin() throws Exception {
+        View view = render(6, 330, 280, "snapshot", true);
+        android.widget.ImageView roads = view.findViewById(R.id.widget_roads);
+        assertEquals(View.VISIBLE, roads.getVisibility());
+        assertTrue(roads.getDrawable() instanceof android.graphics.drawable.BitmapDrawable);
+        assertEquals(256, ((android.graphics.drawable.BitmapDrawable) roads.getDrawable()).getBitmap().getWidth());
+        assertEquals(View.GONE, view.findViewById(R.id.widget_map_pin).getVisibility());
+        assertEquals(View.GONE, render(6, 330, 280, "snapshot", false).findViewById(R.id.widget_map).getVisibility());
     }
 
     @Test

@@ -145,8 +145,14 @@ final class LeapVaultPlugin: CAPPlugin, CAPBridgedPlugin {
             return
         }
         context.localizedFallbackTitle = "改用操作密码"
-        context.evaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, localizedReason: "验证身份以控车") { [weak self] approved, _ in
+        let action = call.getString("action") ?? ""
+        let reason = action.isEmpty ? "验证身份以控车" : "验证后" + action
+        context.evaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, localizedReason: reason) { [weak self] approved, error in
             guard approved, let self else {
+                if let code = (error as? LAError)?.code, [.userCancel, .appCancel, .systemCancel].contains(code) {
+                    call.reject("已取消验证", "BIOMETRIC_CANCELLED")
+                    return
+                }
                 call.reject("生物识别未通过")
                 return
             }
@@ -296,10 +302,17 @@ final class LeapAuthPlugin: CAPPlugin, CAPBridgedPlugin {
 final class LeapWidgetPlugin: CAPPlugin, CAPBridgedPlugin {
     let identifier = "LeapWidgetPlugin"
     let jsName = "LeapWidget"
-    let pluginMethods: [CAPPluginMethod] = ["update", "clear", "take", "publishQuick", "takeDemo", "controlCenterStatus", "directAvailable"].map {
+    let pluginMethods: [CAPPluginMethod] = ["update", "clear", "take", "publishQuick", "takeDemo", "controlCenterStatus", "directAvailable", "hasLargeWidget"].map {
         CAPPluginMethod(name: $0, returnType: CAPPluginReturnPromise)
     }
     private let storage = LeapWidgetStorage.defaults
+
+    @objc func hasLargeWidget(_ call: CAPPluginCall) {
+        WidgetCenter.shared.getCurrentConfigurations { result in
+            let active = (try? result.get())?.contains { $0.kind == "LeapMoreVehicle" && $0.family == .systemLarge }
+            call.resolve(["active": active ?? false])
+        }
+    }
 
     @objc func directAvailable(_ call: CAPPluginCall) {
         guard #available(iOS 17.0, *) else { call.resolve(["available": false]); return }

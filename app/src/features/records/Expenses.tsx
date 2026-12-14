@@ -35,7 +35,7 @@ export function useExpenseCharges(m: ReturnType<typeof useModelContext>, days: n
   }, [days, useHA, m.simulated, m.records.charges, m.ha.records.charges, m.cloudRecords.charges, m.visibleCharges, recent.data, older.data]);
   const partial = m.usesHA && useHA && (recent.isError ||
     (days === 90 && !older.isFetching && (older.isError || older.data?.coverage !== 'complete')));
-  return { charges, partial, loading: useHA && (recent.isFetching || days === 90 && older.isFetching) };
+  return { charges, partial, loading: useHA && (recent.isLoading || days === 90 && older.isLoading) };
 }
 
 export function expenseReadings(totals: ReturnType<typeof chargeCostTotals>) {
@@ -43,10 +43,10 @@ export function expenseReadings(totals: ReturnType<typeof chargeCostTotals>) {
     .map(([label, amount]) => [label, costText(amount)] as const);
 }
 
-function ExpenseTotals({ totals }: { totals: ReturnType<typeof chargeCostTotals> }) {
+function ExpenseTotals({ totals, loading }: { totals: ReturnType<typeof chargeCostTotals>; loading: boolean }) {
   return <div className="expense-totals">
     {expenseReadings(totals).map(([label, amount], i) =>
-      <div key={label}><span className="tiny muted">{label}</span><b className="num"><MotionValue text={amount} index={i} /></b></div>)}
+      <div key={label}><span className="tiny muted">{label}</span><b className="num"><MotionValue pending={loading} text={amount} index={i} /></b></div>)}
   </div>;
 }
 
@@ -57,7 +57,7 @@ export function ExpenseCard({ active }: { active: boolean }) {
   const start = chargeWindowStart(days);
   const { totals, samples, recordCount } = useMemo(() => {
     const now = Date.now();
-    const rows = charges.filter(charge => charge.startedAt >= start && charge.startedAt <= now);
+    const rows = loading ? [] : charges.filter(charge => charge.startedAt >= start && charge.startedAt <= now);
     const byDay = new Map<string, typeof charges>();
     for (const charge of rows) {
       const date = localDay(charge.startedAt);
@@ -72,7 +72,7 @@ export function ExpenseCard({ active }: { active: boolean }) {
       return { day, ...chargeCostTotals(byDay.get(day) ?? [], m.tariff, m.chargeFees.get, m.chargeFees.rate.get) };
     });
     return { totals: chargeCostTotals(rows, m.tariff, m.chargeFees.get, m.chargeFees.rate.get), samples, recordCount: rows.length };
-  }, [charges, days, m.tariff, m.chargeFees.get, m.chargeFees.rate.get, start]);
+  }, [charges, days, loading, m.tariff, m.chargeFees.get, m.chargeFees.rate.get, start]);
   const reveal = useChartReveal<SVGGElement>(totals.count ? samples.map(day => day.total).join(',') : null);
   const left = 14, right = 306, top = 12, bottom = 75;
   const { bindings, guide, index, spacing, x } = useDailyPlot(samples, 320, left, right, active);
@@ -83,7 +83,7 @@ export function ExpenseCard({ active }: { active: boolean }) {
     <div className="chart-head"><h3><StatIcon icon="wallet" />{totals.manualCount ? '充电费用' : '充电费用估算'}</h3>
       <Seg options={[[7, '7 天'], [30, '30 天'], [90, '90 天']]} current={days} choose={setDays} label="费用统计范围" />
     </div>
-    <ExpenseTotals totals={totals} />
+    <ExpenseTotals totals={totals} loading={loading} />
     <div {...bindings} className={'energy-plot expense-day-plot' + (guide ? ' show-guide' : '')} role="group" tabIndex={0}
       aria-label="费用统计，左右拖动或按方向键查看日期">
       <svg className="chart-svg expense-plot" viewBox="0 0 320 98" role="img" aria-label={`近 ${days} 天${totals.manualCount ? '' : '预估'}电费柱状图`}>
@@ -99,13 +99,14 @@ export function ExpenseCard({ active }: { active: boolean }) {
         {[0, Math.floor(days / 2), days - 1].map((i, tick) => <text key={i} x={[left, 160, right][tick]} y="92"
           textAnchor={(['start', 'middle', 'end'] as const)[tick]} fontSize="11" fill="var(--text2)">{samples[i].day.slice(5)}</text>)}
       </svg>
+      {!totals.count && <span className="expense-plot-status tiny muted" role="status">
+        {loading ? '正在读取充电记录…' : '该时段暂无可估算的充电记录。'}
+      </span>}
     </div>
     {selected && <div className="energy-trend-footer expense-day-details" role="status" id="expense-day-reading" data-day={selected.day}>
-      <b className="num">{selected.day.slice(5).replace('-', '月')}日 · <MotionValue text={costText(selected.total)} /></b>
+      <b className="num">{selected.day.slice(5).replace('-', '月')}日 · <MotionValue pending={loading} text={costText(selected.total)} /></b>
       <span className="tiny muted">交流 {costText(selected.ac)} · 直流 {costText(selected.dc)}</span>
     </div>}
     {(partial || totals.count < recordCount) && <p className="tiny muted">{partial ? '部分 HA 历史暂不可用。' : ''}合计仅含有实付或估算金额的记录。</p>}
-    {loading && !totals.count && <p className="tiny muted">正在读取充电记录…</p>}
-    {!loading && !totals.count && <p className="tiny muted">该时段暂无可估算的充电记录。</p>}
   </section>;
 }

@@ -8,12 +8,15 @@ import './data-motion.css';
 export const SummaryReadings = createContext<Map<number, string> | undefined>(undefined);
 
 // Keep one accessible, selectable reading. Only the temporary visual layer rolls.
-export function MotionValue({ text, index = 0, initialOnly = false }: { text: string; index?: number; initialOnly?: boolean }) {
+export function MotionValue({ text, index = 0, initialOnly = false, pending = false }: {
+  text: string; index?: number; initialOnly?: boolean; pending?: boolean;
+}) {
   const ref = useRef<HTMLSpanElement>(null);
   const refresh = useContext(MotionRefresh);
   const readings = useContext(SummaryReadings);
   const last = useRef({ text: '', refresh });
   useLayoutEffect(() => {
+    if (pending) return;
     const element = ref.current!;
     const previous = last.current.refresh === refresh ? readings?.get(index) ?? last.current.text : '';
     if (previous === text) return;
@@ -27,7 +30,8 @@ export function MotionValue({ text, index = 0, initialOnly = false }: { text: st
       stop();
       element.querySelector('.dm-rolls')?.remove();
     };
-  }, [text, index, refresh, initialOnly, readings]);
+  }, [text, index, refresh, initialOnly, readings, pending]);
+  if (pending) return <span className="dm-pending" aria-busy="true"><span className="sr-only">正在读取</span></span>;
   return <span ref={ref} className="dm-value"><span className="dm-source">{text}</span></span>;
 }
 

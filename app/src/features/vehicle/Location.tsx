@@ -6,7 +6,7 @@ import { ChildPageLink } from '../../ui/pageNavigation';
 import { useModelContext } from '../context';
 import { ControlNotice, useCommands } from './commands';
 import { useVehicleControls } from './controls';
-import { AmapView, type FavoriteMarker } from './AmapView';
+import { VehicleMap, type FavoriteMarker } from './AmapView';
 import { AmapKeySheet, useAmapKey } from './AmapKey';
 import { amapVehicleScope, openWalkingDirections, useAmapAddress } from './amapServices';
 import { PlaceSearchSheet } from './PlaceSearchSheet';
@@ -47,12 +47,12 @@ function DemoWalk({ close }: { close: () => void }) {
   </Sheet>;
 }
 
-export function LocationPage() {
+export function LocationPage({ active }: { active: boolean }) {
   const m = useModelContext();
-  return <VehicleLocation key={JSON.stringify([m.profileScope, m.vehicleId, m.ha.config?.localScope, m.ha.vin])} />;
+  return <VehicleLocation active={active} key={JSON.stringify([m.profileScope, m.vehicleId, m.ha.config?.localScope, m.ha.vin])} />;
 }
 
-function VehicleLocation() {
+function VehicleLocation({ active }: { active: boolean }) {
   const m = useModelContext();
   const { find, reason } = useVehicleControls();
   const command = useCommands();
@@ -70,7 +70,7 @@ function VehicleLocation() {
   useEffect(() => {
     const jobs = resolving.current;
     return () => { jobs.forEach(job => job.abort()); jobs.clear(); };
-  }, [key, appleMaps, permitted]);
+  }, [key, appleMaps, permitted, active]);
   function setPin(fav: Favorite, point?: Favorite['locationPin']) {
     m.setFavorites(list => list.map(item => item === fav ? { ...item, locationPin: point } : item));
   }
@@ -100,8 +100,9 @@ function VehicleLocation() {
   }
   useEffect(() => {
     setLoadingDestination(false);
+    if (!active) { setConfigureKey(false); setPanel(undefined); }
     return () => { navigationJob.current?.abort(); navigationJob.current = null; };
-  }, [permitted, key, appleMaps]);
+  }, [permitted, key, appleMaps, active]);
   async function navigateTo(fav: Favorite) {
     const confirmation = { kind: 'navigation' as const, title: '发送导航到车机', description: fav.name + ' · ' + fav.address, icon: 'paperPlane' as const };
     if (m.simulated) { command.ask(confirmation); return; }
@@ -131,7 +132,7 @@ function VehicleLocation() {
     else void openWalkingDirections(point, '车辆位置', appleMaps).catch(() => m.setToast('暂时无法打开地图'));
   }
   useEffect(() => {
-    if (!route.state?.walkToCar || walked.current === route.key || !m.simulated && !ready) return;
+    if (!active || !route.state?.walkToCar || walked.current === route.key || !m.simulated && !ready) return;
     if (permitted && !point && m.mode === 'cloud' && !m.controlStateReady && m.scenario !== 'offline') return;
     walked.current = route.key;
     navigate('/location', { replace: true, state: null });
@@ -139,20 +140,20 @@ function VehicleLocation() {
   });
   const formatted = raw ? raw.lat.toFixed(m.simulated ? 4 : 6) + ', ' + raw.lon.toFixed(m.simulated ? 4 : 6) : '暂无定位';
   const updated = raw ? positionAge(m, raw.at) : '';
-  const addressResult = useAmapAddress(m.canResolveVehicleAddress ? point : null, !m.simulated, amapVehicleScope(m.profileScope, m.vehicle));
+  const addressResult = useAmapAddress(active && m.canResolveVehicleAddress ? point : null, !m.simulated, amapVehicleScope(m.profileScope, m.vehicle));
   const demoAddress = m.simulated && point;
   const addressLabel = demoAddress ? '上海市浦东新区花木路 · 精度约 15 米' : addressResult.data;
-  return <><AppBar title="车辆位置" back="/home" returnToOrigin className="location-bar" /><div className="page no-nav location-page">
+  return <>{active && <AppBar title="车辆位置" back="/home" returnToOrigin className="location-bar" />}<div hidden={!active} className="page no-nav location-page">
     {!permitted ? <div className="card grant-card"><div className="confirm-ic"><Icon name="locate" /></div><b>车辆定位未授权</b>
       <ChildPageLink className="link" to="/vehicle-access">查看车辆授权</ChildPageLink></div> :
       <>
-        <ControlNotice />
+        {active && <ControlNotice />}
         <div ref={map} className="card location-card location-map">
-          {point ? <AmapView lat={point.lat} lon={point.lon} height="100%" name="车辆位置" favorites={markers}
+          {point ? <VehicleMap active={active} lat={point.lat} lon={point.lon} height="100%" name="车辆位置" favorites={markers}
             locationTarget={target} onLocateVehicle={returnToVehicle} illustrated={m.simulated} /> :
             <p className="location-map-empty">{raw ? '坐标系未知，暂无法在地图定位。' : '尚未读取到车辆定位。'}</p>}
         </div>
-        <section className="location-position">
+        {active && <><section className="location-position">
           <div className="parking-heading">
             <h2>{demoAddress ? '世纪公园' : addressLabel ? '车辆位置' : raw ? '坐标位置' : '暂无定位'}</h2>
             {m.current.driving && m.current.speedKmh != null ? <span>{Math.round(m.current.speedKmh)} km/h</span> : updated && <span>{updated}</span>}
@@ -183,8 +184,9 @@ function VehicleLocation() {
         </details>
         {panel === 'photo' && <ParkingPhoto key={'photo:' + m.profileScope + ':' + m.vehicleId} close={() => setPanel(undefined)} />}
         {panel === 'walk' && m.simulated && <DemoWalk close={() => setPanel(undefined)} />}
+        </>}
       </>}
-    {configureKey && <AmapKeySheet close={() => setConfigureKey(false)} />}
+    {active && configureKey && <AmapKeySheet close={() => setConfigureKey(false)} />}
   </div></>;
 }
 

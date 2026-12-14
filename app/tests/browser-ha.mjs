@@ -70,6 +70,10 @@ try{
      throw new Error('同步范围选项在 320px 时折行或溢出');
    }
  })()`);
+ await click('断开连接');
+ await text(/确认断开/);
+ await click('取消');
+ await text(/立即同步/);
  await click('重新登录 HA');
  await text(/重新登录 Home Assistant/);
  await click('返回同步设置');
@@ -121,7 +125,7 @@ try{
    const bounds = el => [el.offsetTop, el.offsetWidth, el.offsetHeight];
    return {light, dark, height: placeholder.clientHeight, layout: ['.amap-view','.record-stack','.trip-legs', '.trip-leg:last-child'].map(sel => bounds(document.querySelector(sel)))};
  })()`);
- assert.equal(placeholder.height, 249);
+ assert.equal(placeholder.height, 206);
  assert.ok(placeholder.light > placeholder.dark, JSON.stringify(placeholder));
  await text(/© 高德地图/);
  assert.equal(await b.run("document.querySelector('.amap-trip .amap-bar')"),null);
@@ -130,8 +134,9 @@ try{
    const dots = [...document.querySelectorAll('.trip-legs .leg-dot')];
    const markers = [...document.querySelectorAll('.amap-route circle')];
    return dots.length === 2 && dots.every((dot,i) => getComputedStyle(dot).backgroundColor === getComputedStyle(markers[i]).fill) &&
+     getComputedStyle(dots[0]).backgroundColor !== getComputedStyle(dots[1]).backgroundColor &&
      getComputedStyle(dots[0].parentElement,'::before').borderLeftStyle === 'dashed';
- })()`));
+ })()`), '地图和地址使用一致的两种颜色');
  await mode('normal');
  assert.match(await b.run("document.querySelector('.record-detail-date').textContent"), /\d\d:\d\d – \d\d:\d\d/);
  assert.ok(await b.run('!!document.querySelector(".record-stack[data-active=data]") && !document.querySelector(".sample-card")'));
@@ -262,9 +267,9 @@ try{
  assert.ok(await b.run(`(() => {
    const soc = document.querySelector('.charging-status .uc-soc').getBoundingClientRect();
    const range = document.querySelector('.uc-range').getBoundingClientRect();
-   const temperature = document.querySelector('.uc-metrics > div:nth-child(2)').getBoundingClientRect();
-   return range.left >= soc.right && range.bottom <= temperature.top && temperature.right <= innerWidth;
- })()`));
+   const temperature = document.querySelector('.uc-metrics > div:only-child').getBoundingClientRect();
+   return range.left >= soc.right && (range.bottom <= temperature.top || range.right <= temperature.left) && temperature.right <= innerWidth;
+ })()`), "未充电时，电量、续航和温度应在屏内且互不重叠");
  await route('/records-source');
  await b.run("[...document.querySelectorAll('button.row')].find(e=>e.innerText.startsWith('电价设置')).click()");
  await text(/保存电价/); await click('取消');
@@ -415,7 +420,7 @@ try{
  assert.equal(await b.run("document.querySelectorAll('dialog[open]').length"), 0);
  await mode('normal'); await click('手动输入长期访问令牌'); await fill('[aria-label="访问令牌"]','local-manual-fixture'); await click('连接并测试'); await text(/已连接/); await text(/立即同步/);
  await route('/records-source'); await text(/清理本地记录/); await b.run("Array.from(document.querySelectorAll('button.row')).find(e=>e.innerText.includes('清理本地记录')).click()");await text(/输入「清除本地记录」/);
- await fill('[aria-label="输入清除本地记录"]','清除本地记录');await click('清除记录');await text(/已关闭记录/);
+ await fill('[aria-label="输入清除本地记录"]','清除本地记录');await click('清除记录');await text(/关闭记录/); assert.equal(await b.run("document.querySelector('.source-opt.on b')?.textContent"), '关闭记录');
  await route('/records'); await b.reload(); await text(/暂无行程记录/);
  await route('/records?tab=charges'); await text(/暂无充电记录/);
  assert.equal(await b.run('document.querySelectorAll(".trip-row").length'), 0);

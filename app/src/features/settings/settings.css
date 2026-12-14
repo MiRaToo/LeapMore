@@ -46,6 +46,7 @@
 .settings-detail { font-size: 15px; }
 .settings-detail p { color: var(--text2); font-size: 13px; line-height: 1.65; margin: 8px 0 16px; }
 .settings-detail .field { background: var(--card-2); box-shadow: none; margin-block: 7px; height: 49px; }
+.privacy-page p { font-size: 15px; line-height: 1.75; margin: 0 0 12px; }
 .settings-detail .btn:not(.sm) { min-height: var(--tap-size); font-size: 15px; }
 .settings-detail .btn.secondary { border: 0; background: var(--card-2); color: var(--text); }
 .btn.ink-button, .operation-page .btn.accent { color: var(--bg); background: var(--text); box-shadow: none; }
@@ -107,9 +108,8 @@ html .amap-example .amap-tiles .demo-roads {
 .theme-page .theme-swatches { grid-template-columns: repeat(6, minmax(0,1fr)); margin: 9px -5px 0; gap: 1px; }
 .theme-page .theme-swatches .swatch { border: none; background: none; font-size: 12px; padding-inline: 0; }
 .theme-page .theme-swatches .swatch small { font-size: clamp(10.5px, 3vw, 12px); }
-.android-nav-style .seg { margin-top: 8px; width: 100%; }
-.android-nav-style .seg button { min-height: 44px; }
-.android-nav-style p { margin: 7px 0 0; line-height: 1.5; }
+.theme-page .seg { margin-top: 8px; width: 100%; }
+.theme-page .seg button { min-height: 44px; }
 .theme-page .app-icon-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); margin-top: 7px; gap: 11px; }
 .theme-page .app-icon-option {
   display: flex; align-items: center; min-height: 59px; padding: 8px; gap: 7px; border: 0; border-radius: 14px;
@@ -184,10 +184,42 @@ html .amap-example .amap-tiles .demo-roads {
 .about-sheet .about-license summary { color: var(--text2); font-size: 14px; font-weight: 500; }
 .reward-heading p { margin: 4px 0 0; }
 .reward-sheet > .row, .reward-sheet .reward-wechat { padding: 0; border-radius: 0; background: none; border-bottom: 1px solid var(--line); }
-.reward-sheet > .row .t { font-size: 16px; }
+.reward-sheet .row .t { font-size: 16px; font-weight: 500; }
 @media (max-width: 360px) {
   .mine-page .list-row .t { font-size: 15px; }
   .mine-page .list-row .v { gap: 5px; font-size: 12px; }
   .theme-page .app-icon-option { gap: 5px; font-size: 12px; padding: 6px; }
   .theme-page .app-icon-option img { width: 29px; height: 29px; }
 }
+
+.pin-status, .diagnostic-status { display: flex; align-items: center; gap: 15px; padding: 0 0 22px; margin: 0 0 24px; border-bottom: 1px solid var(--line); }
+.pin-status > span { display: grid; place-items: center; flex: none; width: 46px; height: 46px; border-radius: 15px; background: var(--card-2); color: var(--accent); }
+:is(.pin-status,.diagnostic-status) strong { display: block; font-size: 19px; font-weight: 560; overflow-wrap: anywhere; }
+:is(.pin-status,.diagnostic-status) small { display: block; margin-top: 4px; font-size: 13px; color: var(--text2); }
+.operation-page .source-opt { box-shadow: none; border: none; border-radius: 0; border-bottom: 1px solid var(--line); background: none; margin: 0; padding: 16px 0; gap: 13px; }
+.operation-page .source-opt > svg { flex: none; color: var(--text2); }
+.operation-page .source-opt.on > svg { color: var(--accent); }
+.operation-page .source-opt b { font-size: 16px; font-weight: 550; }
+.operation-page .source-opt small { font-size: 13px; line-height: 1.5; margin-top: 4px; }
+.operation-page .source-opt.on b { color: var(--accent); }
+.operation-page .forget-pin { color: var(--error); margin-top: 18px; min-height: var(--tap-size); box-shadow: none; }
+.pin-form { display: grid; gap: 17px; }
+.pin-form label { display: grid; gap: 8px; font-size: 14px; font-weight: 550; }
+.pin-form input { width: 100%; padding: 14px; border: 0; border-radius: 14px; background: var(--card-2); color: var(--text); font-size: 18px; letter-spacing: .35em; }
+.pin-form input::placeholder { font-size: 16px; letter-spacing: normal; }
+.pin-form input:focus { outline: 2px solid var(--accent); }
+.amap-key-form .key-status > span { display: inline-flex; align-items: center; }
+.key-status .iconbtn { color: var(--accent); margin-block: -10px; }
+.amap-key-form input { font-size: 16px; }
+.diagnostic-status i { width: 10px; height: 10px; border-radius: 50%; background: #b37d2c; }
+.diagnostic-status[data-online=true] i { background: var(--success); }
+.diagnostic-info { margin: 0; }
+.diagnostic-info div { display: flex; justify-content: space-between; gap: 10px; align-items: center; min-height: 49px; font-size: 15px; }
+.diagnostic-info div + div { border-top: 1px solid var(--line); }
+.diagnostic-info dt { flex: none; }
+.diagnostic-info dd { text-align: right; font-size: 14px; color: var(--text2); overflow-wrap: anywhere; margin: 0; }
+.diagnostic-pair { display: flex; gap: 10px; margin: 14px 0; }
+.diagnostic-pair .btn { flex: 1; font-size: 14px; padding-inline: 4px; margin: 0; }
+.diagnostic-pair .btn.accent { background: var(--card-2); color: var(--text); box-shadow: none; }
+.diagnostics-page .diagnostic-card > :is(p,button,.diagnostic-run) { margin-top: 10px; }
+.diagnostics-page :is(.diagnostic-folds,.card.diagnostic-fold) { background: none; border-radius: 0; padding: 0; border-top: 1px solid var(--line); box-shadow: none; }

@@ -489,7 +489,7 @@ function useModel(widgetControl: boolean, setToast: (notice: Notice) => void) {
     if (recordCloud && !sourceUsesPhone(next)) {
       const at = Math.max(Date.now(), (cloudRecords.frames.at(-1)?.at ?? 0) + 1);
       void cloudRecords.importFrames([{ at, tripBoundary: 'ended', chargeBoundary: true, changed: [], data: {} }])
-        .catch(() => setToast('无法保存本次手机记录的结束时间。'));
+        .catch(() => setToast('无法保存本次 App 后台记录的结束时间。'));
     }
     setSource(next);
     setChosePhoneRecording(sourceUsesPhone(next));

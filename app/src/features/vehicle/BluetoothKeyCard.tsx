@@ -1,7 +1,7 @@
 import { useId, useState } from 'react';
 import { Capacitor } from '@capacitor/core';
 import { useSetting } from '../../data/preferences';
-import { Row, Section, Seg, Sheet, Switch } from '../../ui/components';
+import { Hint, Row, Section, Seg, Sheet, Switch } from '../../ui/components';
 import { BluetoothKeyWarning } from './BluetoothKeyWarning';
 import type { KeyMode, KeySettings, VehicleBluetooth } from './vehicleBluetooth';
 
@@ -10,10 +10,10 @@ const initial: { enabled?: boolean; settings: KeySettings } = {
   settings: { autoUnlock: true, autoLock: true, zone: 'default' },
 };
 const methods = [
-  { label: '自动解锁和闭锁', hint: '靠近解锁，离开闭锁', autoUnlock: true, autoLock: true },
-  { label: '仅自动解锁', hint: '靠近车辆时解锁', autoUnlock: true, autoLock: false },
-  { label: '仅自动闭锁', hint: '离开车辆时闭锁', autoUnlock: false, autoLock: true },
-  { label: '关闭自动解闭锁', hint: '', autoUnlock: false, autoLock: false },
+  { label: '自动解锁和闭锁', autoUnlock: true, autoLock: true },
+  { label: '仅自动解锁', autoUnlock: true, autoLock: false },
+  { label: '仅自动闭锁', autoUnlock: false, autoLock: true },
+  { label: '关闭自动解闭锁', autoUnlock: false, autoLock: false },
 ] as const;
 
 export function BluetoothKeyCard({ bluetooth, scope, compact }: { bluetooth: VehicleBluetooth; scope: string; compact?: boolean }) {
@@ -74,7 +74,6 @@ export function BluetoothKeyCard({ bluetooth, scope, compact }: { bluetooth: Veh
       else await bluetooth.connectKey(mode);
       updateSettings({ autoUnlock: mode.autoUnlock, autoLock: mode.autoLock });
       show(undefined);
-      if (!enroll) setNotice('车辆已确认解闭锁方式。');
     } catch (error) {
       setNotice(error instanceof Error ? error.message : enroll ? '无法开通蓝牙钥匙。' : '车辆未确认解闭锁方式。');
     } finally { setBusy(false); }
@@ -91,7 +90,7 @@ export function BluetoothKeyCard({ bluetooth, scope, compact }: { bluetooth: Veh
       }
       await bluetooth.disableKey();
       show(undefined);
-      setNotice(carConfirmed ? '蓝牙钥匙已关闭。' : '已停用本机蓝牙钥匙。车辆未确认关闭设置。');
+      setNotice(carConfirmed ? '' : '已停用本机蓝牙钥匙。车辆未确认关闭设置。');
     } catch (error) { setNotice(error instanceof Error ? error.message : '无法停用本机蓝牙钥匙。'); }
     finally { setBusy(false); }
   }
@@ -104,6 +103,7 @@ export function BluetoothKeyCard({ bluetooth, scope, compact }: { bluetooth: Veh
 
   function close() {
     if (busy) return;
+    setNotice('');
     show(undefined);
   }
 
@@ -120,27 +120,20 @@ export function BluetoothKeyCard({ bluetooth, scope, compact }: { bluetooth: Veh
     <fieldset><legend>感应区设置</legend>
       <Seg label="感应区" options={zones} current={settings.zone} choose={zone => updateSettings({ zone })} />
     </fieldset>
-    <p className="muted">仅模拟本车的蓝牙设置，不会连接附近的车辆。</p>
   </div>;
   return <Section className="bluetooth-key-card" title={<>蓝牙钥匙{toggleKey}</>}>
-    {!canConfigure && <p className="control-help">{bluetooth.shared && bluetooth.keyIssue
-      ? bluetooth.keyIssue : '当前无法使用真车蓝牙钥匙。'}</p>}
-    {bluetooth.shared && bluetooth.keyLive && !enabled && !loading &&
-      <p className="control-help">开启时将向零跑云确认此共享账号的蓝牙钥匙授权。</p>}
-    {pending && <p className="control-help" role="status">{firstDiscovery
-      ? '钥匙已保存。靠近车辆后会自动识别并连接。若车辆未广播可识别的信息，可手动选择一次。'
-      : '钥匙已保存在本机。靠近车辆后将自动连接，认证成功后应用解闭锁设置。'}</p>}
     {firstDiscovery && <Row icon="bluetooth" title="手动选择本车蓝牙" disabled={busy} onClick={() => {
       show('pair');
       void apply(settings);
     }} />}
     {enabled && diagnosticAvailable && <BluetoothKeyWarning android={android} operation={automatic ? operation : '蓝牙钥匙'}
       waitingForRuntime={!bluetooth.demo && (automatic || pending) && bluetooth.keyConfig?.running === false} />}
-    {notice && !sheet && <p className="control-help" role="status">{notice}</p>}
-    <Row icon="key" title="解闭锁方式" label="解闭锁方式" sub={canConfigure ? method?.label : undefined}
+    <Row icon="key" title="解闭锁方式" label="解闭锁方式" right={canConfigure ? method?.label : undefined}
       disabled={!canConfigure || busy || loading || (bluetooth.demo && !enabled)} onClick={editMethod} />
-    <Row icon="signal" title="感应区设置" label="感应区设置" sub={zonePending ? zoneLabel + ' · 待生效' : zoneLabel}
+    <Row icon="signal" title="感应区设置" label="感应区设置" right={zonePending ? zoneLabel + ' · 待生效' : zoneLabel}
       disabled={busy} onClick={() => { setNotice(''); show('zone'); }} />
+    {notice && !sheet && <Hint kind="warn" icon="alert"><span role="status">{notice}</span></Hint>}
+    {!canConfigure && bluetooth.shared && bluetooth.keyIssue && <Hint kind="warn" icon="alert">{bluetooth.keyIssue}</Hint>}
     {sheet === 'disable' && <Sheet title="关闭蓝牙钥匙" close={close} showClose>
       <p className="control-help">{pending ? '将移除本机已保存的钥匙，并停止等待车辆连接。' :
         bluetooth.keySession && automatic ? '将关闭自动解闭锁，并移除本机钥匙。' : '将移除本机的蓝牙钥匙。'}</p>
@@ -160,7 +153,7 @@ export function BluetoothKeyCard({ bluetooth, scope, compact }: { bluetooth: Veh
     {sheet === 'method' && <Sheet title="解闭锁方式" close={close} showClose>
       <div role="group" aria-label="选择解闭锁方式">
         {methods.map(option => <label key={option.label} className="bluetooth-key-setting">
-          <span><strong>{option.label}</strong>{option.hint && <small>{option.hint}</small>}</span>
+          <strong>{option.label}</strong>
           <input type="radio" name={methodGroup} aria-label={option.label} disabled={busy}
             checked={option.autoUnlock === selected.autoUnlock && option.autoLock === selected.autoLock}
             onChange={() => {
@@ -171,7 +164,6 @@ export function BluetoothKeyCard({ bluetooth, scope, compact }: { bluetooth: Veh
         </label>)}
       </div>
       {!bluetooth.demo && choice && <>
-        {!enabled && <p className="control-help">开通后会将钥匙安全保存在本机，无需靠近车辆。</p>}
         <button type="button" className="btn accent" disabled={busy} onClick={() => void apply(choice, !enabled || pending)}>
           {busy ? !enabled || pending ? '正在同步钥匙…' : '正在等待车辆确认…' :
             pending ? '保存设置' : enabled ? '应用到车辆' : '开通蓝牙钥匙'}
@@ -183,13 +175,6 @@ export function BluetoothKeyCard({ bluetooth, scope, compact }: { bluetooth: Veh
     </Sheet>}
     {sheet === 'zone' && <Sheet title="感应区设置" close={close} showClose>
       <Seg label="感应区" options={zones} current={settings.zone} disabled={busy} choose={zone => void saveZone(zone)} />
-      {!bluetooth.demo && <p className="control-help" role="status">{!enabled
-        ? '档位保存在本机，开通蓝牙钥匙后使用。'
-        : !automatic
-          ? '档位保存在本机，开启自动解锁或闭锁后才会影响感应距离。'
-          : zonePending
-            ? '档位已保存，下次连接车辆后应用。'
-            : '调整会先保存，下次连接车辆后应用。'}</p>}
       {notice && <p className="control-help" role="status">{notice}</p>}
     </Sheet>}
   </Section>;

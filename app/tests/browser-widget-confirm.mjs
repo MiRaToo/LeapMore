@@ -13,7 +13,7 @@ function installBridge(platform) {
   window.widgetPress = request => { pending = request; };
   const plugins = {
     App: ['getLaunchUrl', 'getInfo', 'addListener'],
-    LeapWidget: ['update', 'clear', 'take', 'takeDemo', 'publishQuick'],
+    LeapWidget: ['pin', 'hasLargeWidget', 'update', 'clear', 'take', 'takeDemo', 'publishQuick'],
     LeapVault: ['get'],
   };
   window.Capacitor = {
@@ -21,7 +21,11 @@ function installBridge(platform) {
       name, methods: methods.map(name => ({ name, rtype: 'promise' })),
     })),
     nativeCallback: () => 'fixture',
-    nativePromise: async (plugin, op) => {
+    nativePromise: async (plugin, op, options) => {
+      if (plugin === 'LeapWidget' && op === 'pin') {
+        window.lastPin = options;
+        return { requested: true };
+      }
       if (plugin === 'LeapWidget' && op === 'take') {
         const result = pending;
         pending = {};
@@ -53,6 +57,17 @@ for (const platform of ['ios', 'openharmony', 'android']) {
     await page.send('Page.addScriptToEvaluateOnNewDocument', { source: '(' + installBridge + ')(' + JSON.stringify(platform) + ')' });
     await page.navigate(origin);
     if (platform === 'android') {
+      await page.navigate(new URL('#/widgets', origin).href);
+      for (let i = 0; i < 60 && !await page.run('!!document.querySelector(".widget-pin")'); i++) await wait(80);
+      await page.click('.widget-columns button:last-child');
+      for (const [index, size] of [[2, 'medium'], [3, 'large'], [1, 'small']]) {
+        await page.click('.widget-picker button:nth-child(' + index + ')');
+        await wait(100);
+        await page.click('.widget-pin');
+        await wait(100);
+        assert.deepEqual(await page.run('window.lastPin'), { size, columns: size === 'small' ? 2 : 5 });
+        assert.equal(await page.run('!!document.querySelector(".widget-vehicle svg")'), false);
+      }
       await page.run(`localStorage.removeItem('leapmore.native-demo-controls');
         sessionStorage.setItem('widget-test-effects', JSON.stringify([{vehicleId:'demo-c10', action:'climate-heat'}]))`);
       await page.navigate(new URL('?widget-control=climate&vehicle=demo:demo-c10', origin).href);

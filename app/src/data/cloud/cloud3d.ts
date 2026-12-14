@@ -1,3 +1,4 @@
+import scenes from '../scenes.json' with { type: 'json' };
 import { failureFacts } from '../serviceFailure';
 import { unzipSync } from 'fflate';
 import { Directory, Encoding, Filesystem } from '@capacitor/filesystem';
@@ -31,7 +32,7 @@ async function exists(path: string): Promise<boolean> {
 export interface PaintColor { tsp: string; name: string; hex: string }
 type ModelMeta = { colors: PaintColor[]; defaultColor: string; params: string; viewerSha256?: string };
 export interface Cloud3DResult extends ModelMeta { url: string; webId?: string; document?: string }
-const viewerFiles = [['view.js', 'text/javascript']] as const;
+const viewerFiles = [['view.js', 'text/javascript'], ...scenes.map(id => ['hd-' + id + '.webp', 'image/webp'] as const)] as const;
 
 function parsePaintColors(csv: string): PaintColor[] {
   const lines = csv.replace(/\r\n/g, '\n').split('\n').filter((line) => line.trim());

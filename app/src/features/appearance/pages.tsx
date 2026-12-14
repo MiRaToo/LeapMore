@@ -12,7 +12,8 @@ import { ParentPageLink } from '../../ui/pageNavigation';
 import { Seg } from '../../ui/components';
 import { Icon } from '../../ui/Icon';
 
-const backgrounds = [['auto', '跟随主题'], ['day', '日间'], ['night', '夜间'], ['studio', '影棚'], ['aurora', '极光']] as const;
+const backgrounds = [['auto', '跟随主题'], ['day', '日间'], ['night', '夜间'], ['studio', '影棚'], ['aurora', '极光'],
+  ['spring', '花海'], ['summer', '沙滩'], ['autumn', '稻田'], ['winter', '雪地']] as const;
 function hsv(h: number, s: number, v: number) {
   const k = (n: number) => (n + h / 60) % 6;
   const component = (n: number) => Math.round(255 * (v - v * s * Math.max(0, Math.min(k(n), 4 - k(n), 1)))).toString(16).padStart(2, '0');
@@ -109,7 +110,12 @@ export function AppearancePage({ active, show, setShow, visual, setPaused, model
       {picking && <MarketPicker key={[m.profileScope, m.vehicleId, m.vehicle?.vin].join('/')} selection={market} select={visual.setMarket} car={family}
         year={knownYear || metadata.data?.year} energy={m.current.powertrain === 'reev' ? '增程' : '纯电'} />}
       {show3DSettings && <>
-      <div className="c3d-sec"><div className="c3d-sec-h">背景</div><Seg options={backgrounds} current={background} choose={setBackground} label="背景" /></div>
+      <div className="c3d-sec"><div className="c3d-sec-h">背景</div><div className="scene-picker" role="group" aria-label="背景">
+        {backgrounds.map(([id, label], index) => <button type="button" key={id} aria-pressed={background === id}
+          onClick={() => setBackground(id)}><span data-sky={id} style={index < 3 ? undefined : {
+            backgroundImage: 'url(' + import.meta.env.BASE_URL + 'viewer/thumb-' + id + '.webp)',
+          }} />{label}</button>)}
+      </div></div>
       <div className="c3d-sec"><div className="c3d-sec-h">车衣</div><div className="seg"><button onClick={() => setWrap(() => ({}))} className={!Object.keys(wrap).length ? 'on' : ''}>原厂车漆</button><button onClick={() => setShow('wrap')}>自定义车衣</button></div></div>
       <div className="c3d-sec"><div className="c3d-sec-h">渲染</div><Seg options={[[ 'high', '高清'], ['power', '省电']]} current={quality} choose={setQuality} label="渲染" /></div>
       {(cloud.data || clearModel.isPending || clearModel.isError) && <button className="link" disabled={clearModel.isPending}
@@ -117,10 +123,6 @@ export function AppearancePage({ active, show, setShow, visual, setPaused, model
       </>}
       {visual.demoC10 && modelStatus === '2d' && mode === '3d' && <p className="tiny muted">当前使用静态车漆预览。车衣与渲染效果需加载 3D 车模。</p>}
       {status && <p className="tiny muted" role="status">{status}</p>}
-      <div className="c3d-sec appearance-choice"><div className="c3d-sec-h">首页悬浮按钮</div>
-        <Seg options={[[ 'label', '图标与文字'], ['icon', '仅图标']]} current={visual.iconsOnly ? 'icon' : 'label'}
-          choose={style => visual.setIconsOnly(style === 'icon')} label="首页悬浮按钮" />
-      </div>
       <button className="btn ink-button" onClick={() => setShow(null)}>完成</button>
     </>}
     {show === 'paint' && <>

@@ -1,4 +1,4 @@
-import { TimePicker } from '../../ui/Picker';
+import { TariffSheet } from './TariffSheet';
 import { EndTripButton, ManualTripCard } from './ManualTripCard';
 import { supportsManualTrips } from '../../platform/iosTrip';
 import { harmonyPhoneRecordingIssue } from '../../platform/recorder';
@@ -439,60 +439,8 @@ function EmptyRecords({ kind }: { kind: string }) {
     <ChildPageLink className="btn secondary sm" to="/records-source">选择数据来源</ChildPageLink></div>;
   return <div className="card empty"><div className="confirm-ic"><Icon name={kind === '行程' ? 'route' : 'plug'} /></div><b>{title}</b>
     {!loading && <p className="tiny muted">{ha ? unavailable ? '可在 HA 同步设置中重试并查看同步状态。' : '当前同步范围内没有可用记录。' :
-      cloud ? '行程来自零跑云车况采样，车辆行驶后会生成记录。' : '手机记录需要登录零跑账号。'}</p>}
-    <ChildPageLink className="btn secondary sm" to={m.source === 'ha' ? '/ha' : cloud ? '/records-source' : '/background-guide'}>{m.source === 'ha' ? '同步设置' : cloud ? '记录设置' : '手机记录设置'}</ChildPageLink></div>;
-}
-
-export function TariffSheet({ close }: { close: () => void }) {
-  const m = useModelContext();
-  const [draft, setDraft] = useState(m.baseTariff);
-  const editEfficiency = m.mode === 'ha';
-  const [issue, setIssue] = useState('');
-  const mins = (time: string) => { const [h, m] = time.split(':').map(Number); return h * 60 + m; };
-  function save() {
-    const prices = [draft.ac.peak, draft.ac.valley, ...draft.dc.periods.map(p => p.price)];
-    if (prices.some(p => !Number.isFinite(p) || p < 0)) {
-      setIssue('请填写有效价格。'); return;
-    }
-    if (editEfficiency && [draft.ac.efficiency, draft.dc.efficiency].some(v => !(v >= 50 && v <= 100))) {
-      setIssue('充电效率须为 50%–100%。'); return;
-    }
-    const count = new Uint8Array(1440);
-    for (const p of draft.dc.periods) {
-      const start = mins(p.start), end = mins(p.end);
-      if (!Number.isFinite(start) || !Number.isFinite(end) || start === end) { setIssue('请填写完整的直流分时。'); return; }
-      for (let t = start; t !== end; t = (t + 1) % 1440) count[t]++;
-    }
-    if (count.some(v => v !== 1)) { setIssue('直流时段须覆盖全天且互不重叠。'); return; }
-    m.setTariff(draft); close();
-  }
-  function updatePeriod(index: number, fields: Partial<typeof draft.dc.periods[number]>) {
-    setDraft({ ...draft, dc: { ...draft.dc, periods: draft.dc.periods.map((row, i) => i === index ? { ...row, ...fields } : row) } });
-  }
-  return <Sheet title="电价设置" sub="交流峰谷 · 直流分时" close={close} showClose className="tariff-sheet">
-    <div className="tariff-section"><b>交流慢充</b><div className="tariff-grid">
-      {([['peak', '峰电价 · 元/kWh'], ['valley', '谷电价 · 元/kWh'], ['efficiency', '交流效率 %']] as const)
-        .filter(([key]) => key !== 'efficiency' || editEfficiency).map(([key, label]) => <label key={key}>{label}
-        <input type="number" step="0.01" min={key === 'efficiency' ? 50 : 0} value={Number.isFinite(draft.ac[key]) ? draft.ac[key] : ''}
-          onChange={e => setDraft({ ...draft, ac: { ...draft.ac, [key]: e.target.valueAsNumber } })} /></label>)}
-      {([['valleyStart', '谷电开始'], ['valleyEnd', '谷电结束']] as const).map(([key, label]) => <label key={key}>{label}
-        <TimePicker aria-label={label} value={draft.ac[key]} onValue={v => setDraft({ ...draft, ac: { ...draft.ac, [key]: v } })} /></label>)}
-    </div></div>
-    <div className="tariff-section"><b>直流快充</b><p className="tiny muted">时段须覆盖全天且互不重叠。</p>
-      {draft.dc.periods.map((row, i) => <div className="period-row" key={i}>
-        {(['start', 'end'] as const).map(key => <TimePicker key={key} aria-label={'时段 ' + (i + 1) + (key === 'start' ? ' 开始' : ' 结束')}
-          value={row[key]} onValue={value => updatePeriod(i, { [key]: value })} />)}
-        <input type="number" min="0" step="0.01" aria-label={'时段 ' + (i + 1) + ' 单价'}
-          value={Number.isFinite(row.price) ? row.price : ''} onChange={e => updatePeriod(i, { price: e.target.valueAsNumber })} />
-        <button className="del-period" aria-label="删除时段" onClick={() => setDraft({ ...draft, dc: { ...draft.dc, periods: draft.dc.periods.filter((_, ix) => ix !== i) } })}>×</button>
-      </div>)}
-      <button className="link" onClick={() => setDraft({ ...draft, dc: { ...draft.dc, periods: [...draft.dc.periods, { start: '00:00', end: '01:00', price: 0 }] } })}>+ 添加时段</button>
-      {editEfficiency && <label className="tariff-row">直流效率 <input type="number" min="50" max="100" value={Number.isFinite(draft.dc.efficiency) ? draft.dc.efficiency : ''}
-        onChange={e => setDraft({ ...draft, dc: { ...draft.dc, efficiency: e.target.valueAsNumber } })} />%</label>}
-    </div>
-    {issue && <p role="alert">{issue}</p>}
-    <SheetButtons cancel={close} action={save} label="保存电价" />
-  </Sheet>;
+      cloud ? '行程来自零跑云车况采样，车辆行驶后会生成记录。' : 'App 后台记录需要登录零跑账号。'}</p>}
+    <ChildPageLink className="btn secondary sm" to={m.source === 'ha' ? '/ha' : cloud ? '/records-source' : '/background-guide'}>{m.source === 'ha' ? '同步设置' : cloud ? '记录设置' : 'App 后台记录设置'}</ChildPageLink></div>;
 }
 
 function DetailHeader({ row, charging = false, loading, active, onExport }: {
@@ -508,8 +456,10 @@ function DetailHeader({ row, charging = false, loading, active, onExport }: {
     <span className="sr-only">{title}，</span>
     <b>{value(trip ? row.distanceKm : row.kwh, 1)}</b> {trip ? 'km' : 'kWh'} <span>·</span>
     <b>{value(trip ? row.durationMin : chargeMinutes(row))}</b> 分钟
-  </span>} sub={<span className="record-detail-date">{calendar.format(row.startedAt)} · {clock(row.startedAt)} – {active ? '现在' :
-    <>{nextDay && calendar.format(row.endedAt!) + ' '}{clock(row.endedAt)}</>}</span>} />;
+    <Badge source={row.source} />
+  </span>} sub={<span className="record-detail-date"><RecordDate row={row} showSoc={trip}
+    date={calendar.format(row.startedAt) + ' · ' + clock(row.startedAt) + ' – ' + (active ? '现在' :
+      (nextDay ? calendar.format(row.endedAt!) + ' ' : '') + clock(row.endedAt))} /></span>} />;
 }
 
 export function TripDetail({ restoringSession = false }: { restoringSession?: boolean }) {
@@ -579,12 +529,12 @@ function TripDetailContent({ trip, loading = false, restoringSession = false, ac
       const place = address || (m.simulated && point && trip ? demoPlace(trip, pointClass === 'end') : undefined);
       const coords = point ? point.lat.toFixed(5) + ', ' + point.lon.toFixed(5) : routePending ? '正在读取位置…' : '暂无定位';
       return <div key={label} className="trip-leg"><i aria-hidden="true" className={'leg-dot ' + pointClass} />
-        <div className="trip-leg-body"><b>{label}</b><strong>{place || coords}</strong>{place && <small>{coords}</small>}</div>
+        <div className="trip-leg-body"><span className="sr-only">{label}</span><strong>{place || coords}</strong></div>
         <time>{clock(point?.at)}</time></div>;
     })}
   </div>;
   return <div className="record-detail-content">
-      {trip?.reconstructed && <Hint>{trip.mileageRemainder ? '本段为手机记录中尚未被 HA 行程覆盖的里程。' : '本段里程来自两次总里程表读数之差。'}起止时间为观测范围，实际驾驶时间未知。</Hint>}
+      {trip?.reconstructed && <Hint>{trip.mileageRemainder ? '本段为 App 后台记录中尚未被 HA 行程覆盖的里程。' : '本段里程来自两次总里程表读数之差。'}起止时间为观测范围，实际驾驶时间未知。</Hint>}
       {displayMap && (first ? <AmapView lat={active && last ? last.lat : first.lat} lon={active && last ? last.lon : first.lon} height={recordMapHeight} route={route} live={active} illustrated={m.simulated}
         animateRoute={animateRoute && !active} selectedAt={selectedAt} onRouteSelect={at => {
           selectSample(at);
@@ -605,9 +555,8 @@ function TripDetailContent({ trip, loading = false, restoringSession = false, ac
         { icon: 'gauge', label: active ? '实时车速' : '平均速度', reading: value(active ? speed : trip?.avgSpeedKmh), unit: 'km/h' },
         { icon: 'locate', label: '轨迹点', reading: value(showRoute ? trip?.pointCount : null), unit: '个' },
       ]} />
-      {trip && <MoreTripMetrics trip={trip} samples={samples} footer={<div className="detail-source"><Badge source={trip.source} />
-        {trip.socStart != null || trip.socEnd != null ? <span>电量 {socText(trip.socStart)} → {socText(trip.socEnd)}</span> : null}
-        {trip.gap && <span>采样存在缺口</span>}</div>} />}
+      {trip && <MoreTripMetrics trip={trip} samples={samples}
+        footer={trip.gap && <div className="detail-source">采样存在缺口</div>} />}
       </div>
       </RecordFaces>
       {trip?.source === 'live' && trip.energyKwh === null && (m.energySettings.capacityKwh === null ?
@@ -671,7 +620,7 @@ function ChargeDetailContent({ charge, loading = false }: { charge?: Charge; loa
   </div>;
   return <div className="record-detail-content">
     {pin && <AmapView lat={pin.lat} lon={pin.lon} height={recordMapHeight} marker="charge" illustrated={m.simulated}
-      name={m.simulated && charge ? demoPlace(charge) : '充电位置'} selectedAt={selectedAt ?? charge?.startedAt} />}
+      name={m.simulated && charge ? demoPlace(charge) : undefined} selectedAt={selectedAt ?? charge?.startedAt} />}
     <RecordFaces face={face} title="充电数据与费用" chart={charge && showSamples &&
       <Timeline title="充电采样" unit="kW" samples={samples} primarySamples={powerSamples} temperatures={temperatures}
         maxGap={900_000} selectedAt={selectedAt} onSelect={selectSample} />}>
@@ -685,21 +634,16 @@ function ChargeDetailContent({ charge, loading = false }: { charge?: Charge; loa
           { icon: 'battery', label: charge?.active ? '当前电量' : '结束电量', reading: value(charge?.socEnd, 1), unit: '%' },
           { icon: 'plug', label: '充电类型', reading: charge ? types[charge.type].replace(' · ', '') : '—' },
         ]} />
-        <ExpandableMetrics blocks={[breakdown]} footer={charge && <div className="detail-source">
-          {m.simulated ? '演示记录' : <Badge source={charge.source ?? 'phone'} />}
-          <span>{charge.active ? '充电中' : charge.partial ? '存在缺口' : '已完成'}</span>
-          {!!samples.length && <span>{samples.length} 个采样点</span>}
-        </div>} />
+        <ExpandableMetrics blocks={[breakdown]} footer={charge && (charge.active || charge.partial) &&
+          <div className="detail-source">{charge.active ? '充电中' : '存在缺口'}</div>} />
       </div>
     </RecordFaces>
   </div>;
 }
 
 const sources = [
-  ['phone', '手机记录', '由 App 查询零跑云车况，行程保存在本机。'],
-  ['ha', 'HA 同步', '只读同步详细行程、充电和历史采样。'],
-  ['hybrid', '手机记录 + HA 同步', '手机继续记录，连接到同车 HA 后自动合并。'],
-  ['off', '关闭记录', '停止采样与历史同步。'],
+  ['phone', 'App 后台记录'], ['ha', 'HA 同步'],
+  ['hybrid', 'App 后台记录 + HA 同步'], ['off', '关闭记录'],
 ] as const;
 export function RecordsSource() {
   const m = useModelContext();
@@ -714,44 +658,43 @@ export function RecordsSource() {
   const [exportOpen, setExportOpen] = useState(false);
   const ios = Capacitor.getPlatform() === 'ios';
   const iosRecording = supportsManualTrips();
-  const phoneAction = iosRecording
-    ? (m.simulated ? '选择后开启演示记录' : m.mode === 'ha' ? '登录零跑账号后可申请后台记录' : '选择后向 iOS 申请后台记录')
-    : m.background.supported ? '选择后自动开启手机后台记录' : '';
+  const haConnected = m.ha.connected && !m.ha.expired;
+  const background = m.background;
+  const status = m.mode !== 'cloud' ? m.simulated ? '演示模式' : '未登录' :
+    m.expired ? '登录已过期' : !m.canSee('mileage') ? '未授权里程' : background.busy ? '切换中' :
+    background.active ? '记录中' : iosRecording || background.supported ? '未运行' : '仅前台';
   function closeTariff() {
     if (state?.tariffFromSettings) navigate(-1);
     else setSettings({}, { replace: true, state });
   }
-  return <><AppBar title="记录与数据源" back="/records" returnToOrigin sub="行程与充电记录的来源" /><div className="page no-nav">
-    <Section title="选择数据源">{sources.filter(([key]) => key !== 'hybrid' || m.mode !== 'ha').map(([key, label, note]) => {
+  return <><AppBar title="记录与数据源" back="/records" returnToOrigin /><div className="page no-nav records-source">
+    <Section title="选择数据源">{sources.filter(([key]) => key !== 'hybrid' || m.mode !== 'ha').map(([key, label]) => {
       const disabled = !m.phoneRecordingAvailable && sourceUsesPhone(key);
       const badge = disabled ? '无法使用' : key === defaultRecordSource ? '默认' : key === 'ha' ? '推荐' : '';
-      const description = disabled ? harmonyPhoneRecordingIssue : phoneAction && sourceUsesPhone(key)
-        ? phoneAction + (key === 'hybrid' ? '，与同车 HA 行程合并。' : '。') : note;
-      return <button type="button" key={key} className={'source-opt' + (key === m.source ? ' on' : '')} aria-pressed={key === m.source} disabled={disabled}
-        onClick={() => { m.selectRecordSource(key); if (key === 'ha' || key === 'hybrid' && m.mode === 'cloud' && !m.ha.connected) openChild('/ha'); }}>
-        <span className="radio" /><span className="so-body"><b>{label}</b><small>{description}</small></span>{badge && <span className="pill">{badge}</span>}</button>;
-    })}{m.phoneRecordingAvailable && <p className="tiny muted">使用手机记录（含 HA 同步）会持续查询车况，可能加快手机耗电。</p>}</Section>
-    {m.usesPhone && (m.manualTrip.available ? <ManualTripCard settings /> : <Section title={ios ? '后台记录' : '后台常驻'}><p className="tiny muted" role="status">{m.mode !== 'cloud' ? '登录零跑账号后可采集车辆上报。' :
-      iosRecording ? (m.expired ? '登录已过期，请重新登录。' : '需要选择有里程授权的车辆。') :
-      m.background.active ? '手机后台记录已启动。' : m.background.busy ? '正在切换后台记录…' :
-        m.background.notice || (m.background.supported ? '手机后台记录未运行。' : '此平台在应用前台时查询车况。')}</p>
-      {m.background.supported && !m.background.active && m.mode === 'cloud' && !m.expired && m.canSee('mileage') &&
-        <button className="btn accent sm" disabled={m.background.busy} onClick={() => void m.background.setActive(true)}>继续记录</button>}
-      <ChildPageLink className="btn secondary sm" to="/background-guide">{ios ? '查看 iPhone 后台记录指南' : '打开后台常驻设置'}</ChildPageLink></Section>)}
-    {m.usesHA && <Section title="Home Assistant"><p className="tiny muted">{!m.ha.connected || m.ha.expired ? '未连接' :
-      m.source === 'hybrid' && m.ha.error ? '等待连接 HA · 手机继续记录' : '已连接'}</p>
-      <ChildPageLink className={m.ha.connected && !m.ha.expired ? 'btn secondary sm' : 'btn accent sm'} to="/ha">{m.ha.connected && !m.ha.expired ? '管理 HA 连接' : '登录 Home Assistant'}</ChildPageLink></Section>}
-    {m.source === 'off' && <Hint>已关闭记录。已有行程和充电记录仍可查看。</Hint>}
-      <Section title="充电费用">
-        <Row icon="bolt" title="电价设置" sub="交流峰谷 · 直流分时" onClick={() => setSettings({ setting: 'tariff' }, { state: { ...state, tariffFromSettings: true } })} />
-      </Section>
-      <Section title="数据管理">
-        <p className="tiny muted">旧版无法确认账号归属的删除标记和手工费用不再自动显示，部分已隐藏行程可能重新出现。Home Assistant 历史会重新同步。</p>
-        <Row icon="clock" title="同步范围" sub={'Recorder 最近 ' + (m.ha.config?.days ?? 30) + ' 天'} right="修改"
-          onClick={() => m.ha.config ? setSelection(true) : openChild('/ha')} />
-        <Row icon="file" title="导出记录" label="导出记录" sub="CSV · 脱敏" onClick={() => setExportOpen(true)} disabled={!m.canSee('mileage')} />
-        <Row icon="trash" title="清理本地记录" sub="本车的采样和同步副本" onClick={() => { setConfirm(''); setCleanup(true); }} />
-      </Section>
+      return <button type="button" key={key} className={'source-opt' + (key === m.source ? ' on' : '')} aria-pressed={key === m.source}
+        disabled={disabled} aria-description={disabled ? harmonyPhoneRecordingIssue : undefined}
+        onClick={() => { m.selectRecordSource(key); if (key === 'ha' || key === 'hybrid' && m.mode === 'cloud' && !haConnected) openChild('/ha'); }}>
+        <span className="radio" /><span className="so-body"><b>{label}</b></span>{badge && <span className="pill">{badge}</span>}</button>;
+    })}{m.phoneRecordingAvailable && <p className="tiny muted">App 后台记录会持续同步车况，可能加快手机耗电。</p>}</Section>
+    {m.usesPhone && (m.manualTrip.available ? <ManualTripCard settings /> : <Section>
+      <Row icon="phone" title={ios ? '查看 iPhone 后台记录指南' : '打开后台常驻设置'} right={status} to="/background-guide" keepOrigin />
+      {background.notice && <div role="status">{background.notice}</div>}
+      {background.supported && !background.active && m.mode === 'cloud' && !m.expired && m.canSee('mileage') &&
+        <button className="btn accent sm" disabled={background.busy} onClick={() => void background.setActive(true)}>继续记录</button>}
+    </Section>)}
+    {m.usesHA && <Section>
+      <Row icon="server" title={haConnected ? '管理 HA 连接' : '登录 Home Assistant'} to="/ha" keepOrigin
+        right={haConnected ? m.ha.error ? '连接中断' : '已连接' : '未连接'} />
+    </Section>}
+    <Section>
+      <Row icon="bolt" title="电价设置" onClick={() => setSettings({ setting: 'tariff' }, { state: { ...state, tariffFromSettings: true } })} />
+    </Section>
+    <Section title="数据管理">
+      <Row icon="clock" title="同步范围" right={(m.ha.config?.days ?? 30) + ' 天'}
+        onClick={() => m.ha.config ? setSelection(true) : openChild('/ha')} />
+      <Row icon="file" title="导出记录" label="导出记录" onClick={() => setExportOpen(true)} disabled={!m.canSee('mileage')} />
+      <Row icon="trash" title="清理本地记录" onClick={() => { setConfirm(''); setCleanup(true); }} />
+    </Section>
       {settings.get('setting') === 'tariff' && <TariffSheet close={closeTariff} />}
       {exportOpen && m.canSee('mileage') && <ExportRecords {...m.records} key={m.tripScope}
         close={() => setExportOpen(false)} saved={() => { setExportOpen(false); m.setToast('已导出记录'); }} />}

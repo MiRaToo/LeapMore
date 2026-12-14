@@ -170,8 +170,13 @@ try {
 
   await route('/amap'); await until('!!document.querySelector(".amap-settings .amap-key-form")');
   await until('document.querySelector(' + JSON.stringify(toggle) + ')?.disabled');
+  assert.equal(await tab.run('!!document.querySelector(".amap-key-form .btn.ink-button")'),false);
+  await tab.click('.key-status [aria-label="如何获取 Key"]');
+  await until('!!document.querySelector("dialog[open] .amap-key-steps")');
+  await tab.click('dialog[open] [aria-label=关闭]');
+  await enterKey('12345');
+  await until('document.querySelector(".amap-key-form [role=status]")?.textContent.includes("32 位")');
   await enterKey(goodKey);
-  await clickText('保存');
   await until('document.querySelector(".amap-key-form [role=status]")?.textContent === "已保存到本机。"');
   assert.equal(await tab.run('!!document.querySelector("dialog[open]")'), false);
   await tab.send('Animation.setPlaybackRate', { playbackRate: 0 });
@@ -225,7 +230,6 @@ try {
   await until('document.querySelector(' + JSON.stringify(toggle) + ')?.disabled === false');
   assert.equal(await tab.run('document.querySelector(' + JSON.stringify(toggle) + ').getAttribute("aria-checked")'), 'false');
   await tab.click(toggle);
-  await clickText('保存');
   await until('document.querySelector(".amap-key-form [role=status]")?.textContent === "已保存到本机。"');
   assert.equal(await tab.run('!!document.querySelector("dialog[open]")'), false);
   await tab.send('Animation.setPlaybackRate', { playbackRate: 0 });
@@ -271,7 +275,6 @@ try {
   await route('/amap'); await until('!!document.querySelector(".amap-key-form .btn.ghost")');
   await until('document.querySelector(' + JSON.stringify(toggle) + ')?.getAttribute("aria-checked") === "true"');
   await enterKey(invalidKey);
-  await clickText('保存');
   await until('document.querySelector(".amap-key-form [role=status]")?.textContent === "已保存到本机。"');
   assert.equal(await tab.run('!!document.querySelector("dialog[open]")'), false);
   await route('/trips/demo-trip-0');
@@ -280,7 +283,11 @@ try {
   assert.equal(requests.filter(key => key === invalidKey).length, 1);
 
   await route('/amap'); await until('!!document.querySelector(".amap-key-form .btn.ghost")');
-  await clickText('清除自填 Key'); await until('document.querySelector(".amap-key-form .key-status small")?.textContent === "未配置"');
+  await clickText('清除自填 Key');
+  await clickText('取消');
+  assert.equal(await tab.run('document.querySelector(".amap-key-form .key-status small")?.textContent'), '已配置');
+  await clickText('清除自填 Key');
+  await clickText('确认清除'); await until('document.querySelector(".amap-key-form .key-status small")?.textContent === "未配置"');
   await route('/amap'); await until('!!document.querySelector(".amap-settings .amap-key-form")');
   await until('document.querySelector(' + JSON.stringify(toggle) + ')?.disabled === true');
   assert.equal(await tab.run('document.querySelector(' + JSON.stringify(toggle) + ').getAttribute("aria-checked")'), 'false');
@@ -300,8 +307,7 @@ try {
   await route('/amap');
   await until('!!document.querySelector("[aria-label=使用高德地图]:not(:disabled)")');
   await tab.click('[aria-label=使用高德地图]');
-  await tab.click('[aria-label=高德底图配色] button:last-child');
-  await clickText('保存');
+  await tab.click('[aria-label=高德底图配色] button:first-child');
   await until('document.querySelector(".amap-key-form [role=status]")?.textContent === "已保存到本机。"');
   await route('/location');
   await until('!!document.querySelector(".location-map .amap-key-image")?.naturalWidth');
@@ -313,6 +319,16 @@ try {
   await until('document.documentElement.dataset.platform === "android" && !!document.querySelector(".location-map .amap-key-image")?.naturalWidth');
   await route('/home');
   await until('!!document.querySelector(".home-mini-map .amap-key-image")?.naturalWidth');
+  const beforeReopen = requests.length;
+  await tab.run('window.savedFullMap = document.querySelector(".location-map .amap-key-image"); window.savedMiniMap = document.querySelector(".home-mini-map .amap-key-image"); void 0');
+  await route('/location');
+  await until('!!document.querySelector(".location-page:not([hidden]) .location-map .amap-key-image")?.naturalWidth');
+  assert.ok(await tab.run('window.savedFullMap === document.querySelector(".location-map .amap-key-image")'));
+  await route('/home');
+  await until('!!document.querySelector(".vehicle-surfaces[data-view=home]")');
+  assert.ok(await tab.run('window.savedMiniMap === document.querySelector(".home-mini-map .amap-key-image")'));
+  await wait(480);
+  assert.equal(requests.length, beforeReopen, '在首页和车辆位置之间往返不应重新请求底图');
   const beforeTabs = requests.length;
   await tab.run('window.savedMiniMap = document.querySelector(".home-mini-map .amap-key-image"); void 0');
   await route('/mine');
@@ -325,11 +341,10 @@ try {
   await route('/amap');
   await until('document.querySelector(".amap-key-form .key-status small")?.textContent === "已配置"');
   assert.equal(await tab.run('document.querySelectorAll(".amap-key-form [role=switch]").length'), 0);
-  assert.equal(await tab.run('document.querySelector("[aria-label=高德底图配色] button:last-child").ariaPressed'), 'true');
+  assert.equal(await tab.run('document.querySelector("[aria-label=高德底图配色] button:first-child").ariaPressed'), 'true');
   assert.equal(await tab.run('getComputedStyle(document.querySelector(".amap-example .amap-tiles")).filter'), 'none');
-  await tab.click('[aria-label=高德底图配色] button:first-child');
+  await tab.click('[aria-label=高德底图配色] button:last-child');
   await until('getComputedStyle(document.querySelector(".amap-example .amap-tiles")).filter.includes("amap-paper-light")');
-  await clickText('保存');
   await until('localStorage.getItem("leapmore.amapPalette") === JSON.stringify("soft")');
   await route('/home');
   await until('!!document.querySelector(".home-mini-map .amap-paper .amap-key-image")');

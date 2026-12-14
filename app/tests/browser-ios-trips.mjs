@@ -259,7 +259,7 @@ try {
   const checkHomeTools = () => until(`(() => {
     const tools = [...document.querySelectorAll('.app-view .home-entries .entry')];
     const cards = document.querySelector('.app-view .home-cards .grid2')?.getBoundingClientRect();
-    return cards && tools.map(item => item.textContent).join() === '充电,胎压,控制,外观' && tools.every(item => {
+    return cards && tools.map(item => item.textContent).join() === '充电,胎压,控制' && tools.every(item => {
       const box = item.getBoundingClientRect();
       const label = item.querySelector('.entry-title').getBoundingClientRect();
       return box.height >= 44 && box.top >= cards.bottom - 1 && label.bottom < innerHeight - 64 &&
@@ -376,9 +376,8 @@ try {
   await until('window.edgeBackEnabled === true');
   await edgeBack();
   await until('location.hash === "#/mine" && !document.querySelector(".swipe-back-snapshot")');
-  await route('/home');
-  await until(`!!document.querySelector('.home a[href="#/appearance"]')`);
-  await b.click('.home a[href="#/appearance"]');
+  await until(`!!document.querySelector('.mine-page a[href="#/appearance"]')`);
+  await b.click('.mine-page a[href="#/appearance"]');
   await until(`!!document.querySelector('.appearance-route:not([hidden]) .appearance-controls h2')`);
   const settingsY = await b.run(`(() => {
     const r = document.querySelector('.appearance-controls h2').getBoundingClientRect();
@@ -386,9 +385,10 @@ try {
   })()`);
   await touch('touchStart', { x: 60, y: settingsY });
   for (const x of [95, 130, 165, 205]) await touch('touchMove', { x, y: settingsY });
-  assert.equal(await b.run('!!document.querySelector(".swipe-back-snapshot .home")'), true, 'The vehicle appearance settings heading can start an interactive return');
+  assert.equal(await b.run('!!document.querySelector(".swipe-back-snapshot .mine-page")'), true, 'The vehicle appearance settings heading can start an interactive return');
   await touch('touchEnd');
-  await until('location.hash === "#/home" && !document.querySelector(".swipe-back-snapshot")');
+  await until('location.hash === "#/mine" && !document.querySelector(".swipe-back-snapshot")');
+  await route('/home');
   await checkHomeTools();
   const detailRoute = '/charges/edge-back-fixture';
   const chargeBack = '.appbar a[aria-label="返回"][href="#/records?tab=charges"]';
@@ -494,18 +494,18 @@ try {
   await selectSource('关闭记录');
   await route('/records'); await revealFixtureRecord(); await until('document.body.innerText.includes("10.4 km")');
   assert.equal(await b.run('!!document.querySelector(".manual-trip,.recording")'), false);
-  await b.run('requestRecordingShortcut(0, true)'); await until('window.shortcutResult?.includes("启用手机记录")');
-  await selectSource('手机记录');
+  await b.run('requestRecordingShortcut(0, true)'); await until('window.shortcutResult?.includes("启用 App 后台记录")');
+  await selectSource('App 后台记录');
   await until('tripCounts().start === ' + (starts + 1));
   await phase('recording');
   assert.equal(await b.run("document.querySelector('.manual-trip-name b').textContent"),'后台记录');
-  await selectSource('手机记录');
+  await selectSource('App 后台记录');
   await route('/records'); await phase('recording');
   assert.equal(await b.run('tripCounts().start'), starts + 1);
   await b.click('.manual-trip button'); await phase('ended');
   await route('/records-source'); await phase('ended');
   await b.run('window.denyNextTripStart = true');
-  await selectSource('手机记录');
+  await selectSource('App 后台记录');
   await until('document.querySelector(".manual-trip-note")?.textContent.includes("系统暂未允许")');
   assert.equal(await b.run('document.querySelector(".manual-trip button").textContent'),'开始记录');
   await b.click('.manual-trip button'); await phase('recording');
@@ -684,8 +684,8 @@ try {
   await b.run("localStorage.setItem('leapmore.source', JSON.stringify('hybrid'))"); await b.reload();
   await until('document.body.innerText.includes("开启后台记录")');
   assert.equal(await b.run("sessionStorage.getItem('android-starts')"), null);
-  await selectSource('手机记录');
-  await until('document.body.innerText.includes("手机后台记录已启动")');
+  await selectSource('App 后台记录');
+  await until('document.body.innerText.includes("记录中")');
   const webBeforeNative = await b.run('tripCounts().web["review-c10"]');
   await b.run('androidTick(5101,false)');
   await b.reload();
@@ -693,7 +693,7 @@ try {
     sessionStorage.getItem('trip-fixture-account') + ':review-c10'))?.some(frame => frame.data.odometer === 5101))`);
   assert.equal(await b.run('tripCounts().web["review-c10"]'), webBeforeNative);
   await b.run('androidForeground()');
-  await selectSource('手机记录');
+  await selectSource('App 后台记录');
   await route('/records'); await b.reload();
   await until('!!document.querySelector(".period-summary")');
   assert.equal(await b.run("Number(sessionStorage.getItem('android-starts'))"), 1);
@@ -721,22 +721,22 @@ try {
   await until('document.body.innerText.includes("可能加快手机耗电")');
   await b.run(`sessionStorage.setItem('android-paused-' + ${JSON.stringify(recorderScope)}, 'task-removed'); sessionStorage.setItem('android-sessions-' + ${JSON.stringify(recorderScope)}, JSON.stringify([{reason:'task-removed',stoppedAt:Date.now()}]))`);
   await b.reload();
-  await until('document.body.innerText.includes("手机后台记录已启动")');
+  await until('document.body.innerText.includes("记录中")');
   await b.run(`sessionStorage.removeItem('android-running'); sessionStorage.setItem('android-sessions-' + ${JSON.stringify(recorderScope)}, JSON.stringify([{processExitReason:10}]))`);
   await b.reload();
   await until('document.body.innerText.includes("可手动继续记录")');
   assert.equal(await b.run("sessionStorage.getItem('android-running')"), null);
   await b.run('[...document.querySelectorAll("button")].find(el => el.textContent === "继续记录").click()');
-  await until('document.body.innerText.includes("手机后台记录已启动")');
-  await selectSource('手机记录 + HA 同步');
+  await until('document.body.innerText.includes("记录中")');
+  await selectSource('App 后台记录 + HA 同步');
   await until('location.hash === "#/ha" && !!sessionStorage.getItem("android-running")');
   await selectSource('HA 同步');
   await until('!sessionStorage.getItem("android-running")');
-  await selectSource('手机记录');
+  await selectSource('App 后台记录');
   await until('!!sessionStorage.getItem("android-running")');
   await selectSource('关闭记录');
   await until('!sessionStorage.getItem("android-running")');
-  await selectSource('手机记录');
+  await selectSource('App 后台记录');
   await route('/records');
   await until('!!document.querySelector(".period-summary")'); assert.equal(await b.run('!!document.querySelector(".manual-trip")'),false);
   await route('/charging'); await until('!!document.querySelector(".charging-status")');

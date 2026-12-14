@@ -20,7 +20,9 @@ import { ChildPageLink } from '../../ui/pageNavigation';
 import { SettingsPage } from '../settings/SettingsPage';
 import { DemoRoads } from './DemoRoads';
 import { AmapView, homeMapAnchor } from './AmapView';
-import { mapPoint } from './Location';
+import { mapPoint } from './mapPoint';
+import { widgetMapSnapshot } from './widgetMap';
+import { useAmapKey } from './AmapKey';
 
 type WidgetSize = 'small' | 'medium' | 'large';
 function useWidgetData() {
@@ -52,6 +54,22 @@ export function PublishWidget() {
   const { current, range, state, model, commands, controls, rangeLabel, power } = useWidgetData();
   const pin = useSurfacePin('widget', widgetDirectScope(model));
   const direct = !!model.vehicle?.vin && !!widgetDirectScope(model) && pin.data === true;
+  const location = current.location;
+  const point = model.booted && model.vehicle && !model.expired && !model.simulated && model.canSee('location')
+    && location && location.coordinate !== 'unknown' && ['android', 'ios'].includes(Capacitor.getPlatform())
+    ? mapPoint(location) : null;
+  const { data: installed } = useQuery({
+    queryKey: ['large-widget-installed'], queryFn: widgetBridge.hasLargeWidget, enabled: !!point,
+    refetchInterval: 60000, refetchOnWindowFocus: 'always', retry: false,
+  });
+  const { appleMaps, ready: mapReady } = useAmapKey(!!point && !!installed);
+  const lat = Number(point?.lat.toFixed(4)), lon = Number(point?.lon.toFixed(4));
+  const canMap = !!point && !!installed && mapReady && Number.isFinite(lat) && Number.isFinite(lon);
+  const { data: mapImage } = useQuery({
+    queryKey: ['widget-map', widgetVehicle(model), lat, lon, appleMaps, model.colorScheme],
+    queryFn: () => widgetMapSnapshot(lat, lon, appleMaps, model.colorScheme === 'dark'),
+    enabled: canMap, staleTime: 600000, gcTime: 0, retry: 1,
+  });
   const summary = model.vehicle && !model.expired ? {
     vehicle: widgetVehicle(model),
     vehicleName: model.name,
@@ -68,7 +86,7 @@ export function PublishWidget() {
     state, sentry: commands.sentryActive, charging: commands.chargeLabel, chargeStatus: current.charging, power,
     inside: value(current.inside, 1) + '℃', locked: commands.locked === null ? '锁状态未知' : commands.locked ? '已锁' : '未锁',
     odometer: model.canSee('mileage') ? (current.odometer?.toLocaleString('zh-CN', { maximumFractionDigits: 0 }) ?? '—') + ' km' : '',
-    // Widgets can open the location page. Never publish a position or address to shared storage.
+    ...(canMap && mapImage && { mapImage, mapSource: appleMaps ? 'Apple 地图' : '高德地图' }),
     canLocate: model.canSee('location'),
     colorScheme: model.colorScheme, climateOn: !!commands.climateOn, trunkOpen: commands.trunk === true,
     lockAction: controls[0].label, climateAction: controls[1].label, trunkAction: controls[2].label, findAction: controls[3].label,
@@ -225,7 +243,7 @@ const widgetSteps = {
   android: [
     ['打开小组件列表', '长按桌面空白处，选择「小组件」或「桌面工具」。'],
     ['放置卡片', '找到 LeapMore，长按想要的尺寸，拖到桌面。'],
-    ['调整宽度', '在支持五列的桌面上，长按中号或大号卡片可横向拉宽。小号保持 2×2。'],
+    ['调整宽度', '五列桌面可直接选 5×2 或 5×4。也可以长按中号或大号卡片，拖动边缘调整宽度。'],
   ],
 };
 
@@ -249,6 +267,13 @@ export function WidgetPreview() {
   const phone = platform === 'android' || (platform === 'web' && /Android/i.test(navigator.userAgent)) ? 'android' : 'ios';
   const title = platform === 'ios' ? '桌面卡片与控制中心' : '桌面卡片与快捷方式';
   const [size, setSize] = useState<WidgetSize>('medium');
+  const navigate = useNavigate();
+  const qc = useQueryClient();
+  async function pin() {
+    if (!await widgetBridge.pin(size, size === 'small' ? 2 : width)) return navigate('/widgets/guide');
+    // Recheck placement after the system's confirmation sheet closes.
+    window.setTimeout(() => void qc.invalidateQueries({ queryKey: ['large-widget-installed'] }), 4000);
+  }
   const [width, setWidth] = useState<4 | 5>(4);
   const [params] = useSearchParams();
   const guide = useMatch('/widgets/guide');
@@ -270,7 +295,7 @@ export function WidgetPreview() {
     <figure className="widget-desktop" data-phone={phone} data-columns={size === 'small' ? 2 : columns}>
       <section className={'widget widget-' + size} style={colors as CSSProperties} aria-label="桌面预览">
         <header className="widget-head">
-          <div className="widget-vehicle"><Icon name="car" size={16} /><b>{model.name}</b></div>
+          <div className="widget-vehicle"><b>{model.name}</b></div>
           <div className="widget-state" data-stale={!available || undefined}>
             {commands.sentryActive && <SentryIndicator />}<span>{state}</span>
           </div>
@@ -313,9 +338,12 @@ export function WidgetPreview() {
     </div>
     {phone === 'android' && size !== 'small' && <div className="widget-columns">桌面宽度
       <Seg current={width} options={[[4, '4 列'], [5, '5 列']]} choose={setWidth} label="桌面宽度" /></div>}
+    {platform === 'android' && <button type="button" className="btn accent widget-pin" onClick={pin}>
+      添加 {size === 'small' ? '2×2' : columns + (large ? '×4' : '×2')} 到桌面
+    </button>}
     <SurfaceControlSettings key={'widget:' + scope} surface="widget" scope={scope} />
     {(platform === 'ios' || platform === 'android') &&
       <SurfaceControlSettings key={'shortcut:' + scope} surface="shortcut" scope={scope} shortcutsTo={'/quick-controls?from=widgets' + (fromMine ? '&entry=mine' : '')} />}
-    <Row list icon="layout" title="添加到桌面" to="/widgets/guide" keepOrigin />
+    <Row list icon="layout" title={platform === 'android' ? '手动添加指南' : '添加到桌面'} to="/widgets/guide" keepOrigin />
   </SettingsPage>;
 }

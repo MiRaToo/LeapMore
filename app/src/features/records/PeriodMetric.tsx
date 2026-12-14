@@ -16,12 +16,14 @@ export function StatIcon({ icon }: { icon: IconName }) {
   return <span className="stat-icon"><Icon name={icon} size={15} /></span>;
 }
 
-export function MetricCard({ icon, label, reading, unit, note, children }: {
-  icon: IconName; label: string; reading: string; unit?: string; note?: string; children?: ReactNode;
+export function MetricCard({ icon, label, reading, unit, note, children, pending }: {
+  icon: IconName; label: string; reading: string; unit?: string; note?: string; children?: ReactNode; pending?: boolean;
 }) {
   return <div className="card stat energy-metric">
     <div className="k metric-label"><StatIcon icon={icon} />{label}</div>
-    <strong className="v num" data-digits={reading.length >= 8 ? 'long' : reading.length >= 6 ? 'mid' : 'short'}><MotionValue text={reading} /></strong>
+    <strong className="v num" data-digits={pending ? 'short' : reading.length >= 8 ? 'long' : reading.length >= 6 ? 'mid' : 'short'}>
+      <MotionValue text={reading} pending={pending} />
+    </strong>
     {unit && <div className="energy-unit">{unit}</div>}
     <div className="stat-foot">{children}{note && <span>{note}</span>}</div>
   </div>;
@@ -60,8 +62,8 @@ export function MiniPlot({ points, slots = points.length, line = false, label }:
   </svg>;
 }
 
-export function PeriodMetric({ label, icon, period, metric, wide, rows, hours, officialTotal }: {
-  label: string; icon: IconName; period: EnergyPeriod; metric: Metric; wide: boolean;
+export function PeriodMetric({ label, icon, period, metric, wide, loading, rows, hours, officialTotal }: {
+  label: string; icon: IconName; period: EnergyPeriod; metric: Metric; wide: boolean; loading: boolean;
   rows: EnergyDay[]; hours: Readings[]; officialTotal?: number | null;
 }) {
   const known = rows.flatMap(row => row[metric] === null ? [] : [row[metric]]);
@@ -75,18 +77,20 @@ export function PeriodMetric({ label, icon, period, metric, wide, rows, hours, o
   const slots = hourly ? 24 : period === 'week' ? 7 : rows.length;
   const chartLabel = hourly ? '按出发小时' : period === 'week' ? '本周逐日' : '本月逐日';
   const plot = <MiniPlot points={points} slots={slots} label={chartLabel + (metric === 'km' ? '里程' : '能耗')} />;
-  if (!wide) return <MetricCard icon={icon} label={label} reading={statNumber(total)} unit={unit} note={note}>{!note && plot}</MetricCard>;
+  if (!wide) return <MetricCard icon={icon} label={label} reading={statNumber(total)} pending={loading} unit={unit} note={loading ? undefined : note}>
+    {!loading && !note && plot}
+  </MetricCard>;
   const average = total !== null && !hourly ? '日均 ' + value(total / rows.length, 1) + ' ' + unit : undefined;
   return <div className={'card period-metric metric-' + metric}>
     <div className="period-reading"><span className="k"><StatIcon icon={icon} />{label}</span>
       <strong className="num" data-length={statNumber(total).length > 7 ? 'long' : 'short'}>
-        <MotionValue text={statNumber(total)} /><small className="energy-unit"> {unit}</small>
+        <MotionValue text={statNumber(total)} pending={loading} /><small className="energy-unit"> {unit}</small>
       </strong>
-      <small>{note ?? average ?? (hourly ? '已记录行程' : '暂无数据')}</small>
+      <small>{loading ? '正在读取…' : note ?? average ?? (hourly ? '已记录行程' : '暂无数据')}</small>
     </div>
-    {hasPoints ? <div className="period-plot">
+    {!loading && (hasPoints ? <div className="period-plot">
       <small>{chartLabel}</small>{plot}
       <div><small>{hourly ? '0 时' : dateCaption(rows[0].day)}</small><small>{hourly ? '23 时' : dateCaption(rows[rows.length - 1].day)}</small></div>
-    </div> : hourly && total !== null && <small className="period-no-detail">仅有当日汇总</small>}
+    </div> : hourly && total !== null && <small className="period-no-detail">仅有当日汇总</small>)}
   </div>;
 }

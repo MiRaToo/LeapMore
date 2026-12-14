@@ -52,7 +52,7 @@ export function RecordRow({ row, view, mapStyle, places, onDelete, onExport }: {
   </> : !trip && !simple && location && simulated ? demoPlace(row) : undefined;
   const station = !trip && !simulated && location ? <ChargePlace point={row.position} /> : undefined;
   const visual = simple ? <Icon name={trip ? 'route' : 'plug'} size={21} /> : trip ?
-    <TripThumbnail trips={previewTrips} mapStyle={mapStyle} /> : <ChargeThumbnail charge={row} />;
+    <TripThumbnail trips={previewTrips} mapStyle={mapStyle} /> : <ChargeThumbnail charge={row} combined={card} />;
   const amount = <span className="record-amount num">{value(trip ? row.distanceKm : row.kwh, 1)} <small>{trip ? 'km' : 'kWh'}</small></span>;
   return <SwipeRecord className={'trip-row' + (card ? ' trip-card' : simple ? '' : ' trip-row-with-map')}
     to={(trip ? '/trips/' : '/charges/') + encodeURIComponent(row.id)} onDelete={onDelete} onExport={onExport}>

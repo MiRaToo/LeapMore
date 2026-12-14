@@ -42,6 +42,8 @@ html[data-theme=dark] :is(.energy-page,.card-library,.expense-card,.composition-
 .energy-metric .energy-unit { white-space: normal; font-size: 11px; font-weight: 400; margin-top: 2px; line-height: 1.25; }
 .stat-foot { margin-top: auto; display: grid; gap: 3px; padding-top: 6px; color: var(--text2); font-size: 11px; }
 .stat-mini-plot { display: block; color: var(--tone); width: 100%; height: 20px; overflow: visible; }
+/* Allow for the percentile, its progress bar and the efficiency caption. */
+[data-energy-card=rank] .energy-metric { min-height: 126px; }
 .rank-progress { height: 5px; background: var(--card-2); background: color-mix(in srgb,var(--tone) 18%,transparent); border-radius: 5px; }
 .rank-progress span { display: block; height: 100%; background: var(--tone); border-radius: inherit; }
 .card.period-metric {
@@ -89,6 +91,12 @@ html[data-theme=dark] :is(.energy-page,.card-library,.expense-card,.composition-
 .schip[aria-pressed=true] { color: var(--series); font-weight: 580; }
 .schip[aria-pressed=true]::after { content: ''; position: absolute; bottom: 6px; left: calc(50% - 8px); width: 16px; height: 2px; border-radius: 4px; background: currentColor; }
 .trend-card .chart-svg { margin-top: -3px; }
+.trend-card .composition-note { margin-top: 4px; min-height: 1.4em; }
+.expense-day-plot { position: relative; }
+.expense-plot-status {
+  position: absolute; top: 44%; left: 50%; transform: translate(-50%,-50%); text-align: center;
+  width: max-content; max-width: 96%; padding: 2px 6px; background: var(--card); pointer-events: none;
+}
 .energy-trend-footer { margin-top: 6px; color: var(--text2); font-size: 12px; }
 .trend-card .energy-trend-footer b { color: var(--series); font-weight: 550; }
 .breakdown-card .chart-head { justify-content: start; flex-wrap: wrap; gap: 4px 9px; }
@@ -139,6 +147,7 @@ html[data-theme=dark] :is(.energy-page,.card-library,.expense-card,.composition-
   .energy-grid .energy-metric { padding-inline: 7px; }
   .energy-metric .k { font-size: 10.5px; gap: 3px; }
   .stat-foot, .energy-metric .energy-unit { font-size: 10.5px; }
+  [data-energy-card=rank] .energy-metric { min-height: 134px; }
   .energy-grid .chart-head h3 { font-size: 13px; gap: 4px; }
   .energy-grid .seg button, .schip { padding-inline: 5px; }
   .library-item { padding-inline: 6px; font-size: 12px; gap: 4px; }
