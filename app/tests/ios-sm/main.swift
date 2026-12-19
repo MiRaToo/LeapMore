@@ -1,4 +1,5 @@
 import CryptoKit
+import CoreBluetooth
 import Foundation
 
 // Synthetic VehicleKeySmTest.certificate(true/false), never a vehicle credential.
@@ -13,6 +14,37 @@ precondition(discovery.matches(name: nil, manufacturer: nil, service: Data("TEST
 precondition(!discovery.matches(name: "EV-789abc", manufacturer: nil, service: nil))
 precondition(!discovery.matches(name: "EV-123456789abd", manufacturer: nil, service: Data([1, 2, 3])))
 precondition(!discovery.matches(name: "车辆蓝牙", manufacturer: nil, service: nil))
+for value in ["0109", "00000109", "00000109-0000-1000-8000-00805F9B34FB"] {
+    precondition(VehicleKeyDiscovery.protocolMinor(CBUUID(string: value).uuidString) == 9)
+}
+precondition(VehicleKeyDiscovery.protocolMinor("0108") == 8)
+precondition(VehicleKeyDiscovery.protocolMinor("FFFE") == nil)
+precondition(VehicleKeyDiscovery.protocolMinor("00000109-0000-1000-8000-00805F9B34FC") == nil)
+let both = VehicleKeyMode(autoUnlock: true, autoLock: true)
+precondition(VehicleKeyProtocol.configurationBody(both, modernCar: true, minor: 8, seconds: 77).count == 16)
+precondition(VehicleKeyProtocol.configurationBody(both, modernCar: false, minor: 9, seconds: 77).count == 18)
+
+func checkDiagnostics() throws {
+    let suite = UUID().uuidString
+    let defaults = UserDefaults(suiteName: suite)!
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let account = "fixture-account", vin = "TEST0000000000000"
+    for automatic in [false, false, false, false, true, true, true, true] {
+        let trace = VehicleKeyTrace(account: account, vin: vin, automatic: automatic, defaults: defaults)
+        trace.note("已向系统发起蓝牙连接")
+        trace.note("无法连接车辆蓝牙。", error: NSError(domain: "private-domain", code: 7,
+            userInfo: [NSLocalizedDescriptionKey: "private-device"]))
+    }
+    let runs = VehicleKeyTrace.runs(account: account, vin: vin, defaults: defaults)
+    precondition(runs.count == 6 && runs.filter { $0["automatic"] as? Bool == true }.count == 3)
+    precondition(VehicleKeyTrace.runs(account: "other", vin: vin, defaults: defaults).isEmpty)
+    precondition(VehicleKeyTrace.runs(account: account, vin: "other", defaults: defaults).isEmpty)
+    let report = String(decoding: try JSONSerialization.data(withJSONObject: runs), as: UTF8.self)
+    precondition(report.contains("\"code\":7") && !report.contains("private") && !report.contains(account) && !report.contains(vin))
+    VehicleKeyTrace.clear(defaults: defaults)
+    precondition(VehicleKeyTrace.runs(account: account, vin: vin, defaults: defaults).isEmpty)
+}
+try checkDiagnostics()
 func material(_ publicKey: String, _ type: VehicleKeyType? = .sm) -> VehicleKeyMaterial {
     VehicleKeyMaterial(keyType: type, publicKey: publicKey, passwordCard: card,
                        template: "a;driver;phone;b;c;d", signature: "AQID")
@@ -47,8 +79,17 @@ for pem in [false, true] {
     let reply = pipe.fileHandleForReading.readDataToEndOfFile()
     peer.waitUntilExit()
     precondition(peer.terminationStatus == 0)
-    let status = try phone.response(reply)
-    precondition(status == "0;fixture;")
+    var decoder = VehicleKeyFrameDecoder()
+    var frames = try decoder.append(reply.prefix(3))
+    precondition(frames.isEmpty)
+    frames += try decoder.append(reply.dropFirst(3))
+    let responses = try frames.map { frame -> String in
+        guard case .encrypted(let payload) = frame else { fatalError("Unexpected vehicle reply") }
+        return try phone.response(payload)
+    }
+    precondition(responses.count == 2 && responses[0] == "0;fixture;")
+    precondition(VehicleKeyProtocol.acceptsConfiguration(responses[1]))
+    precondition(!VehicleKeyProtocol.acceptsConfiguration("2;3;1"))
     precondition((try? phone.response(Data("AQID".utf8))) == nil)
 }
-print("iOS key persistence, certificate validation and SM2/SM3/SM4 interoperability passed")
+print("iOS key diagnostics, protocol versions, certificates, fragmented authentication and configuration replies passed")

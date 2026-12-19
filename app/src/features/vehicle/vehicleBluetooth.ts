@@ -20,6 +20,9 @@ type VehicleSession = Identity & { connected: boolean; authenticated: boolean; f
   sessionId?: string; locked?: boolean | null; passiveKey?: KeyRuntime };
 type KeyReadback = Identity & { sessionId: string; locked: boolean | null };
 type KeyCandidate = { id: string; name: string };
+type KeyOperation = { id: string; abort: AbortController; rejectSelection?: (error: Error) => void };
+type KeyPairing = { candidates: KeyCandidate[]; selected?: KeyCandidate };
+type KeyDiagnosticRun = { at: number; automatic: boolean; events: { step: string; ms: number; value?: number; code?: number }[] };
 export type KeyMode = { autoUnlock: boolean; autoLock: boolean };
 export type KeySettings = KeyMode & { zone: 'default' | 'near' | 'far' };
 type KeyZone = KeySettings['zone'];
@@ -29,6 +32,7 @@ type KeyTicket = Awaited<ReturnType<LiveVehicleClient['getBluetoothKey']>>;
 // The native driver checks the stored account, device, vehicle and role independently.
 const driver = registerPlugin<{
   getSession(identity: Identity): Promise<VehicleSession>;
+  getKeyDiagnostics(identity: Identity): Promise<{ runs: KeyDiagnosticRun[] }>;
   connect(options: Identity & { feature: 'remote' }): Promise<void>;
   getPassiveKey(identity: Identity): Promise<KeyRuntime>;
   disableKey(identity: Identity): Promise<KeyRuntime>;
@@ -42,6 +46,20 @@ const driver = registerPlugin<{
   addListener(event: 'sessionChanged' | 'lockStateChanged', listener: () => void): Promise<PluginListenerHandle>;
   addListener(event: 'keyCandidates', listener: (result: { sessionId: string; candidates: KeyCandidate[] }) => void): Promise<PluginListenerHandle>;
 }>('VehicleBluetooth');
+
+export function keyDiagnosticsReader(accountId: string, vin?: string) {
+  if (!accountId || !vin || Capacitor.getPlatform() !== 'ios' || !Capacitor.isPluginAvailable('VehicleBluetooth')) return;
+  return async () => {
+    const { runs } = await driver.getKeyDiagnostics({ accountId, vin });
+    return runs.map(({ at, automatic, events }) => ({
+      at, source: automatic ? '自动连接' : '手动连接',
+      events: events.map(({ step, ms, value, code }) => ({
+        ms, label: step + (value === undefined ? '' : ' ' + value) + (code === undefined ? '' : '（系统错误码 ' + code + '）'),
+      })),
+    }));
+  };
+}
+
 function matches(session: VehicleSession | null, vehicle: Identity) {
   return session?.connected === true && session.authenticated === true && session.vin === vehicle.vin &&
     session.accountId === vehicle.accountId && Array.isArray(session.features);
@@ -66,10 +84,10 @@ export function useVehicleBluetooth() {
   const keyLive = native && (android || ios) && !keyIssue;
   const [session, setSession] = useState<VehicleSession | null>(null);
   const [key, setKey] = useState<(Identity & KeyRuntime) | null>(null);
-  const [candidates, setCandidates] = useState<KeyCandidate[]>([]);
+  const [pairing, setPairing] = useState<KeyPairing>({ candidates: [] });
   const mounted = useRef(false);
   const revision = useRef(0);
-  const connecting = useRef<{ id: string; abort: AbortController }>();
+  const connecting = useRef<KeyOperation>();
   const keyLink = useRef('');
   useEffect(() => {
     mounted.current = true;
@@ -79,7 +97,7 @@ export function useVehicleBluetooth() {
     let active = true;
     setSession(null);
     setKey(null);
-    setCandidates([]);
+    setPairing({ candidates: [] });
     const refresh = () => {
       if (!active) return;
       const current = ++revision.current;
@@ -93,7 +111,10 @@ export function useVehicleBluetooth() {
     };
     const listeners = native ? [driver.addListener('sessionChanged', refresh), driver.addListener('lockStateChanged', refresh)] : [];
     if (keyLive && ios) listeners.push(driver.addListener('keyCandidates', result => {
-      if (active && connecting.current?.id === result.sessionId && !connecting.current.abort.signal.aborted) setCandidates(result.candidates);
+      const operation = connecting.current;
+      if (active && operation?.id === result.sessionId && operation.rejectSelection && !operation.abort.signal.aborted) {
+        setPairing({ candidates: result.candidates });
+      }
     }));
     for (const listener of listeners) void listener.catch(() => {});
     refresh();
@@ -133,9 +154,9 @@ export function useVehicleBluetooth() {
   async function applyKey(mode: KeyMode, zone?: KeyZone) {
     const enroll = zone !== undefined;
     if (!current('key') || connecting.current) throw new Error('蓝牙钥匙连接不可用。');
-    const operation = { id: crypto.randomUUID(), abort: new AbortController() };
+    const operation: KeyOperation = { id: crypto.randomUUID(), abort: new AbortController() };
     connecting.current = operation;
-    setCandidates([]);
+    setPairing({ candidates: [] });
     const { signal } = operation.abort;
     try {
       if (android && !enroll) {
@@ -203,7 +224,13 @@ export function useVehicleBluetooth() {
         }
         return;
       }
-      const result = await driver.connectKey({ ...request, usePairedKey: true });
+      // iOS keeps connectKey pending while selectKeyDevice runs as a separate bridge call.
+      // A rejected selection must end this attempt and disconnect the same session.
+      const selectionFailure = ios && new Promise<never>((_, reject) => {
+        operation.rejectSelection = reject;
+      });
+      const connection = driver.connectKey({ ...request, usePairedKey: true });
+      const result = await (selectionFailure ? Promise.race([connection, selectionFailure]) : connection);
       if (!matches(result, { vin, accountId }) || authenticatedKeySession(result) !== operation.id ||
           !result.passiveKey?.enabled || result.passiveKey.autoUnlock !== mode.autoUnlock || result.passiveKey.autoLock !== mode.autoLock) {
         throw new Error('车辆未确认自动解闭锁设置。');
@@ -222,7 +249,7 @@ export function useVehicleBluetooth() {
     } finally {
       if (connecting.current === operation) {
         connecting.current = undefined;
-        setCandidates([]);
+        setPairing({ candidates: [] });
       }
     }
   }
@@ -253,16 +280,21 @@ export function useVehicleBluetooth() {
       setKey({ ...status, vin, accountId });
     }
   }
-  async function selectKeyDevice(candidateId: string) {
+  function selectKeyDevice(candidate: KeyCandidate) {
     const operation = connecting.current;
-    if (!operation || operation.abort.signal.aborted || !current('key')) return;
-    await driver.selectKeyDevice({ sessionId: operation.id, candidateId });
-    if (connecting.current === operation) setCandidates([]);
+    if (!operation?.rejectSelection || operation.abort.signal.aborted) return;
+    const reject = operation.rejectSelection;
+    operation.rejectSelection = undefined;
+    if (!current('key')) return reject(new Error('蓝牙设备列表已失效，请重新扫描。'));
+    setPairing({ candidates: [], selected: candidate });
+    void driver.selectKeyDevice({ sessionId: operation.id, candidateId: candidate.id }).catch(error => {
+      reject(error instanceof Error ? error : new Error('蓝牙设备列表已失效，请重新扫描。'));
+    });
   }
   function cancelKeyConnection() {
     if (!connecting.current) return;
     connecting.current.abort.abort();
-    setCandidates([]);
+    setPairing({ candidates: [] });
     void driver.disconnectKey({ sessionId: connecting.current.id }).catch(() => {});
   }
   async function openRemote() {
@@ -283,7 +315,7 @@ export function useVehicleBluetooth() {
     return locked;
   }
   return { allowed, demo, live, shared, keyIssue, keyLive, keySession, connected, supports, connect, openRemote,
-    enrollKey, connectKey, disableKey, setKeyZone, keyConfig, selectKeyDevice, cancelKeyConnection, candidates, setLock,
+    enrollKey, connectKey, disableKey, setKeyZone, keyConfig, selectKeyDevice, cancelKeyConnection, pairing, setLock,
     locked: keySession ? verified?.locked ?? null : null,
     label: demo ? '演示模式' : connected ? '蓝牙已连接' :
       keyConfig?.pending ? keyConfig.running === false ? '等待蓝牙就绪' : '等待靠近车辆' : '蓝牙未连接',

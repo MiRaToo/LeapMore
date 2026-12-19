@@ -12,5 +12,6 @@ root="$PWD"
 cd "$work"
 xcrun clang -DDEBUG=0 -DENABLE_SHA2 -I"$root/ios/App/GmSSL/include" -c "$root/native/ios/VehicleSM/VehicleSM.c" "$root"/ios/App/GmSSL/src/*.c
 xcrun swiftc -module-cache-path "$work/cache" -I "$root/native/ios/VehicleSM" "$root/native/ios/VehicleKeyProtocol.swift" \
+    "$root/native/ios/VehicleKeyDiagnostics.swift" \
     "$root/tests/ios-sm/main.swift" ./*.o -Xlinker -dead_strip -o check
 ./check "$work:$bc"

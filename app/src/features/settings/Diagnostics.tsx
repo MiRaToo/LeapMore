@@ -8,7 +8,8 @@ import { failureLabels, loginStages, nativeSteps, nativeReasons } from '../../da
 import type { startReadTrace } from '../../data/cloud/stateReadTrace';
 import { readFailure } from '../../data/readDiagnostics';
 import { checkNames, probeHost, runtimeFacts, timedCheck, type CheckName, type CheckResult } from '../../platform/diagnostics';
-import { useQueryClient } from '@tanstack/react-query';
+import { skipToken, useQuery, useQueryClient } from '@tanstack/react-query';
+import { keyDiagnosticsReader } from '../vehicle/vehicleBluetooth';
 import { Link, useSearchParams } from 'react-router-dom';
 import { diagnosticCsv, diagnosticText, diagnosticFamily, diagnosticRuns, diagnosticSteps, diagnosticYear, modelFinding, subscribeDiagnostics } from '../../data/modelDiagnostics';
 import { saveTextFile } from '../../platform/settings';
@@ -47,9 +48,15 @@ export function Diagnostics({ platform }: { platform: string }) {
   const [search, setSearch] = useSearchParams();
   const qc = useQueryClient();
   const runs = useSyncExternalStore(subscribeDiagnostics, () => diagnosticRuns(m.cloudKey));
+  const scope = md5(JSON.stringify([m.profileScope, m.cloudKey]));
+  const readBluetooth = m.mode === 'cloud' && !m.expired
+    ? keyDiagnosticsReader(m.profileScope.replace(/^cloud:/, ''), m.vehicle?.vin) : undefined;
+  const bluetooth = useQuery({
+    queryKey: ['bluetooth-diagnostics', scope],
+    queryFn: readBluetooth ?? skipToken, networkMode: 'always', retry: false, gcTime: 0,
+  });
   const [saving, setSaving] = useState<'csv' | 'txt'>();
   const [notice, setNotice] = useState('');
-  const scope = md5(JSON.stringify([m.profileScope, m.cloudKey]));
   const storageKey = 'networkDiagnostic.v4.' + scope;
   const [networkReport, setNetworkReport] = useState(() => readSetting<NetworkReport | null>(storageKey, null)
     ?? readSetting<NetworkReport | null>('networkDiagnostic.017-test12.' + scope, null)
@@ -95,6 +102,14 @@ export function Diagnostics({ platform }: { platform: string }) {
     try {
       const captured = new Date();
       const serialize = format === 'txt' ? diagnosticText : diagnosticCsv;
+      const connections = readBluetooth ? (await bluetooth.refetch()).data : undefined;
+      const bluetoothFields: Record<string, string> = {};
+      if (readBluetooth) bluetoothFields['bluetooth.runs'] = String(connections?.length ?? 'unavailable');
+      connections?.forEach(({ at, source, events }, index) => {
+        const key = 'bluetooth.' + (index + 1);
+        bluetoothFields[key] = iso(at) + ' · ' + source;
+        events.forEach(({ ms, label }, i) => { bluetoothFields[key + '.' + (i + 1)] = '+' + ms + ' ms  ' + label; });
+      });
       const report = serialize({
         schema: '4', exportedAt: captured.toISOString(), ...await runtimeFacts(),
         mode: m.mode ?? 'signed-out', session: m.mode !== 'cloud' ? 'not-applicable' : m.expired ? 'expired' : m.client ? 'active' : 'unavailable',
@@ -123,6 +138,7 @@ export function Diagnostics({ platform }: { platform: string }) {
         } : {}),
         ...(recording ? { 'recording.source': m.source, 'recording.phoneEligible': String(eligible),
           'recording.mileageGranted': String(m.grants.mileage), ...recordingReportFields(await readRecordingReport(m.cloudKey)) } : {}),
+        ...bluetoothFields,
         ha: m.ha.expired ? 'expired' : m.ha.error ? 'error' : m.ha.connected ? 'connected' : 'disconnected',
       }, runs);
       const name = 'leapmore-diagnostics-' + captured.toISOString().replace(/[^0-9]/g, '').slice(0, 17) + '.' + format;
@@ -174,6 +190,16 @@ export function Diagnostics({ platform }: { platform: string }) {
     {canCheck && <div className="list-card"><Row list icon="key" title="车况读取身份" to="/states/identity"
       right={m.cloudDiagnostics.identity ? stateIdentityLabels[m.cloudDiagnostics.identity] : undefined} /></div>}
     {recording && <RecordingDiagnostics scope={m.cloudKey} eligible={eligible} />}
+    {readBluetooth && <Section className="diagnostic-card bluetooth-diagnostics">
+      <DiagnosticHeading icon="bluetooth" title="蓝牙钥匙连接诊断" />
+      {bluetooth.isError ? <p>无法读取蓝牙连接记录。</p> : !bluetooth.data?.length &&
+        <p>{bluetooth.isFetching ? '正在读取连接记录…' : '本车暂无连接记录。请在车辆控制中尝试连接蓝牙钥匙。'}</p>}
+      {bluetooth.data?.map(({ at, source, events }, index) => <details className="diagnostic-run" key={at + '-' + index}>
+        <summary>{stamp(at)} · {source} · {events.at(-1)?.label}</summary>
+        <ol>{events.map(({ label, ms }, i) => <li key={i}>{label} <small>+{ms} ms</small></li>)}</ol>
+      </details>)}
+      <button className="btn ghost sm" disabled={bluetooth.isFetching} onClick={() => void bluetooth.refetch()}>刷新蓝牙记录</button>
+    </Section>}
     <Section className="diagnostic-card">
       <DiagnosticHeading icon="car" title="3D 车模诊断" />
       {checking && <DiagnosticViewer />}
@@ -192,7 +218,7 @@ export function Diagnostics({ platform }: { platform: string }) {
       </details>)}
     </Section>
     {exportOpen && <Sheet title="导出诊断报告" showClose close={saving ? undefined : () => setExportOpen(false)}>
-      <p>包含设备版本、网络检测、车辆读取{recording ? "、后台采样" : ""}和最近三次车模加载记录。已排除账号、车架号、位置、Wi-Fi 名称和素材密钥。</p>
+      <p>包含设备版本、网络检测、车辆读取{recording ? "、后台采样" : ""}{readBluetooth ? "、蓝牙连接过程" : ""}和最近三次车模加载记录。已排除账号、车架号、位置、Wi-Fi 名称和素材密钥。</p>
       <p>分享前请留意报告中的时间和车况信息。</p>
       <div className="diagnostic-exports">{(['txt', 'csv'] as const).map(format =>
         <button key={format} className="btn ghost sm" aria-label={'导出诊断报告（' + format.toUpperCase() + '）'} disabled={!!saving || testing} onClick={() => void save(format)}>
