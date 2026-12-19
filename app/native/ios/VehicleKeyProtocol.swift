@@ -33,6 +33,14 @@ struct VehicleKeyDiscovery {
     private let vin: Data
     private let address: Data?
 
+    // CoreBluetooth preserves short service UUIDs as well as the Bluetooth base form.
+    static func protocolMinor(_ uuid: String) -> Int? {
+        let value = uuid.uppercased()
+        guard value.range(of: #"^(?:01[0-9A-F]{2}|000001[0-9A-F]{2}(?:-0000-1000-8000-00805F9B34FB)?)$"#,
+                          options: .regularExpression) != nil else { return nil }
+        return Int(value.prefix(8).suffix(2), radix: 16)
+    }
+
     init(vin: String, address: String?) {
         self.vin = Data(vin.utf8)
         let parts = address?.split(separator: ":", omittingEmptySubsequences: false) ?? []

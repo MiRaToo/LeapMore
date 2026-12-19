@@ -32,6 +32,7 @@ export function BluetoothKeyCard({ bluetooth, scope, compact }: { bluetooth: Veh
   const enabled = canConfigure && (bluetooth.demo ? preference.enabled ?? true : bluetooth.keyConfig?.enabled === true);
   const pending = enabled && bluetooth.keyConfig?.pending === true && !bluetooth.keySession;
   const firstDiscovery = pending && bluetooth.keyConfig?.firstDiscovery === true;
+  const { candidates, selected: device } = bluetooth.pairing;
   const settings = bluetooth.keyConfig?.enabled
     ? { autoUnlock: bluetooth.keyConfig.autoUnlock === true, autoLock: bluetooth.keyConfig.autoLock === true,
         zone: bluetooth.keyConfig.zone ?? preference.settings.zone }
@@ -140,15 +141,18 @@ export function BluetoothKeyCard({ bluetooth, scope, compact }: { bluetooth: Veh
       <button type="button" className="btn accent" disabled={busy} onClick={() => void disable()}>{busy ? '正在关闭…' : '关闭蓝牙钥匙'}</button>
       {notice && <p className="control-help" role="status">{notice}</p>}
     </Sheet>}
-    {sheet === 'pair' && <Sheet title="选择车辆蓝牙" close={close} showClose>
-      {bluetooth.candidates.length > 0 ? <>
+    {sheet === 'pair' && <Sheet title={device ? '连接车辆蓝牙' : '选择车辆蓝牙'} close={close} showClose={!busy} swipeToClose={!busy}>
+      {device ? <div role="status">
+        <Row icon="bluetooth" title={device.name} sub={device.id.slice(-6)} right="正在连接…" />
+        <p className="control-help">请保持手机靠近车辆，等待车辆确认蓝牙钥匙。</p>
+      </div> : candidates.length > 0 ? <>
         <p className="control-help">请选择本车的蓝牙设备。认证成功后会记住该设备。</p>
-        {bluetooth.candidates.map(candidate => <Row key={candidate.id} icon="bluetooth" title={candidate.name} sub={candidate.id.slice(-6)}
-          onClick={() => void bluetooth.selectKeyDevice(candidate.id).catch(() => setNotice('蓝牙设备列表已失效，请重试。'))} />)}
-      </> : busy && <p className="control-help">正在查找本车蓝牙，请保持手机靠近车辆。</p>}
+        {candidates.map(candidate => <Row key={candidate.id} icon="bluetooth" title={candidate.name} sub={candidate.id.slice(-6)}
+          onClick={() => bluetooth.selectKeyDevice(candidate)} />)}
+      </> : busy && <p className="control-help" role="status">正在查找本车蓝牙，请保持手机靠近车辆。</p>}
+      {notice && <p className="control-help" role="status">{notice}</p>}
       {busy ? <button type="button" className="btn secondary" onClick={bluetooth.cancelKeyConnection}>取消连接</button>
         : <button type="button" className="btn accent" onClick={() => void apply(settings)}>重新连接</button>}
-      {notice && <p className="control-help" role="status">{notice}</p>}
     </Sheet>}
     {sheet === 'method' && <Sheet title="解闭锁方式" close={close} showClose>
       <div role="group" aria-label="选择解闭锁方式">
