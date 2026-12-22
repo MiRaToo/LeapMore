@@ -1036,12 +1036,13 @@ function useModel(widgetControl: boolean, setToast: (notice: Notice) => void) {
     } finally { await check; }
   }
   async function clearLocal() {
+    const clearHistory = simulated ? undefined : ha.planClearHistory();
     if (live && hasBackgroundRecorder()) noteRecording(cloudKey, ['disableForCleanup']);
     setSource('off');
     await qc.cancelQueries({ queryKey: ['cloud'], predicate: q => ['charges', 'cached-charges', 'energy'].includes(String(q.queryKey[1])) });
     if (hasBackgroundRecorder()) await recorder.stop({ reason: 'scope-change' });
     await manualTrip.clear();
-    await Promise.all([ha.clearHistory(), cloudRecords.clear(),
+    await Promise.all([clearHistory?.(), cloudRecords.clear(),
       ...(historyOwner ? [cancelTransfer(historyOwner), deleteDataset(copyStorage)] : []),
       ...(currentId ? [clearLegacyPhoneRecording(currentId), deleteDataset('phone:' + currentId)] : [])]);
     qc.removeQueries({ queryKey: ['cloud'], predicate: q => ['charges', 'cached-charges', 'energy'].includes(String(q.queryKey[1])) });
