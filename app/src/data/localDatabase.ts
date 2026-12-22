@@ -25,20 +25,31 @@ export async function readDataset<T>(key: string): Promise<T | undefined> {
   });
 }
 
-async function mutate(change: (store: IDBObjectStore) => void, signal?: AbortSignal) {
+// Issue requests immediately or in IDB callbacks. Browsers may commit a transaction
+// across an await. finish captures the result, but publishes it only after commit.
+export async function datasetTransaction<T>(mode: 'readonly' | 'readwrite',
+  run: (store: IDBObjectStore, finish: (value: T) => void, fail: (reason: unknown) => void) => void,
+  signal?: AbortSignal): Promise<T> {
   const db = await open();
   signal?.throwIfAborted();
-  return new Promise<void>((resolve, reject) => {
-    const tx = db.transaction('datasets', 'readwrite');
+  return new Promise<T>((resolve, reject) => {
+    const tx = db.transaction('datasets', mode);
+    let result: T, failure: unknown;
     const abort = () => { try { tx.abort(); } catch { /* transaction already settled */ } };
     const cleanup = () => signal?.removeEventListener('abort', abort);
+    const fail = (error: unknown) => { failure = error; abort(); };
     signal?.addEventListener('abort', abort, { once: true });
-    tx.oncomplete = () => { cleanup(); resolve(); };
-    tx.onabort = tx.onerror = () => { cleanup(); reject(signal?.reason ?? new Error('本地记录保存失败。')); };
-    try { change(tx.objectStore('datasets')); }
-    catch (error) { cleanup(); abort(); reject(error); }
+    tx.oncomplete = () => { cleanup(); resolve(result); };
+    tx.onabort = () => {
+      cleanup();
+      reject(signal?.reason ?? failure ?? new Error(mode === 'readonly' ? '本地记录读取失败。' : '本地记录保存失败。'));
+    };
+    try { run(tx.objectStore('datasets'), value => { result = value; }, fail); }
+    catch (error) { fail(error); }
   });
 }
+const mutate = (change: (store: IDBObjectStore) => void, signal?: AbortSignal) =>
+  datasetTransaction<void>('readwrite', change, signal);
 export const saveDataset = (key: string, value: unknown) => mutate(store => store.put(value, key));
 export const saveDatasets = (entries: [string, unknown][], signal?: AbortSignal) =>
   mutate(store => { for (const [key, value] of entries) store.put(value, key); }, signal);
