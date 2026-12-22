@@ -1,0 +1,33 @@
+.pull-refresh {
+  position: absolute;
+  inset: 0 0 auto;
+  height: 0;
+  pointer-events: none;
+  z-index: 12;
+  text-align: center;
+}
+.home .pull-refresh { top: var(--page-top); }
+.records-page { position: relative; }
+.records-page .pull-refresh { top: 4px; }
+.pull-refresh button:focus-visible {
+  position: absolute; left: 50%; transform: translateX(-50%);
+  min-height: var(--tap-size); padding: 0 12px; border-radius: var(--r);
+  background: var(--card); color: var(--text); border: none; pointer-events: auto;
+}
+.pull-indicator {
+  position: absolute; top: 0; left: 50%; display: grid; place-items: center;
+  width: 36px; height: 36px; border-radius: 50%; opacity: 0;
+  background: var(--card); box-shadow: var(--shadow-float); color: var(--text2);
+  transform: translate(-50%, -12px); transition: opacity 150ms ease, transform 180ms var(--ease-out);
+}
+.pull-indicator[data-pull] { transition: none; }
+.pull-indicator[data-pull=ready], .pull-refresh[data-pending] .pull-indicator {
+  background: var(--accent); color: var(--on-accent);
+}
+.pull-refresh[data-pending] .pull-indicator { opacity: 1; transform: translate(-50%, 0); }
+@media (prefers-reduced-motion: no-preference) {
+  .pull-refresh[data-pending] .pull-indicator svg { animation: spin .8s linear infinite; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .pull-indicator { transform: translate(-50%, 0); transition: opacity 150ms ease; }
+}

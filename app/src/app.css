@@ -187,7 +187,6 @@ html.widget-control-window, .widget-control-window body, .widget-control-window 
 .amap-key-steps p, .background-lock-note p { margin: 3px 0 0; }
 .amap-key-steps a { color: var(--accent); text-decoration: underline; text-underline-offset: 3px; }
 .reward-sheet > .row, .reward-wechat summary.row { min-height: 56px; padding: 0; font-size: 16px; cursor: pointer; }
-.reward-heading h1 { font-size: 21px; margin: 0; }
 .reward-wechat summary::-webkit-details-marker { display: none; }
 .reward-wechat[open] summary .v { transform: rotate(180deg); }
 .reward-wechat img { display: block; width: min(100%, 256px); height: auto; margin: 0 auto; padding-bottom: 14px; }
@@ -201,17 +200,6 @@ html.widget-control-window, .widget-control-window body, .widget-control-window 
 .app-screen :where(input:not([type=range],[type=checkbox],[type=color],[type=file]), select, textarea) { font-size: 16px; }
 .app-dialog :where(input:not([type=range],[type=checkbox],[type=color],[type=file]), select, textarea) { font-size: 16px; }
 .home-mini-map .amap-view { border-radius: 0; }
-/* WebKit 16 can place the grid row outside this flex item after a tab switch. */
-.home-entries { display: flex; padding: 0; }
-.home-entries .entry { position: relative; flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
-  appearance: none; min-height: 60px; gap: 5px; padding: 8px 4px; border: 0; background: transparent;
-  text-align: center; font: inherit; color: inherit; cursor: pointer; }
-.home-entries .entry-ic { width: 24px; height: 24px; color: var(--icon-outline); background: none; }
-.home-entries .entry-title { font-size: 12px; }
-.home-entries .entry[data-pressure-alert] .entry-ic { position: relative; }
-.home-entries .entry[data-pressure-alert] :is(.entry-title, .entry-ic) { color: var(--error); }
-.home-entries .entry[data-pressure-alert] .entry-ic::after { content: ''; position: absolute; top: -1px; right: -4px; width: 6px; height: 6px; border-radius: 50%; background: var(--error); }
-.home-entries .entry[data-scheduled]::after { content: ''; position: absolute; inset-block-start: 8px; inset-inline-end: 8px; width: 7px; height: 7px; border-radius: 50%; background: var(--success); }
 .vehicle-surfaces { position: relative; }
 .vehicle-surfaces[data-view='appearance'] { height: 100%; }
 .vehicle-scene { position: absolute; z-index: 2; }
@@ -231,11 +219,8 @@ html.widget-control-window, .widget-control-window body, .widget-control-window 
 .home-model .static3d, .home-model .car-image-missing { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
 .home .hero::after { z-index: 3; }
 .home-caption { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 2px 8px; padding-top: 8px; font-size: 10px; color: var(--text2); }
-.hero-title, .hero-title .name, .map-top { min-width: 0; }
-.hero-title .name-btn { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; }
-.name-chev { display: inline-flex; align-items: center; justify-content: center; color: inherit; }
-.hero-lock .pending-lock { margin-top: 6px; }
-.hero-sentry { --sentry-ink: #8f1e29; margin-bottom: 4px; }
+.map-top { min-width: 0; }
+.hero-sentry { --sentry-ink: #8f1e29; }
 [data-night-sky] .hero-sentry { --sentry-ink: #ffa3a8; }
 .sentry-indicator {
   display: inline-flex; align-items: center; gap: 5px; flex: none; color: var(--sentry-ink);
@@ -245,8 +230,6 @@ html.widget-control-window, .widget-control-window body, .widget-control-window 
   content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor;
   box-shadow: 0 0 0 2px color-mix(in srgb, currentColor 16%, transparent);
 }
-.hero-lock .lock-open-status { color: #a44955; }
-[data-night-sky] .hero-lock .lock-open-status { color: #f5a0aa; }
 button.vcard { appearance: none; font: inherit; text-align: left; color: inherit; }
 .vcard { width: 100%; margin-bottom: 10px; }
 .vcard.selected { background: rgba(var(--accent-rgb), .08); }
@@ -736,6 +719,7 @@ html[data-theme="dark"] { color-scheme: dark; }
 .sentry-option { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .ble-status.connected { color: var(--icon-outline); }
 .near-page .cRow > svg { color: var(--icon-outline); }
+.prepare-card .secH .more { min-height: var(--tap-size); }
 .appbar > .ble-status { margin-inline-end: 6px; }
 .near-page > .seg { margin-bottom: 12px; }
 .near-page > .seg button { min-height: 38px; }
@@ -936,7 +920,7 @@ html[data-theme="dark"] .cabin-stage::before { opacity: .9; }
 .cabin-switch, .cabin-seat-actions { border-radius: 13px; background: var(--tile-face); box-shadow: var(--tile-shadow); }
 .cabin-switch, .cabin-fridge { position: absolute; display: grid; place-content: center; justify-items: center; gap: 2px; }
 .cabin-switch { width: 44px; height: 44px; top: 6px; }
-.cabin-switch span { font-size: 9px; line-height: 1.2; }
+.cabin-switch span { font-size: 10px; line-height: 1.2; }
 .cabin-switch[data-place=left] { left: 0; }
 .cabin-switch[data-place=right] { right: 0; }
 .cabin-switch[data-place=right] svg { transform: scaleX(-1); }
@@ -951,7 +935,7 @@ html[data-theme="dark"] .cabin-stage::before { opacity: .9; }
 .cabin-level { position: relative; display: grid; place-items: center; width: 54px; height: 44px; background: transparent; }
 .cabin-level + .cabin-level { border-top: 1px solid var(--line); }
 .cabin-level span { position: absolute; right: 4px; bottom: 3px; font-size: 9px; line-height: 1; }
-.cabin-level[data-active=true] span { font-size: 10px; font-weight: 650; }
+.cabin-level[data-active=true] span { font-size: 12px; font-weight: 650; }
 .cabin-level .seat-wave { opacity: .25; }
 .cabin-level[data-active=true] .wave-one,
 .cabin-level[data-level="2"] .wave-two,

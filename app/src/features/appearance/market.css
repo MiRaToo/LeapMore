@@ -5,18 +5,21 @@
 [data-static-settings] .appearance-preview .c3d-tip {
   padding-inline: var(--page-side); overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
 }
-[data-static-settings] .appearance-choice {
+.appearance-sheet .appearance-choice {
   display: grid; grid-template-columns: minmax(90px, 1fr) minmax(0, 2fr); align-items: center; gap: 8px 12px; margin-top: 12px;
 }
-[data-static-settings] .appearance-choice + .appearance-choice { margin-top: 8px; }
-[data-static-settings] .appearance-choice .c3d-sec-h { margin: 0; font-size: 14px; }
-[data-static-settings] .appearance-choice .market-note { grid-column: 1 / -1; margin: 0; }
-[data-static-settings] .appearance-choice .seg { gap: 2px; padding: 3px; border-radius: 14px; }
-[data-static-settings] .appearance-choice .seg button {
-  min-height: calc(var(--tap-size) - 6px); font-size: 14px; border-radius: 11px; min-width: 0;
+.appearance-sheet .appearance-choice + .appearance-choice { margin-top: 8px; }
+.appearance-sheet .appearance-choice .c3d-sec-h { margin: 0; font-size: 14px; }
+.appearance-sheet .appearance-choice .market-note { grid-column: 1 / -1; margin: 0; }
+.appearance-sheet .appearance-choice .seg { gap: 2px; padding: 3px; border-radius: 14px; }
+.appearance-sheet .appearance-choice .seg button {
+  min-height: var(--tap-size); font-size: 14px; border-radius: 11px; min-width: 0;
 }
-[data-static-settings] .appearance-choice .seg button.on { box-shadow: var(--shadow-small); }
+.appearance-sheet .appearance-choice .seg button.on { box-shadow: var(--shadow-small); }
 
+.appearance-advanced { border-top: 1px solid var(--line); margin-top: 18px; padding-top: 16px; }
+.appearance-advanced .vehicle-files { margin-top: 0; }
+.appearance-advanced > .link { min-height: var(--tap-size); }
 .market-picker .c3d-sec-h { margin-bottom: 10px; gap: 10px; }
 .market-picker .c3d-sec-h > span { color: var(--text2); font-size: 13px; font-weight: 500; }
 .market-options { background: var(--card-2); border-radius: 17px; padding-inline: 15px; margin-bottom: 10px; }
@@ -42,8 +45,8 @@
 .market-alternatives > span { display: block; margin: 12px 0 8px; font-size: 14px; font-weight: 500; }
 
 @media (max-width: 360px) {
-  [data-static-settings] .appearance-choice { grid-template-columns: 84px 1fr; gap: 8px; }
-  [data-static-settings] .appearance-choice .seg button { font-size: 13px; }
+  .appearance-sheet .appearance-choice { grid-template-columns: 84px 1fr; gap: 8px; }
+  .appearance-sheet .appearance-choice .seg button { font-size: 13px; }
   .market-trims button { padding-inline: 10px; }
 }
 @media (prefers-reduced-motion: no-preference) {

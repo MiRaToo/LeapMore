@@ -1,7 +1,6 @@
 import { useRef, useState } from 'react';
 import type { PointerEvent, ReactNode } from 'react';
 import { Sheet, stamp, Switch, value } from '../../ui/components';
-import { Icon } from '../../ui/Icon';
 import { demoChargeMetrics } from '../../data/demo';
 import { useModelContext } from '../context';
 
@@ -9,10 +8,29 @@ function minutes(start: number, end: number) {
   return Math.max(0, Math.round((end - start) / 60000));
 }
 
+export function chargeLevel(soc: number | null) {
+  return Math.min(100, Math.max(0, soc ?? 0));
+}
+
+export function ChargePool({ level }: { level: number }) {
+  return <div className="uc-pool" aria-hidden="true">
+    <div className="uc-liquid" style={{ height: 'calc(' + level + '% + 12px)' }}>
+      <svg className="uc-wave uc-wave-back" viewBox="0 0 200 20" preserveAspectRatio="none">
+        <path d="M0 9C15 3 33 1 50 9S82 17 100 9C115 3 133 1 150 9S182 17 200 9V20H0Z" />
+      </svg>
+      <svg className="uc-wave uc-wave-front" viewBox="0 0 200 20" preserveAspectRatio="none">
+        <path d="M0 10C18 3 34 3 50 10S83 17 100 10C118 3 134 3 150 10S183 17 200 10V20H0Z" />
+      </svg>
+      <div className="uc-pool-body" />
+    </div>
+    <div className="uc-veil" />
+  </div>;
+}
+
 export function ChargeDisplay({ action }: { action?: ReactNode }) {
   const m = useModelContext();
-  const { batteryTemperature: temp, power, soc, electricRange, charging, at } = m.current;
-  const level = Math.min(100, Math.max(0, soc ?? 0));
+  const { batteryTemperature: temp, power, soc, electricRange, fuelRange, powertrain, charging, at } = m.current;
+  const level = chargeLevel(soc);
   const live = charging === 'charging';
   const demo = m.simulated && m.canSee('mileage') && soc != null && live
     ? demoChargeMetrics(soc, m.energySettings.capacityKwh ?? undefined) : null;
@@ -22,19 +40,8 @@ export function ChargeDisplay({ action }: { action?: ReactNode }) {
   const added = demo?.kwh ?? session?.kwh ?? (recording && live && m.canSee('mileage') ? recording.kwh : null);
   const reading = (n: number | null | undefined, unit: string, digits = 1) => <>{value(n, digits)} <small>{unit}</small></>;
   return <>
-    <section className="charging-status" aria-label="电量与充电数据" data-live={live} data-fill={!level ? 'empty' : level === 100 ? 'full' : 'partial'}>
-      <div className="uc-pool" aria-hidden="true">
-        <div className="uc-liquid" style={{ height: 'calc(' + level + '% + 12px)' }}>
-          <svg className="uc-wave uc-wave-back" viewBox="0 0 200 20" preserveAspectRatio="none">
-            <path d="M0 9C15 3 33 1 50 9S82 17 100 9C115 3 133 1 150 9S182 17 200 9V20H0Z" />
-          </svg>
-          <svg className="uc-wave uc-wave-front" viewBox="0 0 200 20" preserveAspectRatio="none">
-            <path d="M0 10C18 3 34 3 50 10S83 17 100 10C118 3 134 3 150 10S183 17 200 10V20H0Z" />
-          </svg>
-          <div className="uc-pool-body" />
-        </div>
-        <div className="uc-veil" />
-      </div>
+    <section className="charging-status charge-pool" aria-label="电量与充电数据" data-live={live} data-fill={!level ? 'empty' : level === 100 ? 'full' : 'partial'}>
+      <ChargePool level={level} />
       <div className="uc-content">
         <div className="uc-reading">
           {live && <div className="uc-state"><span className="uc-status" role="status">充电中</span>
@@ -45,6 +52,7 @@ export function ChargeDisplay({ action }: { action?: ReactNode }) {
         </div>
         <dl className="uc-metrics">
           {live && <div><dt>充电功率</dt><dd>{reading(power, 'kW')}</dd></div>}
+          {powertrain === 'reev' && <div><dt>燃油续航</dt><dd>{reading(fuelRange, 'km', 0)}</dd></div>}
           <div className="uc-temperature"><dt>电池最低温</dt><dd>{reading(temp?.celsius, '°C')}</dd></div>
           {live && <>
             <div><dt>充电时长</dt><dd>{reading(elapsed, '分钟', 0)}</dd></div>
@@ -63,7 +71,7 @@ export function ChargeScheduleOption({ label, summary, checked, disabled, edit, 
   return <div className="charge-option charge-schedule">
     <button type="button" className="charge-schedule-edit" aria-label={label} aria-description={summary + '，设置时间和重复日期'}
       aria-haspopup="dialog" disabled={disabled} onClick={edit}>
-      <span>{label}</span><small>{summary}</small><Icon name="edit" size={16} />
+      <span>{label}</span><small>{summary}</small>
     </button>
     <Switch label={'启用' + label} checked={checked === true} disabled={disabled || checked === null} action={toggle} />
   </div>;

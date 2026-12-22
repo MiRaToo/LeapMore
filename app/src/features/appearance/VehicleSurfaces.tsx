@@ -43,12 +43,7 @@ export function VehicleSurfaces({ view, nightSky }: { view: 'home' | 'appearance
 
   return <div className="vehicle-surfaces" data-view={view} data-night-sky={nightSky || undefined}
     data-icons={iconsOnly || undefined} ref={root} hidden={!view}>
-    <div hidden={!atHome}><Home active={atHome} modelSlot={homeSlot} basicState={basicState}
-      modelToggle={visual.reviewC10 && <button type="button" className="prototype-toggle"
-        aria-label={visual.mode === '3d' ? '切换 2D 车图' : '切换 3D 车模'}
-        onClick={() => { setPaused(false); visual.setMode(visual.mode === '3d' ? '2d' : '3d'); }}>
-        <span>{visual.mode === '3d' ? '2D' : '3D'}</span>
-      </button>} /></div>
+    <div hidden={!atHome}><Home active={atHome} modelSlot={homeSlot} basicState={basicState} /></div>
     <div className="appearance-route" hidden={view !== 'appearance'}>
       {view === 'appearance' && <AppearancePage active show={panel} setShow={setPanel} visual={visual} setPaused={setPaused} modelStatus={status} modelSlot={appearanceSlot} focusFace={focusFace} />}
     </div>

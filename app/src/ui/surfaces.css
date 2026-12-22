@@ -177,6 +177,10 @@ html[data-platform=android] .app-screen.with-nav:not([data-nav-concealed]):has(>
 }
 .appbar > .iconbtn svg { width: 22px; height: 22px; }
 .appbar .sub { font-size: 12px; }
+.bluetooth-key-card .link, .bluetooth-key-warning-actions .link, .energy-source .link,
+.location-page .hint .link, .diagnostic-fold-body .link {
+  min-width: var(--tap-size); min-height: var(--tap-size); justify-content: center; vertical-align: middle;
+}
 .app-dialog .sheet { border-radius: 26px 26px 0 0; padding-inline: var(--page-side); scrollbar-width: none; }
 .app-dialog .sheet::-webkit-scrollbar { display: none; }
 .sheet-heading .iconbtn { background: var(--card-2); }
@@ -191,11 +195,10 @@ html[data-platform=android] .app-screen.with-nav:not([data-nav-concealed]):has(>
 .app-dialog .sheet .confirm-btns { gap: 12px; margin-top: 24px; }
 .app-dialog .sheet .confirm-btns .btn { min-height: 52px; padding: 10px 12px; border-radius: 16px; font-size: 16px; }
 .app-dialog .confirm-btns .btn.ghost { color: var(--text); background: var(--card-2); box-shadow: none; }
-.app-dialog .confirm-btns .btn.accent { flex: 1.5; color: var(--bg); background: var(--text); }
+.app-dialog .confirm-btns :is(.btn.accent,.btn.danger) { flex: 1.5; }
 @media (max-height: 600px) {
   .app-dialog .sheet .confirm-btns { margin-top: 14px; }
 }
-.btn.accent { box-shadow: none; }
 .btn, .link, .tap, .iconbtn { transition: transform 140ms var(--ease-out), opacity 140ms; }
 :is(.iconbtn,.link,.tap,.btn):not(:disabled):active { opacity: .74; transform: scale(.98); }
 :is(.app-dialog, .app-screen) :is(input:not([type="range"],[type="checkbox"],[type="color"],[type="file"]), textarea, select) { font-size: 16px; }
@@ -233,11 +236,13 @@ html[data-platform=android] .app-screen.with-nav:not([data-nav-concealed]):has(>
 .appearance-controls .appearance-sheet { padding: 19px var(--page-side); box-shadow: none; }
 .appearance-panel-heading h2 { font-size: 21px; }
 .appearance-panel-heading .tiny { font-size: 13px; }
-.appearance-panel-heading .iconbtn { background: var(--card-2); }
+.appearance-panel-heading .iconbtn { width: var(--tap-size); height: var(--tap-size); background: var(--card-2); }
 .appearance-sheet .c3d-sec { margin-top: 17px; }
 .appearance-sheet .c3d-sec-h { font-size: 15px; }
-.appearance-sheet .seg button { min-height: 38px; font-size: clamp(12px, 3.6vw, 14px); font-weight: 500; }
-.appearance-sheet .swatches { gap: 3px 6px; }
+.appearance-controls .c3d-actions button.c3d-chip { min-height: var(--tap-size); }
+.appearance-sheet .seg button { min-height: var(--tap-size); font-size: clamp(12px, 3.6vw, 14px); font-weight: 500; }
+.appearance-sheet .swatches { grid-template-columns: repeat(auto-fit, minmax(max(var(--tap-size), 14%), 1fr)); gap: 3px 6px; }
+.appearance-sheet .swatch { min-height: var(--tap-size); }
 .appearance-sheet .swatch i { width: min(34px, 8.8vw); height: min(34px, 8.8vw); border-radius: 11px; }
 .swatch[aria-pressed=true] span { background: var(--accent); color: var(--on-accent); border: 1px solid var(--card); }
 .c3d-stage img.static3d.contain[data-landscape] { object-fit: cover; padding: 0; object-position: center 92%; }

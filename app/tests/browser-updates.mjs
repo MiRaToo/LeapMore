@@ -74,7 +74,9 @@ try {
   await click('进入车辆');
   await until(async () => await notice() === '发现新版本 v99.1.0');
   assert.equal(await title(), '');
-  await tab.run(`document.querySelector('.name-btn').dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))`);
+  await tab.click('.name-btn');
+  await until(() => tab.run('!!document.querySelector("button.fleet-option")'));
+  await tab.click('button.fleet-option');
   await until(() => tab.run('document.activeElement?.getAttribute("aria-label") === "车辆昵称"'));
   await until(async () => await notice() === '');
   await tab.run(`document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);

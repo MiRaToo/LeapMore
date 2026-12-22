@@ -87,7 +87,7 @@ export function HomeClimate({ active }: { active: boolean }) {
     <Link className="climate-link" to="/climate" aria-label={'车内空调，车内温度 ' + degrees(m.current.inside) + '℃，目标温度 ' + (target == null ? '未上报' : degrees(target) + '℃')}>
       {air}
       <span className="temp-main">{degrees(m.current.inside)}<i>℃</i></span>
-      <span className="tile-title">车内空调<Icon name="chevron" size={13} /></span>
+      <span className="tile-title">车内空调</span>
       <span className="temp-target">目标 <span className="temp-reading" ref={reading}>{degrees(target)}</span>℃</span>
     </Link>
     {writable && <button ref={power} className={'fan-btn' + (c.climateOn ? ' on' : '')} aria-label="空调开关" aria-pressed={!!c.climateOn}

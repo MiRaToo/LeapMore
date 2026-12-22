@@ -353,7 +353,7 @@ function CabinHeaterButton({ feature, side, draft, wide }: {
     disabled={!ability.writable || checked == null || !!c.reason('cabinHeat')} onClick={() => draft.toggleHeater(feature)}>
     <Icon name={checked ? activeIcon : icon} size={wide ? 27 : 19} />
     {wide ? <span>{title}<small>{mirrors && '双侧'}{state}</small></span>
-      : <span>{side ? '后视镜' : '方向盘'}{checked == null ? ' —' : checked ? ' 开' : ' 关'}</span>}
+      : <span>{side ? '后视镜' : '方向盘'}{checked == null ? ' —' : checked ? ' 开' : ''}</span>}
   </button>;
 }
 
@@ -418,7 +418,7 @@ function SeatLevelButton({ position, feature, draft, folded }: {
     onKeyDown={e => { if (e.key === 'ArrowDown') { e.preventDefault(); openLevels(); } }}
     onClick={e => { if (!skipTap.current || e.detail === 0) draft.selectSeat(position, feature); skipTap.current = false; }}>
     <Icon name={feature === 'heat' ? 'seatHeater' : level === 0 ? 'fanOff' : 'climateFan'} size={24} />
-    <span>{level == null ? '—' : level || '关'}</span>
+    {level !== 0 && <span>{level ?? '—'}</span>}
   </button>
   {choose && createPortal(<Sheet title={title} close={() => setChoose(false)} showClose>
     <div className="seat-level-choices" data-feature={feature}>{[0, 1, 2, 3].map(n => <button key={n} type="button" className="btn secondary"

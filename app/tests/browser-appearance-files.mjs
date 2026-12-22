@@ -46,7 +46,7 @@ async function car(name) {
   await click(name, '.vcard .name');
   await click('进入车辆');
   await route('/appearance');
-  await match('车模显示');
+  await match('显示模式');
 }
 const photo = 'document.querySelector(".vehicle-scene .static3d")?.src.startsWith("data:image/")';
 const ready = () => check('!!document.querySelector(".vehicle-scene [data-model-status=full] canvas.imported-model")', '本机车模未渲染', 25000);
@@ -68,7 +68,7 @@ try {
   await click('使用演示账号');
   await click('进入车辆');
   await car('家里的 B10');
-  await click('仅 2D');
+  await click('2D 车图');
   await load('导入 2D 图片', 'src/features/appearance/c10-demo.png');
   await match('已设为本车图片');
   await check(photo, '导入的照片未显示');
@@ -94,7 +94,7 @@ try {
   if (fixture) {
     const parts = unzipSync(readFileSync(fixture));
     const manifest = JSON.parse(new TextDecoder().decode(parts['manifest.json']));
-    await click('自动 / 3D');
+    await click('3D 车模');
     await load('导入 3D 车模', fixture);
     await ready();
     await check('document.querySelectorAll(".vehicle-scene .model-orbit").length===1', '手势层重复');

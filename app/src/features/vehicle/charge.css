@@ -1,11 +1,13 @@
 .appbar.charge-bar { display: grid; grid-template-columns: var(--tap-size) 1fr var(--tap-size); text-align: center; padding-top: max(9px, var(--safe-top)); }
 .charge-bar .title { font-size: 17px; font-weight: 600; }
-.charging-settings {
+.charge-pool {
   --uc-pool-ink: #123e2b; --uc-pool-text: #244832;
   --uc-liquid-back: #9de5b6; --uc-liquid-top: #72daa0; --uc-liquid-base: #54c78b;
+}
+.charging-settings {
   padding: 0 var(--page-side) 24px; font-variant-numeric: tabular-nums;
 }
-html[data-theme=dark] .charging-settings {
+html[data-theme=dark] .charge-pool {
   --uc-pool-ink: #f0fff2; --uc-pool-text: #edfaef;
   --uc-liquid-back: #356747; --uc-liquid-top: #217a4b; --uc-liquid-base: #1b6540;
 }
@@ -21,16 +23,16 @@ html[data-theme=dark] .charging-settings {
 .uc-wave { position: absolute; left: 0; top: -11px; width: 200%; height: 21px; }
 .uc-wave-back { top: -14px; height: 24px; fill: var(--uc-liquid-back); transform: translateX(-24%); }
 .uc-wave-front { fill: var(--uc-liquid-top); transform: translateX(-6%); }
-.charging-status[data-live=true] .uc-wave-front { animation: uc-pool-drift 6.5s -1.2s linear infinite; }
-.charging-status[data-live=true] .uc-wave-back { animation: uc-pool-drift 9s -3.1s linear infinite reverse; }
+.charge-pool[data-live=true] .uc-wave-front { animation: uc-pool-drift 6.5s -1.2s linear infinite; }
+.charge-pool[data-live=true] .uc-wave-back { animation: uc-pool-drift 9s -3.1s linear infinite reverse; }
 @keyframes uc-pool-drift { from { transform: translateX(0); } to { transform: translateX(-50%); } }
 .charging-status[data-live=false] .uc-pool { --uc-liquid-top: #c6e4ce; --uc-liquid-base: #b3d8bc; }
 :root[data-theme=dark] .charging-status[data-live=false] .uc-pool { --uc-liquid-top: #3a5b45; --uc-liquid-base: #324e3d; }
 .charging-status[data-live=false] .uc-wave { display: none; }
 .charging-status[data-live=false] .uc-pool-body { top: 0; }
-.charging-status[data-fill=empty] .uc-liquid,.charging-status[data-fill=full] .uc-wave { display: none; }
-.charging-status[data-fill=full] .uc-liquid { top: -12px; height: auto; }
-.charging-status[data-fill=full] .uc-pool-body { top: 0; }
+.charge-pool[data-fill=empty] .uc-liquid,.charge-pool[data-fill=full] .uc-wave { display: none; }
+.charge-pool[data-fill=full] .uc-liquid { top: -12px; height: auto; }
+.charge-pool[data-fill=full] .uc-pool-body { top: 0; }
 .uc-veil {
   position: absolute; inset: 0; pointer-events: none;
   background: color-mix(in srgb,var(--card) 25%,transparent);
@@ -115,13 +117,13 @@ button.charge-option:not(:disabled):active { opacity: .62; }
 }
 .charge-schedule-edit > span { flex: 1; }
 .charge-schedule-edit > small { font-size: 13px; color: var(--text2); }
-.charge-schedule-edit > svg { flex: none; color: var(--text2); }
+
 .charge-schedule-edit:not(:disabled):active { opacity: .62; }
 .charge-schedule-edit:disabled, .charge-option .switch:disabled { opacity: .6; }
 .charge-options .switch::before { content: ""; position: absolute; inset: -9px -3px; }
 @media (max-width: 350px) {
   .charge-schedule-edit { display: grid; grid-template-columns: 1fr auto; gap: 1px 6px; padding: 5px 0; }
-  .charge-schedule-edit > svg { grid-area: 1/2/3/3; }
+  .charge-schedule-edit > small { grid-column: 1/-1; }
 }
 .schedule-sheet .schedule-grid :is(label, .schedule-readonly) { padding: 12px; border-radius: 14px; font-size: 13px; gap: 6px; }
 .schedule-sheet .schedule-grid .choice-trigger { min-height: 44px; padding: 0; font-size: 18px; }
@@ -135,6 +137,6 @@ button.charge-option:not(:disabled):active { opacity: .62; }
 .preheat-week button[aria-pressed=true] { background: none; }
 .preheat-week button[aria-pressed=true] span { background: var(--accent); color: var(--on-accent); border-color: transparent; }
 @media (prefers-reduced-motion: reduce) {
-  .charging-status[data-live=true] :is(.uc-wave-front,.uc-wave-back) { animation: none; }
+  .charge-pool[data-live=true] :is(.uc-wave-front,.uc-wave-back) { animation: none; }
   .uc-dial:not([data-turning]) :is(.uc-arc-thumb,.uc-arc-fill) { transition: none; }
 }
