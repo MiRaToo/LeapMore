@@ -1,0 +1,67 @@
+name: Mobile checks
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      backend_sha:
+        description: Optional full backend commit for offline protocol checks
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  mobile:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - name: Locked dependencies
+        run: |
+          npm install --global pnpm@11.25.0
+          pnpm install --frozen-lockfile
+      - run: npm test
+      - run: npm run build:identity
+      - name: Require an immutable companion revision
+        if: inputs.backend_sha != ''
+        env:
+          COMPANION: ${{ inputs.backend_sha }}
+        run: '[[ "$COMPANION" =~ ^[0-9a-f]{40}$ ]]'
+      - uses: actions/checkout@v5
+        if: inputs.backend_sha != ''
+        with:
+          repository: MiRaToo/ha-leapmotor-cn
+          ref: ${{ inputs.backend_sha }}
+          path: companion
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        if: inputs.backend_sha != ''
+        with:
+          python-version: '3.12'
+      - name: Compare phone, HA and simulated service
+        if: inputs.backend_sha != ''
+        env:
+          COMPANION: ${{ inputs.backend_sha }}
+          LEAPMORE_SERVICE_ROOT: ${{ github.workspace }}/companion
+          LEAPMORE_PYTHON: python
+        run: |
+          test "$(git -C ../companion rev-parse HEAD)" = "$COMPANION"
+          python -m pip install --require-hashes --only-binary=:all: -r ../companion/server/requirements.txt
+          python -m pip install pytest pillow pyyaml
+          python -m pip check
+          npm run test:pair
+          python ../companion/tools/check_app_contract.py . --controls

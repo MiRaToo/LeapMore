@@ -11,6 +11,8 @@
     "build": "node scripts/assets.mjs && tsc --noEmit && vite build",
     "preview": "vite preview",
     "test": "node --experimental-strip-types --test tests/*.test.ts",
+    "test:pair": "node tests/backend-parity.mjs && node tests/recording-parity.mjs",
+    "build:identity": "npm run build && node scripts/build-identity.mjs",
     "test:browser": "node tests/browser-demo.mjs",
     "test:features": "node tests/browser-features.mjs",
     "test:session": "node tests/browser-local-session.mjs",
