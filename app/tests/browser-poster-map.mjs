@@ -7,7 +7,7 @@ const b = await browser('about:blank', 390, 844);
 try {
   await b.navigate(app);
   const result = await b.run(`(async () => {
-    const { trackImage, TrackMapError } = await import('/src/features/records/trackExport.ts');
+    const { trackImage, TrackMapError } = await import('/tests/track-browser-fixture.ts');
     const start = Date.now() - 600000;
     const trip = { startedAt: start, endedAt: start + 600000, speeds: [], route: [0,1].map(i => ({
       at: start + i * 15000, lat: 31.22 + i * .002, lon: 121.5 + i * .002, coordinate: 'gcj02'
@@ -26,10 +26,16 @@ try {
       return [...ctx.getImageData(0,0,1,1).data].slice(0,3).map(c=>c>200);
     };
     const get=window.fetch;
-    let offline=false, invalid=false;
+    let offline=false, invalid=false, cancelled, cancellationRequests=0, transportAborted=false;
     window.fetch=async (input, init) => {
       const url=new URL(input instanceof Request?input.url:input,location.href);
       if(!['restapi.amap.com','autonavi.com'].some(host=>url.host===host || url.host.endsWith('.'+host)))return get(input,init);
+      if(cancelled) {
+        cancellationRequests++;
+        cancelled.abort();
+        transportAborted=init?.signal?.aborted===true;
+        throw Error('withdrawn');
+      }
       if(offline)throw Error('offline');
       const size=url.searchParams.get('size');
       const isStatic=url.pathname==='/v3/staticmap';
@@ -47,10 +53,13 @@ try {
     let refused=false;
     try { await sample(config); } catch(e){refused=e instanceof TrackMapError;}
     const withoutMap=await sample(null);
-    return {keyed,tiles,satellite,refused,withoutMap};
+    cancelled=new AbortController();
+    let stopped=false;
+    try { await sample({...config,signal:cancelled.signal}); } catch(e){stopped=e.name==='AbortError';}
+    return {keyed,tiles,satellite,refused,withoutMap,stopped,cancellationRequests,transportAborted};
   })()`);
   assert.deepEqual(result, { keyed:[true,false,false], tiles:[false,false,true], satellite:[false,true,false],
-    refused:true, withoutMap:[true,true,true] });
+    refused:true, withoutMap:[true,true,true], stopped:true, cancellationRequests:1, transportAborted:true });
   await b.send('Page.addScriptToEvaluateOnNewDocument', { source: `
     window.webkit = {messageHandlers:{bridge:{}}};
     window.Capacitor = {
@@ -68,7 +77,7 @@ try {
     };` });
   await b.reload();
   const centered = await b.run(`(async()=>{
-    const {posterBasemap}=await import('/src/features/records/trackBasemap.ts');
+    const {posterBasemap}=await import('/tests/track-browser-fixture.ts');
     const draw=await posterBasemap({width:976,height:674,x:13000,y:17000,zoom:8},{appleMaps:true});
     const canvas=document.createElement('canvas');canvas.width=976;canvas.height=674;
     const ctx=canvas.getContext('2d');draw(ctx);

@@ -63,6 +63,16 @@ test('HA 轨迹使用原始坐标，保留缺失位置造成的断点，合并�
   assert.equal(withTrackSamples(ha, undefined).route, ha.route);
 });
 
+test('授权撤销后，长图生成在读取地图之前停止', async () => {
+  const controller = new AbortController();
+  const options = { appleMaps: false, satellite: false, illustrated: false, signal: controller.signal };
+  const track = { ...trip, route: [point(0), point(10)] };
+  const drawing = trackImage(track, options);
+  controller.abort();
+  await assert.rejects(drawing, { name: 'AbortError' });
+  await assert.rejects(trackImage(track, options), { name: 'AbortError' });
+});
+
 test('无效位置、坐标系切换、超长跳跃及显式断点均不连线', () => {
   const data = rows({ ...trip, route: [point(0), point(5, NaN), point(10),
     { ...point(20), coordinate: 'gcj02' }, { ...point(30), coordinate: 'unknown' },

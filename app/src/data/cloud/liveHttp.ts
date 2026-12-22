@@ -42,9 +42,13 @@ export async function requestJson(method: string, url: string, init: {
   return parseBody(await res.text(), res.status);
 }
 
-export async function requestBinary(url: string, init: { headers?: Record<string, string>; timeoutMs?: number; onStatus?: (status: number) => void } = {}): Promise<ArrayBuffer> {
+export async function requestBinary(url: string, init: {
+  headers?: Record<string, string>; timeoutMs?: number; onStatus?: (status: number) => void; signal?: AbortSignal;
+} = {}): Promise<ArrayBuffer> {
+  init.signal?.throwIfAborted();
   if (Capacitor.getPlatform() === 'openharmony') {
     const reply = await harmonyRequest({ url, method: 'GET', headers: init.headers ?? {}, binary: true, timeoutMs: init.timeoutMs ?? 120_000 });
+    init.signal?.throwIfAborted();
     init.onStatus?.(reply.status);
     if (reply.status !== 200 || !reply.data) throw new Error('无法下载车模资源');
     return decodeBase64(reply.data);
@@ -55,6 +59,7 @@ export async function requestBinary(url: string, init: { headers?: Record<string
       connectTimeout: init.timeoutMs ?? 30000, readTimeout: init.timeoutMs ?? 120000,
       responseType: 'arraybuffer',
     });
+    init.signal?.throwIfAborted();
     init.onStatus?.(res.status);
     if (res.status !== 200) throw new Error('无法下载车模资源');
     const data = res.data as unknown;
@@ -64,7 +69,7 @@ export async function requestBinary(url: string, init: { headers?: Record<string
     if (typeof data === 'string') return decodeBase64(data);
     throw new Error('二进制响应类型不支持');
   }
-  const res = await fetch(url, { headers: init.headers });
+  const res = await fetch(url, { headers: init.headers, signal: init.signal });
   init.onStatus?.(res.status);
   if (!res.ok) throw new Error('HTTP ' + res.status);
   return res.arrayBuffer();

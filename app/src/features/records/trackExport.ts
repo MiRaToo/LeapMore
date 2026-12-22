@@ -91,13 +91,15 @@ export function trackCsv(trip: Trip): string {
 }
 
 export type TrackMapOptions = {
-  appleMaps: boolean; key?: string; satellite: boolean; illustrated: boolean;
+  appleMaps: boolean; key?: string; satellite: boolean; illustrated: boolean; signal?: AbortSignal;
 };
 export class TrackMapError extends Error {}
 
 export async function trackImage(trip: Trip, map: TrackMapOptions | null = { appleMaps: false, satellite: false, illustrated: false }): Promise<Blob> {
+  map?.signal?.throwIfAborted();
   const data = prepare(trip);
   if (!data.route.length) throw new Error('暂无可导出的轨迹点。');
   const { drawTrackPoster } = await import('./trackPoster.ts');
+  map?.signal?.throwIfAborted();
   return drawTrackPoster(trip, data, map ?? undefined);
 }

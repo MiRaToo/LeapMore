@@ -166,7 +166,11 @@ async function map(c: Pen, data: TrackData, trip: Trip, options?: TrackMapOption
     if (unknown) throw new TrackMapError('坐标系未知或超出地图范围，无法准确叠加底图。');
     const { posterBasemap } = await import('./trackBasemap.ts');
     try { layer = await posterBasemap(view, options); }
-    catch { throw new TrackMapError('地图加载失败，请检查网络后重试。'); }
+    catch {
+      options.signal?.throwIfAborted();
+      throw new TrackMapError('地图加载失败，请检查网络后重试。');
+    }
+    options.signal?.throwIfAborted();
   }
   card(c, 340, 790);
   c.save();

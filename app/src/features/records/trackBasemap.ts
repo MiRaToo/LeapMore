@@ -17,14 +17,16 @@ async function decode(src: string) {
   return image;
 }
 
-async function loadImage(url: string) {
-  const bytes = await requestBinary(url, { timeoutMs: 5000 });
+async function loadImage(url: string, signal: AbortSignal) {
+  const bytes = await requestBinary(url, { timeoutMs: 5000, signal });
+  signal.throwIfAborted();
   const src = URL.createObjectURL(new Blob([bytes]));
   try { return await decode(src); }
   finally { URL.revokeObjectURL(src); }
 }
 
-async function snapshot(view: Viewport, options: TrackMapOptions): Promise<Layer> {
+async function snapshot(view: Viewport, options: TrackMapOptions, signal: AbortSignal): Promise<Layer> {
+  signal.throwIfAborted();
   const { width, height, zoom } = view;
   const cx = view.x + width / 2, cy = view.y + height / 2;
   if (options.illustrated) {
@@ -44,6 +46,7 @@ async function snapshot(view: Viewport, options: TrackMapOptions): Promise<Layer
     const [lat, lon] = unproject(cx, cy, zoom);
     const frame = await appleMap.snapshot({ lat, lon, zoom: zoom - 1, width: width / 2 + 24, height: height / 2 + 24,
       dark: false, satellite: options.satellite });
+    signal.throwIfAborted();
     const image = await decode('data:image/jpeg;base64,' + frame.image);
     const sx = 2 / frame.factorX, sy = 2 / frame.factorY;
     const left = width / 2 - frame.x * sx, top = height / 2 - frame.y * sy;
@@ -57,7 +60,9 @@ async function snapshot(view: Viewport, options: TrackMapOptions): Promise<Layer
     const ratio = 2 ** (zoom - level);
     const w = Math.ceil(width / ratio) + 2, h = Math.ceil(height / ratio) + 2;
     const target = { zoom: level, x: cx / ratio - w / 2, y: cy / ratio - h / 2, width: w, height: h };
-    const image = await loadImage(staticMapUrl(target, options.key)).catch(() => null);
+    const image = await loadImage(staticMapUrl(target, options.key), signal).catch(() => null);
+    // An aborted snapshot must never trigger the fallback map requests.
+    signal.throwIfAborted();
     if (image && image.naturalWidth === w * 2 && image.naturalHeight === h * 2) {
       const center = requestCenter(target);
       const p = project(+center.lat, +center.lon, zoom);
@@ -69,7 +74,7 @@ async function snapshot(view: Viewport, options: TrackMapOptions): Promise<Layer
   const scale = 2 ** (zoom - z);
   const tiles = mapTiles(options.satellite ? 'satellite' : 'vector', z, view.x / scale, view.y / scale, width / scale, height / scale);
   if (!tiles.length || view.y < 0 || view.y + height > tileSize * 2 ** zoom) throw Error();
-  const images = await Promise.all(tiles.map(tile => loadImage(tile.src)));
+  const images = await Promise.all(tiles.map(tile => loadImage(tile.src, signal)));
   return c => tiles.forEach((tile, i) => {
     const x = Math.round(tile.left * scale), y = Math.round(tile.top * scale);
     c.drawImage(images[i], x, y, Math.round((tile.left + tileSize) * scale) - x, Math.round((tile.top + tileSize) * scale) - y);
@@ -78,9 +83,17 @@ async function snapshot(view: Viewport, options: TrackMapOptions): Promise<Layer
 
 export async function posterBasemap(view: Viewport, options: TrackMapOptions) {
   let timer: ReturnType<typeof setTimeout> | undefined;
+  options.signal?.throwIfAborted();
+  const pending = new AbortController();
+  const cancel = () => pending.abort();
+  options.signal?.addEventListener('abort', cancel, { once: true });
   try {
-    return await Promise.race([snapshot(view, options), new Promise<never>((_, reject) => {
+    return await Promise.race([snapshot(view, options, pending.signal), new Promise<never>((_, reject) => {
       timer = setTimeout(reject, 12000);
     })]);
-  } finally { clearTimeout(timer); }
+  } finally {
+    clearTimeout(timer);
+    options.signal?.removeEventListener('abort', cancel);
+    pending.abort();
+  }
 }

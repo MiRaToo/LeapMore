@@ -21,11 +21,12 @@ export function ExportTrack({ trip, close }: { trip: Trip; close: () => void }) 
   const { config, vin, connected } = m.ha;
   const id = trip.id.startsWith('ha-trip-') ? trip.id.slice(8) : '';
   const online = connected && m.usesHA && m.ha.autoSync;
+  const permitted = m.canSee('mileage') && m.canSeeTripLocation(trip);
   // Never substitute the 120-point map thumbnail for a full track. A detail
   // view will normally have written the sample set to the local ledger already.
   const track = useQuery({
     queryKey: ['ha', 'export-track', config?.localScope, config?.url, vin, id, online],
-    enabled: !!id && !!config && !config.hideLocation && !!vin && trip.pointCount !== 0,
+    enabled: permitted && !!id && !!config && !config.hideLocation && !!vin && trip.pointCount !== 0,
     queryFn: ({ signal }) => haTripTrack(config!, vin, id, signal, 20_000, online ? 'saved-first' : 'saved-only', false),
     networkMode: 'offlineFirst', staleTime: 5 * 60_000, retry: false,
   });
@@ -38,15 +39,24 @@ export function ExportTrack({ trip, close }: { trip: Trip; close: () => void }) 
   const [mapFailure, setMapFailure] = useState(false);
   const [busy, setBusy] = useState(false);
   const [issue, setIssue] = useState('');
-  const mounted = useRef(false);
+  const action = useRef<AbortController>();
+  // IDs can repeat on another vehicle. Invalidate the old export synchronously
+  // on a scope or permission change, including while staging a native file.
   useLayoutEffect(() => {
-    mounted.current = true;
-    return () => { mounted.current = false; };
-  }, []);
+    setBusy(false);
+    setIssue('');
+    setMapFailure(false);
+    return () => {
+      action.current?.abort();
+      action.current = undefined;
+    };
+  }, [m.profileScope, m.tripScope, m.vehicleId, trip.id, permitted]);
   const loading = track.isLoading || !!id && m.ha.identifying && !vin;
-  const disabled = busy || loading || !count || (format === 'png' && !map.ready);
+  const disabled = !permitted || busy || loading || !count || (format === 'png' && !map.ready);
   async function save(withMap = true) {
-    if (disabled) return;
+    if (disabled || action.current) return;
+    action.current = new AbortController();
+    const { signal } = action.current;
     setMapFailure(false);
     setIssue('');
     setBusy(true);
@@ -54,21 +64,24 @@ export function ExportTrack({ trip, close }: { trip: Trip; close: () => void }) 
       const name = filename(record.startedAt);
       const satellite = style === 'satellite';
       const image = format === 'png' ? await trackImage(record, withMap ? {
-        appleMaps: map.appleMaps, key: map.useKeyForMap ? map.key : undefined, satellite,
+        appleMaps: map.appleMaps, key: map.useKeyForMap ? map.key : undefined, satellite, signal,
         illustrated: m.simulated && !map.key && !satellite,
       } : null) : null;
-      if (!mounted.current) return;
-      const saved = image ? await saveTripImage(name + '.png', image) : await saveRecordsCsv(name + '.csv', trackCsv(record));
-      if (saved && mounted.current) {
+      if (signal.aborted) return;
+      const saved = image ? await saveTripImage(name + '.png', image, signal) : await saveRecordsCsv(name + '.csv', trackCsv(record), signal);
+      if (saved && !signal.aborted) {
         close();
         m.setToast(image ? '已导出轨迹长图' : '已导出轨迹 CSV');
       }
     } catch (error) {
-      if (!mounted.current) return;
+      if (signal.aborted) return;
       setMapFailure(error instanceof TrackMapError);
       setIssue(error instanceof TrackMapError ? error.message : '无法导出轨迹，请重试或更换保存位置。');
     } finally {
-      if (mounted.current) setBusy(false);
+      if (!signal.aborted) {
+        action.current = undefined;
+        setBusy(false);
+      }
     }
   }
   function dismiss() { if (!busy) close(); }
