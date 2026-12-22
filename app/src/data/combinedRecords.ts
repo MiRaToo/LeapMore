@@ -8,15 +8,34 @@ const tripEnd = (trip: Trip) => trip.endedAt ?? Math.max(trip.startedAt,
   trip.lastSampleAt ?? 0, trip.speeds.at(-1)?.at ?? 0, trip.route.at(-1)?.at ?? 0);
 const chargeEnd = (charge: Charge) => charge.endedAt ?? charge.powerTimeline?.at(-1)?.at ?? charge.startedAt;
 
+// Rows must be sorted by start. An earlier long recording may enclose several
+// short ones, so binary-search the running maximum end, never the individual ends.
+function firstCandidate<T extends Interval>(rows: T[], endOf: (row: T) => number) {
+  let end = -Infinity;
+  const through = rows.map(row => end = Math.max(end, endOf(row)));
+  return (from: number) => {
+    let lo = 0, hi = through.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if (through[mid] < from) lo = mid + 1;
+      else hi = mid;
+    }
+    return lo;
+  };
+}
+
 function matchRecords<T extends Interval>(local: T[], remote: T[], endOf: (record: T) => number, drift: number) {
   const matches = new Map<string, T[]>();
   const unmatched: T[] = [];
-  const intervals = remote.map(row => ({ row, end: endOf(row) })).sort((a, b) => a.row.startedAt - b.row.startedAt);
+  const intervals = [...remote].sort((a, b) => a.startedAt - b.startedAt);
+  const first = firstCandidate(intervals, endOf);
   for (const row of local) {
     const end = endOf(row);
     let best: { row: T; score: number } | undefined;
-    for (const { row: candidate, end: candidateEnd } of intervals) {
+    for (let i = first(row.startedAt - drift); i < intervals.length; i++) {
+      const candidate = intervals[i];
       if (candidate.startedAt > end + drift) break;
+      const candidateEnd = endOf(candidate);
       if (candidateEnd < row.startedAt - drift) continue;
       const startDelta = Math.abs(row.startedAt - candidate.startedAt);
       const endDelta = Math.abs(end - candidateEnd);
@@ -102,8 +121,13 @@ export function combineTrips(local: Trip[], remote: Trip[]) {
   const primary = [...new Map(remote.map(row => [row.id, row])).values()].sort((a, b) => a.startedAt - b.startedAt || a.id.localeCompare(b.id));
   const matches = new Map<string, Trip[]>(), aliases = new Map<string, string[]>();
   const extra: Trip[] = [];
+  const first = firstCandidate(primary, tripEnd);
   for (const phone of new Map(local.map(row => [row.id, row])).values()) {
-    const peers = primary.filter(row => overlapsTrip(phone, row));
+    const peers: Trip[] = [];
+    const through = tripEnd(phone) + tripClockDrift;
+    for (let i = first(phone.startedAt - tripClockDrift); i < primary.length && primary[i].startedAt <= through; i++) {
+      if (overlapsTrip(phone, primary[i])) peers.push(primary[i]);
+    }
     if (!peers.length) { extra.push(phone); continue; }
     const remaining = uncoveredTripKm(phone, peers);
     if (remaining > .000001) {

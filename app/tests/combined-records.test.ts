@@ -169,3 +169,28 @@ test('Charging sessions use one amount and keep adjacent unplug-and-replug sessi
   assert.deepEqual(combined.charges.find(c => c.id === remote.id)?.position, similar.position);
   assert.equal(combined.charges.find(c => c.id === next.id)?.position, undefined);
 });
+
+test('interval index keeps enclosing drives and charges behind shorter records', () => {
+  const phone = trip('phone', 'live', 90, 100);
+  const outer = trip('long', 'ha', 0, 110);
+  const stops = Array.from({ length: 20 }, (_, i) => trip('s' + i, 'ha', i + 1, i + 2));
+  const remote = [...stops, outer].reverse();
+  const before = remote.slice();
+  assert.deepEqual(combineTrips([phone], remote).aliases.get('long'), ['phone']);
+  assert.deepEqual(remote, before);
+  const fromPhone = charge('local', 'live', 90, 100, 'ac');
+  const sessions = stops.map((row, i) => charge(row.id, 'ha', i + 1, i + 2, 'ac'));
+  sessions.push(charge('outer', 'ha', 0, 110, 'ac'));
+  assert.deepEqual(combineCharges([fromPhone], sessions).aliases.get('outer'), ['local']);
+});
+
+test('interval index includes the exact meter-clock tolerance on both boundaries', () => {
+  const meter = { startOdometerKm: 10, endOdometerKm: 14 };
+  const local = { ...trip('local', 'live', 10, 20), ...meter };
+  for (const [from, to] of [[5, 8], [22, 30]]) {
+    const peer = { ...trip('peer', 'ha', from, to), ...meter };
+    assert.deepEqual(combineTrips([local], [peer]).aliases.get('peer'), ['local']);
+    const outside = to < 10 ? { ...peer, endedAt: peer.endedAt! - 1 } : { ...peer, startedAt: peer.startedAt + 1 };
+    assert.equal(combineTrips([local], [outside]).trips.length, 2);
+  }
+});
