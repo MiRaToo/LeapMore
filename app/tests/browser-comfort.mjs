@@ -21,13 +21,17 @@ try {
   await b.navigate(new URL('#/login', url).href);
   await until('!!document.querySelector("#login-phone")');
   await b.run("document.documentElement.style.setProperty('--safe-top','29px');document.documentElement.style.setProperty('--safe-bottom','20px')");
+  const unreachable = [];
   for (const [width, height] of [[320,568],[360,704],[390,844],[430,932]]) {
     await b.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: true });
-    assert.ok(await b.run(`[...document.querySelectorAll('.login button,.login a,.login input')].every(el => {
+    const invalid = await b.run(`[...document.querySelectorAll('.login button,.login a,.login input')].flatMap(el => {
       const r = el.getBoundingClientRect();
-      return r.left >= 0 && r.right <= innerWidth + 1 && r.height >= 44 && r.bottom <= innerHeight;
-    })`), '登录控件可达 ' + width);
+      if (r.left >= 0 && r.right <= innerWidth + 1 && r.width >= 44 && r.height >= 44 && r.top >= 0 && r.bottom <= innerHeight) return [];
+      return [{ control: el.id || el.textContent.trim(), width: r.width, height: r.height, top: r.top, bottom: r.bottom }];
+    })`);
+    if (invalid.length) unreachable.push({ width, height, invalid });
   }
+  assert.deepEqual(unreachable, [], '登录控件应完整显示，触控区至少 44 × 44');
   await b.click('[aria-label="同意条款"]');
   assert.equal(await b.run('document.querySelector(".chk").ariaChecked'), 'true');
   await b.click('.consent .link');

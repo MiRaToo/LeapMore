@@ -57,7 +57,7 @@ try {
   await tab.run('window.testVehicleFailure=true');
   await click('登录');
   await until("document.body.innerText.includes('获取车辆服务授权失败。安全连接或证书校验失败')");
-  await click('故障诊断与导出');
+  await click('故障诊断');
   await until("document.body.innerText.includes('最近失败')");
   await click('检测网络与车辆');
   await until("document.body.innerText.includes('已收到 HTTP 响应')");

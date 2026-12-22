@@ -41,7 +41,7 @@ try {
   await press('重新加载');
   await until('!!document.querySelector(".energy-card .card")');
   await tab.click('.tabbar [aria-label="我的"]');
-  await until('document.body.innerText.includes("故障诊断与导出")');
+  await until('document.body.innerText.includes("故障诊断")');
   assert.deepEqual(tab.errors, []);
   console.log('PASS packaged demo, deferred statistics, navigation during failure and recovery on reload');
 } finally {

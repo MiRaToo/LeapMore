@@ -173,9 +173,12 @@ class Emulator:
         self.press("进入车辆")
         self.press("稍后设置")
         home = self.screen("基础车况")
-        assert all(contains(home, x) for x in ("车辆上报", "后端接收", "车图未授权"))
+        assert contains(home, "车图未授权") and contains(home, "模拟车 1")
+        assert not any(contains(home, x) for x in ("车辆上报", "后端接收"))
         ha.foreground()
-        self.press("刷新", home)
+        self.check_focus()
+        w, h = map(int, re.findall(r"(\d+)x(\d+)", self.shell("wm", "size"))[-1])
+        self.shell("input", "swipe", str(w * 2 // 3), str(h // 6), str(w * 2 // 3), str(h // 2), "520")
         ha.manual()
         self.press("车图未授权")
         granted, denied = "后端已允许本机控车", "后端未允许本机控车"
@@ -209,7 +212,7 @@ class Emulator:
             assert not contains(home, "车辆定位未授权")
             if not phone_recording:
                 self.press("我的", home)
-                self.scroll_to("故障诊断与导出")
+                self.scroll_to("故障诊断")
                 self.scroll_to("读取后端诊断")
                 self.screen("读取后端诊断", also=("本车授权已核验",))
                 assert ha.counts()["diagnostics/summary"] == 1
@@ -241,8 +244,8 @@ class Emulator:
         self.shell("am", "force-stop", PACKAGE)
         self.launch()
         home = self.screen("基础车况")
-        assert contains(home, "模拟车 1") and contains(home, "后端接收")
-        assert contains(home, "上报延迟") and contains(home, "车辆上报")
+        assert contains(home, "模拟车 1") and not contains(home, "后端接收")
+        assert contains(home, "上报延迟") and not contains(home, "车辆上报")
         for _ in range(5):
             if any(label(n) == "鸣笛寻车" and n["enabled"] == "true" for n in home):
                 break

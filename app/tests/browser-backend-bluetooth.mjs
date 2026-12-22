@@ -182,7 +182,7 @@ if (main && process.argv.includes('--delegation')) {
       assert.equal(await b.run('window.diagnosticReads'), 0);
       await b.click('.service-diagnostics button');
       await until('document.querySelector(".service-diagnostics")?.innerText.includes("轮询间隔 6 秒")');
-      await b.click('.diagnostic-pair .ink-button');
+      await b.click('.diagnostic-pair [aria-haspopup="dialog"]');
       for (const [format, saved] of [['TXT','saveText'], ['CSV','saveCsv']]) {
         await until('!!document.querySelector(".diagnostic-exports button:not(:disabled)")');
         await b.click('[aria-label="导出诊断报告（' + format + '）"]');
@@ -225,6 +225,11 @@ if (main && process.argv.includes('--delegation')) {
       }
       await until('document.querySelector(\'.bluetooth-key-card [role=status]\')?.innerText.includes(' + JSON.stringify(message) + ')');
       await until('document.querySelector(".backend-key-record")?.innerText.includes(' + JSON.stringify(expected) + ')');
+      const minTarget = platform === 'android' ? 48 : 44;
+      assert.ok(await b.run(`(() => {
+        const button = document.querySelector('.bluetooth-key-card .link');
+        return button.textContent === '重新检查' && button.offsetHeight >= ${minTarget} && button.offsetWidth >= ${minTarget};
+      })()`), platform + ' 蓝牙重新检查触控区域');
       if (kind === 'ha' && platform === 'android' && ['none', 'paused'].includes(record))
         await capture(b, 'local-key-' + record);
       assert.equal(await b.run('document.querySelector(\'.bluetooth-key-card [role=switch]\')?.disabled'), true);

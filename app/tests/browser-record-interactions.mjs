@@ -136,16 +136,16 @@ try {
   await recordTransition('right', '/records?tab=trips');
   await route('/home');
   const refreshPoint = await b.run(`(() => {
-    const button = document.querySelector('.hero-refresh');
+    const button = document.querySelector('button[aria-label="刷新车况"]');
     window.refreshClicks = 0;
     button.addEventListener('click', () => window.refreshClicks++);
-    const r = button.getBoundingClientRect();
-    return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+    const r = document.querySelector('.hero-top').getBoundingClientRect();
+    return { x: r.right - 28, y: r.top + r.height / 2 };
   })()`);
   await swipe(refreshPoint, { x: refreshPoint.x - 150, y: refreshPoint.y });
   await wait(200);
-  assert.equal(await b.run('location.hash'), '#/records', 'A horizontal drag starting on the vehicle refresh button switches pages');
-  assert.equal(await b.run('window.refreshClicks'), 0, 'A swipe does not activate the button it started on');
+  assert.equal(await b.run('location.hash'), '#/records', 'A horizontal drag on the vehicle header switches pages');
+  assert.equal(await b.run('window.refreshClicks'), 0, 'A horizontal swipe must not trigger pull to refresh');
   await route('/mine');
   const claimedMove = await b.run(`(() => {
     const target = document.querySelector('.settings-page');
@@ -202,7 +202,7 @@ try {
   await wait(250);
   assert.equal(await b.run('!!document.querySelector("dialog[open]")'), false, 'A downward handle drag dismisses only the sheet');
   assert.equal(await b.run('location.hash'), '#/mine');
-  await clickLabel('退出登录');
+  await clickLabel('退出演示');
   await wait(280);
   assert.equal(await b.run('document.activeElement === document.querySelector("dialog[open] .sheet")'), true, 'Opening a confirmation keeps focus off the actions');
   await b.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 });
@@ -215,7 +215,7 @@ try {
   assert.equal(await b.run(`!!document.querySelector('dialog[open]') && document.querySelector('dialog[open] .sheet').scrollTop < 100`), true,
     'Dragging down from scrolled sheet content scrolls before dismissing');
   await b.run(`[...document.querySelectorAll('dialog[open] button')].find(button => button.textContent.trim() === '取消').click()`);
-  await clickLabel('退出登录');
+  await clickLabel('退出演示');
   await wait(280);
   const logoutY = await b.run(`(() => { const r = document.querySelector('dialog[open] .sheet h2').getBoundingClientRect(); return r.top + r.height / 2; })()`);
   await swipe({x:195,y:logoutY}, {x:195,y:logoutY + 115}, async () => {
@@ -226,9 +226,12 @@ try {
   assert.equal(await b.run('!!document.querySelector("dialog[open]")'), false, 'A confirmation swipe takes the cancel action, not logout');
   assert.equal(await b.run('location.hash'), '#/mine');
   await route('/home');
-  await b.run(`document.querySelector('.hero-title .name-btn').dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))`);
+  await b.click('.hero-title .name-btn');
+  await b.click('.fleet-sheet button.fleet-option');
+  await until('!!document.querySelector(".fleet-rename input[aria-label=车辆昵称]")');
+  await b.run('document.querySelector(".fleet-rename input").focus()');
   assert.equal(await b.run(`getComputedStyle(document.querySelector('input[aria-label="车辆昵称"]')).userSelect`), 'text');
-  await b.run('document.activeElement.blur()');
+  await b.click('.fleet-rename [aria-label="关闭"]');
   await route('/records-source');
   assert.ok(await b.run(sourceIs(false, false)), 'A new phone login starts with both sources off');
   await b.click(phoneSwitch);
@@ -437,10 +440,19 @@ try {
       !document.querySelector('.climate-deck details');
   })()`));
   await route('/records');
+  assert.equal(await b.run("document.querySelector('[aria-label=行程显示] .record-view-toggle').textContent"),'列表');
+  await b.click('.record-view-toggle');
+  assert.deepEqual(await b.run("[...document.querySelectorAll('.record-view [aria-pressed]')].map(el=>el.ariaLabel)"), ['列表','缩略图','卡片']);
   assert.equal(await b.run("document.querySelector('[aria-label=行程显示] [aria-pressed=true]').ariaLabel"),'列表');
+  await b.run('document.querySelector(".record-view-toggle").focus()');
+  for (const [key, code, label] of [['ArrowDown',40,'列表'], ['End',35,'卡片'], ['ArrowUp',38,'缩略图'], ['Escape',27,'行程显示，列表']]) {
+    for (const type of ['keyDown','keyUp']) await b.send('Input.dispatchKeyEvent', { type, key, code:key, windowsVirtualKeyCode:code });
+    assert.equal(await b.run('document.activeElement.ariaLabel'),label);
+  }
+  assert.equal(await b.run('document.querySelector(".record-view-toggle").ariaExpanded'),'false');
   const period = async (kind, text) => {
     await b.click('.record-range-toggle');
-    await b.run(`[...document.querySelectorAll('[aria-label=${kind}时间范围] button')].find(el=>el.textContent===${JSON.stringify(text)}).click()`);
+    await b.run(`[...document.querySelectorAll('[aria-label=${kind}时间范围] .range-menu button')].find(el=>el.textContent===${JSON.stringify(text)}).click()`);
   };
   assert.equal(await b.run("document.querySelector('.records-actions .record-range-toggle').getAttribute('aria-expanded')"),'false');
   await b.click('#record-tab-1');
@@ -453,7 +465,7 @@ try {
   await b.run("document.querySelector('#record-tab-1').dispatchEvent(new KeyboardEvent('keydown',{key:'Home',bubbles:true}))");
   assert.equal(await b.run("document.activeElement.id"),'record-tab-0');
   await b.click('.record-range-toggle');
-  assert.deepEqual(await b.run("[...document.querySelectorAll('[aria-label=行程时间范围] button')].map(button=>button.textContent)"), ['最近一次','本周','本月','全部']);
+  assert.deepEqual(await b.run("[...document.querySelectorAll('[aria-label=行程时间范围] .range-menu button')].map(button=>button.textContent)"), ['最近一次','本周','本月','全部']);
   assert.equal(await b.run("document.querySelector('[aria-label=行程时间范围] [aria-pressed=true]').textContent"), '本周');
   await b.click('.record-range-toggle');
   await period('行程','最近一次');
@@ -595,7 +607,7 @@ try {
   await wait(250);
   assert.equal(await b.run('location.hash'), '#/records?tab=charges', 'The existing records gesture completes its transition before assertions');
   assert.equal(await b.run("document.querySelector('.record-range-toggle').ariaLabel"),'充电时间范围，全部');
-  await b.click('[aria-label=缩略图]'); await b.click('.record-month > button');
+  await b.click('.record-view-toggle'); await b.click('[aria-label=缩略图]'); await b.click('.record-month > button');
   await b.run("document.querySelector('.record-month').querySelectorAll('.record-day summary').forEach(e => e.click())");
   await wait(350);
   assert.ok(await b.run(`(() => {
@@ -669,10 +681,17 @@ try {
   await wait(100);
   assert.equal(await navVisible(), true);
   await b.run(`document.querySelector('${viewport}').scrollTop=0`);
+  await b.run(`window.recordPulls=0; document.querySelector('.records-page button[data-pull-refresh]').addEventListener('click',()=>window.recordPulls++)`);
   await swipe({ x:175, y:205 }, { x:175, y:288 }, async () => {
-    assert.match(await b.run("getComputedStyle(document.querySelector('.app-scroll-content > .page')).translate"), /^0px [1-9]/);
+    assert.equal(await b.run("document.querySelector('.records-page .pull-indicator').dataset.pull"), 'dragging');
     assert.equal(await headingTop(), recordsHeading);
   });
+  assert.equal(await b.run('window.recordPulls'), 0, 'A short pull must not refresh the records');
+  await swipe({ x:175, y:205 }, { x:175, y:318 }, async () => {
+    assert.equal(await b.run("document.querySelector('.records-page .pull-indicator').dataset.pull"), 'ready');
+    assert.equal(await headingTop(), recordsHeading);
+  });
+  assert.equal(await b.run('window.recordPulls'), 1, 'Releasing a full pull refreshes records once');
   await wait(280);
   assert.equal(await b.run("getComputedStyle(document.querySelector('.app-scroll-content > .page')).translate"), 'none');
   const dockPadding = () => b.run(`parseFloat(getComputedStyle(document.querySelector('${viewport}')).paddingBottom)`);
@@ -719,8 +738,10 @@ try {
   assert.equal(await b.run("document.querySelectorAll('.records-source .source-opt').length"), 0);
   await b.click(phoneSwitch);
   await until(sourceIs(false, false));
+  assert.ok(await b.run('!!document.querySelector(\'.records-source a[href$="/data-management"]\')'));
   await b.click(phoneSwitch);
   await until(sourceIs(true, false));
+  assert.ok(await b.run('!!document.querySelector(\'.records-source a[href$="/data-management"]\')'));
   await b.reload();
   await until(sourceIs(true, false));
   assert.equal(await b.run("JSON.parse(localStorage.getItem('leapmore.source'))"), 'phone');
@@ -744,7 +765,7 @@ try {
   assert.equal(chargesBefore.folds.find(([key]) => key.startsWith('record-次-'))[1], 'true');
   await b.click('[aria-label="记录设置"]');
   await expectRoute('/records-source');
-  await b.run(`[...document.querySelectorAll('button')].find(el => el.textContent.includes('电价设置')).click()`);
+  await b.run(`[...document.querySelectorAll('.records-source button.row')].find(el => el.textContent.includes('电价设置')).click()`);
   await until('!!document.querySelector("dialog[open] .tariff-sheet")');
   await b.click('.tariff-sheet [aria-label="关闭"]');
   await expectRoute('/records-source');
@@ -775,7 +796,13 @@ try {
   assert.equal(await b.run('document.querySelector(".record-stack").dataset.active'), 'data');
   await b.click('.trip-metrics-handle'); await wait(300);
   assert.equal(await b.run('!!document.querySelector(".charge-info a[href*=tariff]")'), false);
-  assert.doesNotMatch(await b.run('document.querySelector(".charge-info").textContent'), /修改默认电价|电价设置/);
+  assert.doesNotMatch(await b.run('document.querySelector(".charge-info").textContent'), /修改默认电价/);
+  await b.click('.charge-info .tariff-action');
+  await until('!!document.querySelector("dialog[open] .tariff-sheet")');
+  await b.click('.tariff-sheet [aria-label=关闭]');
+  await until('!document.querySelector("dialog[open]")');
+  await expectRoute('/charges/demo-charge-0');
+  assert.ok(await b.run('!!document.querySelector(".trip-metrics-handle[aria-expanded=true]")'));
   await b.run('document.querySelector(".app-view").scrollTop = 170');
   const chargeTop = await b.run('document.querySelector(".app-view").scrollTop');
   assert.ok(chargeTop > 0);

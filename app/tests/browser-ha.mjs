@@ -21,6 +21,11 @@ async function choosePeriod(label) {
   await b.run(`[...document.querySelectorAll('.range-menu button')].find(button => button.textContent === ${JSON.stringify(label)}).click()`);
   await wait(125);
 }
+async function chooseView(label) {
+  await b.click('.record-view-toggle');
+  await b.click('.record-view .range-menu [aria-label="' + label + '"]');
+  assert.equal(await b.run('document.querySelector(".record-view-toggle").ariaExpanded'), 'false');
+}
 async function checkLatestDay() {
   await text(/\d+\.\d (km|kWh)/);
   assert.equal(await b.run('document.querySelector(".record-day")?.open'),true);
@@ -76,6 +81,22 @@ try{
  assert.equal(await b.run('document.querySelectorAll("select").length'),0);
  await b.reload(); await text(/已连接/);
  await text(/已读取 1 条行程 · 1 条充电记录/);
+ await b.click('.ha-settings a[href$="/backend?kind=ha"]');
+ await text(/连接个人后端|配对授权/);
+ assert.equal(await b.run('location.hash'),'#/backend?kind=ha');
+ await b.click('[data-page-back]'); await text(/HA 同步设置/);
+ assert.equal(await b.run('location.hash'),'#/ha');
+ await route('/mine');
+ await b.click('.mine-page a[href$="/ha"]'); await text(/HA 同步设置/);
+ await b.click('[data-page-back]'); await text(/账号与连接/);
+ assert.equal(await b.run('location.hash'),'#/mine');
+ await b.click('.mine-page a[href$="/records-source"]'); await text(/Home Assistant 只读连接/);
+ await b.click('.records-source a[href$="/ha"]'); await text(/HA 同步设置/);
+ await b.click('[data-page-back]'); await text(/Home Assistant 只读连接/);
+ assert.equal(await b.run('location.hash'),'#/records-source');
+ await b.click('[data-page-back]'); await text(/账号与连接/);
+ assert.equal(await b.run('location.hash'),'#/mine');
+ await b.click('.mine-page a[href$="/ha"]'); await text(/HA 同步设置/);
  await b.run(`(() => {
    const buttons = [...document.querySelectorAll('[aria-label="同步范围"] button')];
    if (buttons.length !== 3 || buttons.some(button => getComputedStyle(button).whiteSpace !== 'nowrap' || button.scrollWidth > button.clientWidth)) {
@@ -92,7 +113,7 @@ try{
  await text(/立即同步/);
  await route('/home'); const home=await text(/登录零跑查看实时车况/); assert.doesNotMatch(home,/64%|288 km/); assert.match(home,/—/);
  await route('/records');
- await text(/本周行驶/);
+ await text(/本周已记录里程/);
  assert.equal(await b.run('document.querySelector(".record-range-toggle").ariaLabel'), '行程时间范围，本周');
  // The HA trip starts 55 minutes before the fixture clock and can fall outside the current week.
  await choosePeriod('本月');
@@ -108,21 +129,21 @@ try{
  const before=await b.run('document.querySelectorAll(".trip-row").length'); assert.equal(before,1);
  await b.click('.record-summary-top');
  assert.match(await b.run('document.querySelector("[aria-label=本月行程统计]").innerText'), /累计用时[\s\S]*行程耗电[\s\S]*平均单段/);
- const view = kind => b.run('document.querySelector("[aria-label=' + kind + '显示] button[aria-pressed=true]").ariaLabel');
+ const view = kind => b.run('document.querySelector("[aria-label=' + kind + '显示] .record-view-toggle").textContent');
  assert.equal(await view('行程'), '列表');
- await b.click('[aria-label="缩略图"]'); assert.equal(await view('行程'), '缩略图');
+ await chooseView('缩略图'); assert.equal(await view('行程'), '缩略图');
  await b.run("document.querySelector('.record-day summary').scrollIntoView({block:'center'})");
  for (let i = 0; i < 30 && await b.run('document.querySelectorAll(".record-day .trip-thumbnail-route").length') < 1; i++) await wait(100);
  assert.equal(await b.run('document.querySelectorAll(".record-day .trip-thumbnail-route").length'),1);
  assert.deepEqual(await b.run('[...document.querySelectorAll(".trip-day-totals span")].map(el=>el.textContent.trim())'), ['10.0 km', '11 分钟']);
  assert.equal(await b.run('[...document.querySelectorAll(".trip-thumbnail-map")].some(el=>el.textContent.includes("高德地图"))'),false);
- await b.click('[aria-label="卡片"]'); assert.equal(await view('行程'), '卡片');
+ await chooseView('卡片'); assert.equal(await view('行程'), '卡片');
  assert.equal(await b.run('document.querySelectorAll(".record-rows[data-view=cards] .trip-card").length'),1);
  assert.ok(await b.run('document.querySelector(".trip-card").offsetWidth >= 280'));
  await route('/records?tab=charges'); assert.equal(await view('充电'), '列表');
  assert.equal(await b.run('document.querySelector("[aria-label=本月行程统计]")'),null);
  await route('/records'); assert.equal(await view('行程'),'卡片');
- await b.click('[aria-label="列表"]'); assert.equal(await view('行程'), '列表');
+ await chooseView('列表'); assert.equal(await view('行程'), '列表');
  assert.equal(await b.run('document.querySelector("dialog[open]")'),null);
  await mode('slow-track');
  await route('/trips/ha-trip-ledger-test'); await text(/10\.0\s*km/);
@@ -403,7 +424,7 @@ try{
  assert.ok(await b.run('document.querySelector(".amap-route [aria-label=终点]") !== null'));
  await route('/records');
  await choosePeriod('本月');
- await b.click('[aria-label=卡片]');
+ await chooseView('卡片');
  const resolvedStops = () => b.run('document.querySelectorAll(".trip-card .record-places > span[title^=测试地址]").length');
  for(let attempt = 0; attempt < 24 && await resolvedStops() < 2; attempt++) await wait(80);
  assert.ok(await resolvedStops() >= 2, '已查看的行程卡片应复用详情中的起终点地址');
@@ -411,7 +432,7 @@ try{
  await b.run(`(async () => { await (await import('/src/platform/secure.ts')).secureRemove('amap-key'); window.dispatchEvent(new Event('leapmore-amap-key-changed')); })()`);
  for(let attempt = 0; attempt < 24 && await resolvedStops(); attempt++) await wait(80);
  assert.equal(await resolvedStops(), 0, '移除地图配置后应收起地址');
- await b.click('[aria-label=列表]');
+ await chooseView('列表');
  await route('/records?tab=charges');
  assert.equal(await b.run('document.querySelectorAll(".recording").length'),0);
  await mode('active-charge'); await route('/ha'); await click('立即同步'); await text(/已读取 1 条行程 · 2 条充电记录/);
@@ -437,8 +458,15 @@ try{
  assert.equal(await b.run("location.hash"), '#/ha');
  assert.equal(await b.run("document.querySelectorAll('dialog[open]').length"), 0);
  await mode('normal'); await click('手动输入长期访问令牌'); await fill('[aria-label="访问令牌"]','local-manual-fixture'); await click('连接并测试'); await text(/已连接/); await text(/立即同步/);
- await route('/records-source'); await text(/清理本地记录/); await b.run("Array.from(document.querySelectorAll('button.row')).find(e=>e.innerText.includes('清理本地记录')).click()");await text(/输入「清除本地记录」/);
- await fill('[aria-label="输入清除本地记录"]','清除本地记录');await click('清除记录');await text(/本车本地记录已清理/);
+ await route('/records-source'); await text(/数据管理/);
+ await b.click('.records-source a[href$="/data-management"]'); await text(/清除本机记录/);
+ await b.click('button[aria-label="清除本机记录"]'); await text(/输入「清除本机记录」/);
+ await fill('[aria-label="输入清除本机记录"]','清除本地记录');
+ assert.ok(await b.run('document.querySelector("dialog[open] .confirm-btns .danger").disabled'));
+ await fill('[aria-label="输入清除本机记录"]','清除本机记录');
+ await b.click('dialog[open] .confirm-btns .danger'); await text(/已清除本机记录/);
+ await b.click('[data-page-back]'); await text(/从后端同步记录/);
+ assert.equal(await b.run('location.hash'),'#/records-source');
  assert.ok(await b.run(checked(syncSwitch, false)));
  await route('/records'); await b.reload(); await text(/暂无行程记录/);
  await route('/records?tab=charges'); await text(/暂无充电记录/);

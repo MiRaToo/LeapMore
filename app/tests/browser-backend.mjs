@@ -230,6 +230,8 @@ const url = 'http://127.0.0.1:' + server.address().port;
 const b = await browser('about:blank', 360, 780);
 const has = text => 'document.body.innerText.includes(' + JSON.stringify(text) + ')';
 const exists = selector => '!!document.querySelector(' + JSON.stringify(selector) + ')';
+const refreshButton = 'button[aria-label="刷新车况"]';
+const lockCommand = '.hero-actions button[aria-label*="车门"]';
 const count = op => calls.filter(call => call.op === op).length;
 const downloads = () => calls.filter(c => c.op.startsWith('history/') && c.op !== 'history/v1/info').length;
 async function until(test, label = String(test), timeout = 7000) {
@@ -261,6 +263,45 @@ async function goto(path) {
   await wait(140);
 }
 const latestView = () => calls.findLast(row => row.op === 'state' && row.view);
+const connectionIs = label => 'document.querySelector(".connection-status")?.textContent === ' + JSON.stringify(label);
+async function checkConnection(kind) {
+  await goto('/mine');
+  await until(has((kind === 'ha' ? 'Home Assistant' : '个人后端') + ' · 已连接'));
+  assert.equal(await b.run(has('断开这部手机')), false);
+  await b.click('a[href="#/backend"]');
+  await until(connectionIs('已连接'));
+  const data = await b.run('document.querySelector(".connection-data").innerText');
+  assert.ok(data.includes(new URL(url).host) && data.includes(car.nickname));
+  assert.ok(data.includes('••••' + deviceId.slice(-6)) && !data.includes(deviceId));
+  assert.ok(await b.run(exists('.connection-actions [aria-label^="打开后端管理台"]')));
+  assert.equal(await b.run(exists('.backend-recording, .connection-actions a[href="#/vehicle-access"], .connection-actions a[href="#/states"]')), false);
+  assert.deepEqual(await b.run('[...document.querySelectorAll(".connection-times dt")].map(n=>n.textContent)'), ['车辆上报', '后端接收']);
+  const times = await b.run('[...document.querySelectorAll(".connection-times dd time")].map(n=>n.textContent)');
+  assert.equal(times.length, 2);
+  for (const time of times) assert.match(time, /\d{2}:\d{2}:\d{2}$/);
+  assert.notEqual(times[0], times[1], 'backend time does not overwrite the vehicle clock');
+  await b.click('[data-page-back]');
+  await until('location.hash==="#/mine"');
+  await goto('/home');
+}
+async function checkVehicleAccess(kind) {
+  await goto('/vehicle-manage');
+  await until(has('当前车辆设置'));
+  assert.equal(await b.run('document.querySelectorAll(".vcard").length'), 2);
+  assert.equal(await b.run(exists('.vehicle-grants, .shared-grants')), false);
+  await b.click('a[href="#/vehicle-access"]');
+  await until(exists('.capability-fold'));
+  assert.equal(await b.run('document.querySelector(".capability-fold").open'), false);
+  assert.match(await b.run('document.querySelector(".capability-fold summary").innerText'), /3 项/);
+  assert.ok(await b.run(has('不可用')));
+  await b.click('.capability-fold summary');
+  await until(exists('.capability-fold[open]'));
+  assert.ok(await b.run(has('车门锁')));
+  await b.click('[data-page-back]');
+  await until('location.hash==="#/vehicle-manage"');
+  await goto('/home');
+  console.log('PASS', kind, 'device suffix, independent clocks, account and vehicle origins, authorization summary and available capabilities');
+}
 async function checkActiveView(kind) {
   await until(() => latestView(), 'foreground app registered an active view');
   const entry = latestView();
@@ -303,25 +344,22 @@ async function checkActiveView(kind) {
   assert.equal(latestView(), resumed, 'returning home must not start a second poll');
   await until(() => !!releasePoll, 'hold a normal poll across the tap');
   assert.equal(resumed.refresh, false);
-  assert.equal(await b.run('document.querySelector(".hero-refresh").disabled'), false);
+  assert.ok(await b.run(exists(refreshButton + ':enabled')));
   const manualStart = calls.length;
-  await b.run('document.querySelector(".hero-refresh").click();document.querySelector(".hero-refresh").click()');
-  await until(exists('.hero-refresh[aria-busy=true]:disabled'));
+  await b.run(`(() => { const button = document.querySelector(${JSON.stringify(refreshButton)}); button.click(); button.click(); })()`);
+  await until(exists(refreshButton + '[aria-busy=true]:disabled'));
   await wait(1050);
   assert.equal(latestView(), resumed, 'finish an existing request before starting explicit refresh');
   releasePoll();
   releasePoll = undefined;
   await until(() => latestView() !== resumed, 'explicit refresh after regular poll');
-  await until(exists('.hero-refresh[aria-busy=false]:not(:disabled)'));
+  await until(exists(refreshButton + '[aria-busy=false]:not(:disabled)'));
   const reads = calls.slice(manualStart).filter(c => c.op === 'state');
   assert.equal(reads.length, 1);
   assert.equal(reads[0].view, resumed.view);
   assert.equal(reads[0].refresh, true);
-  const times = await b.run('[...document.querySelectorAll(".backend-times dd")].map(n=>n.textContent)');
-  assert.equal(times.length, 2);
-  for (const time of times) assert.match(time, /\d{2}:\d{2}:\d{2}/);
-  assert.notEqual(times[0], times[1], 'backend time does not overwrite the vehicle clock');
-  await b.click('.hero-refresh');
+  await checkConnection(kind);
+  await b.click(refreshButton);
   await until(has('后端已查询，车辆暂无新上报'));
   frozenReport = undefined;
   console.log('PASS', kind, 'manual tap during automatic poll, deduplication, forced read, unchanged vehicle report and separate seconds');
@@ -334,7 +372,7 @@ async function checkUnlock(kind, path) {
   const gate = Promise.withResolvers();
   feedback = { path, gate };
   try {
-    await b.click('.lock-state');
+    await b.click(lockCommand);
     if (receipt) await enter('[aria-label="零跑操作密码"]', '0000');
     await press('确认发送');
     await until(() => feedback.id && calls.some(c => c.op === 'control/status' && c.request === feedback.id), 'first status request');
@@ -521,7 +559,7 @@ async function checkPairedMedia(kind) {
   // Revoke after loading it so a stale React Query result cannot hide a permission bug.
   const exterior = 'document.querySelector(".vehicle-scene:not([hidden]) img.static3d")?.naturalWidth > 0';
   await goto('/appearance');
-  await press('仅 2D');
+  await press('2D 车图');
   await until(exterior, 'VIN picture loaded');
   const start = count('media/parking');
   for (const media of [false, true]) {
@@ -551,7 +589,7 @@ async function checkPairedMedia(kind) {
   mediaMode = 'upstream_unavailable';
   await goto('/appearance');
   let requests = count('media/packages');
-  await press('自动 / 3D');
+  await press('3D 车模');
   await until(() => count('media/packages') > requests, '3D model attempted');
   await until(exterior, 'authorized VIN fallback');
   await until(exists('.vehicle-scene [data-model-fallback] .model-fallback button'));
@@ -650,6 +688,9 @@ async function check(kind) {
     }));
   })`);
   await b.reload();
+  await until(exists('button[aria-describedby="login-backend-desc"]'));
+  assert.ok(await b.run(has('按授权查看车况、控车和同步记录')));
+  assert.ok(await b.run(has('只读同步历史记录，无法控车')));
   await press('连接个人后端');
   assert.equal(calls.length, 0);
   if (kind === 'ha') {
@@ -675,8 +716,9 @@ async function check(kind) {
   await b.run('document.querySelectorAll(".vcard")[1].click()');
   await press('进入车辆');
   await press('稍后设置');
-  await until(has('后端接收'));
-  await until(exists('.lock-state:not([disabled])'));
+  await until(exists('.hero-state') + ' && ' + exists('.hero-tire') + ' && ' + has(car.nickname), 'selected backend vehicle');
+  assert.equal(await b.run(has('后端接收')), false, 'precise report times belong on the connection page');
+  await until(exists(lockCommand + ':enabled'));
   await until(() => count('history/trips/list') > 0 && count('history/charging/history') > 0);
   assert.equal(calls.some(row => row.ref === first.id), false);
   assert.equal(calls.every(row => row.kind === kind), true);
@@ -686,6 +728,7 @@ async function check(kind) {
   assert.equal(await b.run('import("/src/platform/secure.ts").then(async p => !!await p.secureGet("leapmotor-session"))'), false);
 
   await checkActiveView(kind);
+  await checkVehicleAccess(kind);
   await probeClient();
   await checkPairedMedia(kind);
   await goto('/charging');
@@ -702,9 +745,9 @@ async function check(kind) {
   if (plansAllowed) await until(() => count('plans/charge') > planReads);
   else assert.equal(count('plans/charge') + count('control/charge-plan'), 0);
   await goto('/home');
-  await until(exists('.hero-refresh:not([disabled])'));
+  await until(exists(refreshButton + ':not([disabled])'));
   const manual = calls.length;
-  await b.click('.hero-refresh');
+  await b.click(refreshButton);
   await until(() => calls.slice(manual).some(c => c.op === 'state' && c.refresh && c.view));
   await checkUnlock(kind, 'receipt');
   assert.equal(count('control/status'), 1);
@@ -731,9 +774,9 @@ async function check(kind) {
   await until(checked(autoSwitch, false));
   const pausedAt = downloads();
   await goto('/home');
-  await until(exists('.lock-state:not([disabled])'));
+  await until(exists(lockCommand + ':enabled'));
   interrupted = true;
-  await b.click('.lock-state');
+  await b.click(lockCommand);
   await press('确认发送');
   await until(has('操作结果未知'));
   const id = calls.findLast(row => row.op === 'control/submit').request;
@@ -744,30 +787,36 @@ async function check(kind) {
   down = true;
   await b.reload();
   await until(has('远控已暂停'));
-  assert.equal(await b.run('!!document.querySelector(".lock-state")?.disabled'), true);
+  assert.ok(await b.run(exists(lockCommand + ':disabled')));
   assert.equal(await b.run(exists('button[aria-label="车窗"]:not([disabled])')), false);
   assert.equal(await b.run(has('73')), true);
+  await goto('/backend');
+  await until(connectionIs('连接中断'));
+  assert.ok(await b.run(exists('.connection-actions a[href="#/states"]')));
   await goto('/records');
   await until(has('47.6'));
   assert.equal(downloads(), pausedAt, 'manual mode keeps the cached history without pulling new data');
   down = false;
   await goto('/home');
-  await until(exists('.hero-refresh:not([disabled])'));
-  await b.click('.hero-refresh');
+  await until(exists(refreshButton + ':not([disabled])'));
+  await b.click(refreshButton);
   // Fresh telemetry cannot replace the list and capability checks that failed at startup.
   await until(has('无法确认控车权限，请刷新授权'));
-  assert.equal(await b.run('document.querySelector(".lock-state").disabled'), true);
+  assert.ok(await b.run(exists(lockCommand + ':disabled')));
   await press('查看车辆授权');
   await press('刷新授权');
   await until(has('授权已刷新'));
   await goto('/home');
-  await until(exists('.lock-state:not([disabled])'));
+  await until(exists(lockCommand + ':enabled'));
   stale = true;
   // Start with the old parked frame. An in-session time regression is
   // deliberately ignored by newestPermittedState.
   await b.reload();
   await until(has('上报延迟'));
-  await until(exists('.lock-state:not([disabled])'));
+  await goto('/backend');
+  await until(connectionIs('上报延迟'));
+  await goto('/home');
+  await until(exists(lockCommand + ':enabled'));
   await until(exists('button[aria-label="车窗"]:not([disabled])'), 'delayed parked C10 window shortcut');
   assert.equal(await b.run(has('请先刷新车况')), false);
   assert.equal(count('control/submit'), 2);
@@ -775,17 +824,23 @@ async function check(kind) {
   await checkUnlock(kind, process.argv.includes('--wake-lock') ? 'wake' : 'observation');
   assert.equal(stale, false);
   authError = 'upstream_auth';
-  await b.click('.hero-refresh');
+  await b.click(refreshButton);
   await until(has('请在个人后端重新登录零跑账号'));
+  await until(connectionIs('需重新授权'));
   authError = '';
   await press('检查连接');
-  await until(exists('.lock-state:not([disabled])'));
+  await until(exists(lockCommand + ':enabled'));
   assert.equal(count('control/submit'), 3);
   reduced = true;
-  await b.click('.hero-refresh');
+  await b.click(refreshButton);
   await until(has('车辆定位未授权'));
-  assert.equal(await b.run('document.querySelector(".lock-state").disabled'), true);
+  assert.ok(await b.run(exists(lockCommand + ':disabled')));
   assert.equal(await b.run(exists('button[aria-label="车窗"]:not([disabled])')), false);
+  await goto('/backend');
+  await b.click('.connection-actions a[href="#/vehicle-access"]');
+  await until(has('未授权'));
+  await b.click('[data-page-back]');
+  await until('location.hash==="#/backend"');
   await goto('/charging');
   await until(has('充电中'));
   assert.equal(await b.run(`document.querySelector('[aria-label="充电上限"]').innerText.includes('80%')`), false, 'remove cached limit on revocation');
@@ -809,13 +864,24 @@ async function check(kind) {
   down = false;
   await goto('/backend');
   await press('检查连接');
-  await until(exists('.hero-refresh:not([disabled])'));
+  await until(exists(refreshButton + ':not([disabled])'));
   reduced = false;
-  await b.click('.hero-refresh');
-  await until(exists('.lock-state:not([disabled])'));
+  await b.click(refreshButton);
+  await until(exists(lockCommand + ':enabled'));
   await checkLegacyRecording(kind);
   await goto('/backend');
-  await press('断开连接或切回手机直连');
+  await press('断开这部手机');
+  await until(has('断开后需要重新登录或配对'));
+  assert.ok(await b.run(exists('dialog[open] a[href="#/data-management?open=transfer"]')));
+  await press('取消');
+  assert.equal(count('devices/revoke'), 0);
+  await press('断开这部手机');
+  await b.click('dialog[open] a[href="#/data-management?open=transfer"]');
+  await until('document.querySelector("dialog[open]")?.innerText.includes("本机历史迁移")');
+  await press('取消');
+  await until('location.hash==="#/backend" && !document.querySelector("dialog[open]")');
+  assert.equal(count('devices/revoke'), 0, 'returning from migration must not disconnect the phone');
+  await press('断开这部手机');
   await press('断开连接');
   await until(exists('#login-phone'));
   assert.equal(count('devices/revoke'), 1);
@@ -865,13 +931,24 @@ async function historySync(kind, fromPhone) {
     await until('window.directReads > 0');
   }
   await resume();
-  await goto('/records-source');
+  await goto('/mine');
+  await b.click('.mine-page a[href="#/records-source"]');
   await until(has('仅同步记录'));
+  const syncIndex = await b.run('history.state.idx');
   await b.run("[...document.querySelectorAll('a,button')].find(b => b.innerText.includes('仅同步记录')).click()");
   await until(has('保留手机登录'));
   if (kind === 'ha') {
+    await press('切换到后端');
     await press('Home Assistant');
     await press('授权 Home Assistant');
+    await until('location.hash==="#/ha?pair=full"');
+    await b.click('[data-page-back]');
+    await until(exists('.backend-settings [aria-label="后端类型"]'));
+    assert.deepEqual(await b.run(`['连接用途','后端类型'].map(label =>
+      document.querySelector('[aria-label="' + label + '"] [aria-pressed=true]')?.textContent)`), ['切换到后端', 'Home Assistant']);
+    await press('仅同步记录');
+    await press('授权 Home Assistant');
+    await until('location.hash==="#/ha?pair=records"');
     await press('手动输入长期访问令牌');
     await enter('#ha-server', url);
     await enter('[aria-label="访问令牌"]', haToken);
@@ -903,6 +980,8 @@ async function historySync(kind, fromPhone) {
   legacyHistory = true;
   await press('配对并同步记录');
   await until(has('管理记录后端'));
+  assert.equal(await b.run('history.state.idx'), syncIndex, 'pairing returns to the original sync page');
+  assert.equal(await b.run('document.querySelector("[data-page-back]").getAttribute("href")'), '#/mine');
   await until(() => count('history/v1/info') > 0, 'location privacy capability check');
   await until(has('请升级后端后重试'));
   await until(has('立即同步'));
@@ -924,7 +1003,7 @@ async function historySync(kind, fromPhone) {
   await goto('/home');
   await until(has('55'));
   const n = await b.run('window.directReads');
-  await b.click('.hero-refresh');
+  await b.click(refreshButton);
   await until('window.directReads > ' + n);
   assert.equal(await b.run(has('后端接收')), false);
   const directCount = await b.run('window.directReads');
@@ -965,11 +1044,17 @@ async function historySync(kind, fromPhone) {
   holdRefresh = true;
   await press('检查连接');
   await until(() => !!releaseRefresh, 'pending records authorization refresh');
-  await goto('/records-source');
-  await goto('/backend?use=records');
+  await goto('/mine');
+  await b.click('.mine-page a[href="#/records-source"]');
+  await until(has('管理记录后端'));
+  const beforeDisconnect = await b.run('history.state.idx');
+  await b.click('a[href="#/backend?use=records"]');
   await press('断开记录后端');
   await press('断开连接');
   await until(has('仅同步记录'));
+  await until('location.hash==="#/records-source"');
+  assert.equal(await b.run('history.state.idx'), beforeDisconnect, 'disconnect returns to the original sync page');
+  assert.equal(await b.run('document.querySelector("[data-page-back]").getAttribute("href")'), '#/mine');
   await until(() => count('devices/revoke') === 3);
   assert.equal(await hasGrant(), false);
   releaseRefresh();
@@ -1002,7 +1087,8 @@ async function historySync(kind, fromPhone) {
   await b.run('document.querySelectorAll(".vcard")[1].click()');
   await press('进入车辆');
   await press('稍后设置');
-  await until(has('后端接收'));
+  await until(exists('.hero-state') + ' && ' + exists('.hero-tire') + ' && ' + has(car.nickname), 'selected backend vehicle');
+  assert.equal(await b.run(has('后端接收')), false, 'precise report times belong on the connection page');
   assert.equal(await b.run('import("/src/platform/secure.ts").then(p => p.secureGet("leapmotor-session"))'), null);
   const savedPin = `import('/src/platform/operationAuth.ts').then(p => p.readOperationPin(${JSON.stringify(binding)}, 'saved'))`;
   assert.equal(await b.run(savedPin), null);
@@ -1037,7 +1123,7 @@ async function historySync(kind, fromPhone) {
   console.log('PASS interrupted backend activation before and after direct credential removal');
   down = true;
   await goto('/backend');
-  await press('断开连接或切回手机直连');
+  await press('断开这部手机');
   await press('断开连接');
   await until(exists('#login-phone'));
   down = false;

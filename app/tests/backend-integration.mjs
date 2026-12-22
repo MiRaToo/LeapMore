@@ -6,13 +6,31 @@ import { join } from 'node:path';
 import { wait } from './cdp.mjs';
 import { autoSwitch, checked, phoneSwitch, sourceIs, syncSwitch } from './record-sources.mjs';
 
+export const homeLock = '.hero-actions button[aria-label*="车门"]';
+export const homeRefresh = 'button[aria-label="刷新车况"]';
+export async function homeReady(phone) {
+  await until(phone, '!!document.querySelector(".hero-state") && !!document.querySelector(".hero-tire") && !!document.querySelector(".lock-state:not(button)")', 'home vehicle readings');
+}
+export async function lockEnabled(phone, expected, label) {
+  await homeReady(phone);
+  await until(phone, `!!document.querySelector('${homeLock}:enabled') === ${expected}`, label);
+}
+export async function checkVehicleClocks(phone) {
+  await phone.run('location.hash="/backend"');
+  await shows(phone, '后端接收');
+  assert.deepEqual(await phone.run('[...document.querySelectorAll(".connection-times dt")].map(el=>el.textContent)'), ['车辆上报', '后端接收']);
+  assert.equal(await phone.run('document.querySelectorAll(".connection-times dd").length'), 2);
+  assert.ok(await phone.run('!!document.querySelector(".connection-status")'));
+  assert.equal(await phone.run('document.body.innerText.includes("最近有效采样")'), false);
+}
+
 export async function verifyHistory(phone, data, repository, screenshot = 'history-export') {
   const press = label => pressButton(phone, label);
   const dir = await mkdtemp(join(data, 'archive-'));
   await phone.send('Page.setDownloadBehavior', {behavior:'allow', downloadPath:dir});
-  await phone.run('location.hash="/records-source"');
-  await until(phone, 'document.body.innerText.includes("导出历史档案")', 'authorized archive');
-  await phone.run('[...document.querySelectorAll("button")].find(b=>b.textContent.includes("导出历史档案")).click()');
+  await phone.run('location.hash="/data-management"');
+  await shows(phone, '导出后端历史档案');
+  await phone.click('button[aria-label="导出后端历史档案"]');
   await press('同步并核对');
   await until(phone, '/已核对|未能获取完整档案|不一致/.test(document.body.innerText)', 'archive validation');
   await shows(phone, '已核对');
@@ -231,8 +249,8 @@ async function checkSources(phone, operations, name) {
   await showsSeedTrip(phone);
   await route('/home');
   await shows(phone, '55%');
-  await until(phone, '!!document.querySelector(".lock-state:not([disabled])")', 'phone control kept');
-  await phone.click('.lock-state');
+  await lockEnabled(phone, true, 'phone control kept');
+  await phone.click(homeLock);
   await input(phone, '[aria-label="零跑操作密码"]', '246810');
   await pressButton(phone, '确认发送');
   await shows(phone, '车门未锁');

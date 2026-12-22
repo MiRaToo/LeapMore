@@ -49,7 +49,7 @@ try {
   }
   await route('/quick-controls');
   assert.deepEqual(await b.run('[...document.querySelectorAll(".page .secH")].map(el => el.textContent)'), ['备车','空调','车窗','车锁与寻车']);
-  assert.equal(await b.run('document.querySelectorAll(".page .sec button.row").length'), 12);
+  assert.equal(await b.run('document.querySelectorAll(".page .sec button.list-row").length'), 12);
   const quick = (action, key) => route('/quick-action?' + new URLSearchParams({ action, target: JSON.stringify(key) }));
   await quick('find', ['demo', 'demo-b10', 'DEMO••3106']);
   await match(/确认鸣笛寻车/);
@@ -134,8 +134,8 @@ try {
     await route('/home');
     assert.equal(await b.run("window.checkedHomeViewer === document.querySelector('.home-model iframe') && window.checkedHomeViewerLoads === 0"), true);
   }
-  assert.equal(await b.run('document.querySelector(".home-entries button[aria-label*=胎压] .entry-title").textContent'), '230 kPa');
-  await b.click('.home-entries button[aria-label*=胎压]');
+  assert.equal(await b.run('document.querySelector(".hero-tire span").textContent'), '2.30 bar');
+  await b.click('.hero-tire');
   assert.deepEqual(await b.run(`Array.from(document.querySelectorAll('.tire-point'), point => point.ariaLabel)`),
     ['左前轮，240 kPa','右前轮，240 kPa','左后轮，230 kPa','右后轮，230 kPa']);
   assert.equal(await b.run(`(() => {
@@ -175,20 +175,21 @@ try {
   await match(/235–245 kPa/);
   assert.equal(await b.run("document.querySelectorAll('.tire-diagram .tire[data-pressure-alert]').length"), 2);
   await b.click('dialog[open] [aria-label=关闭]');
-  assert.equal(await b.run("document.querySelector('.home-entries button').getAttribute('aria-description')"), '胎压异常');
+  assert.equal(await b.run("document.querySelector('.hero-tire').getAttribute('aria-description')"), '胎压异常');
   assert.equal(await b.run(`(() => {
-    const label = document.querySelector('.home-entries [data-pressure-alert] .entry-title');
-    const marker = document.querySelector('.home-entries [data-pressure-alert] .entry-ic');
-    return label.textContent === '230 kPa' && getComputedStyle(label).color === getComputedStyle(marker,'::after').backgroundColor;
+    const label = document.querySelector('.hero-tire[data-pressure-alert] span');
+    const marker = document.querySelector('.hero-tire[data-pressure-alert]');
+    return label.textContent === '2.30 bar' && getComputedStyle(label).color === getComputedStyle(marker,'::after').backgroundColor;
   })()`), true);
-  assert.equal(await b.run("getComputedStyle(document.querySelector('.home-entries button .entry-ic'), '::after').backgroundColor"), 'rgb(219, 68, 55)');
+  const warning = await b.run("document.querySelector('[data-night-sky] .hero-tire') ? 'rgb(255, 174, 167)' : 'rgb(174, 48, 39)'");
+  assert.equal(await b.run("getComputedStyle(document.querySelector('.hero-tire'), '::after').backgroundColor"), warning);
   await b.run(`(() => {
     const car = JSON.parse(localStorage.getItem('leapmore.activeVehicle'));
     const config = { climate: true, temperature: 21, fan: 2, seat: 'none', steering: false, mirrors: false, destination: null };
     const presets = [{ ...config, id: 'commute', name: '日常通勤' }, { ...config, id: 'my-trip', name: '我的旧预设' }];
     localStorage.setItem('leapmore.preparation-presets:demo:' + car, JSON.stringify({presets, selected: 'my-trip'}));
   })()`);
-  await click('控制', '.home-entries button');
+  await click('车辆控制', '.home-entries button');
   await match(/一键备车/);
   assert.deepEqual(await b.run('[...document.querySelectorAll(".control-shortcuts small")].map(e => e.textContent)'), ['已上锁','已关闭','已关闭','已关闭']);
   await b.click('.control-menu [aria-label="蓝牙钥匙"]');
@@ -428,11 +429,12 @@ try {
   await click('取消');
   await b.click('[aria-label="座椅与加热"]');
   const vent = 'dialog[open] .cabin-map button[aria-label="主驾座椅通风"]';
-  assert.equal(await b.run(`document.querySelector('${vent}').textContent`), '关');
+  assert.equal(await b.run(`document.querySelector('${vent}').textContent`), '');
+  assert.match(await b.run(`document.querySelector('${vent}').getAttribute("aria-description")`), /关闭/);
   for (const step of [1,2,3,0]) {
     await b.click(vent);
     assert.equal(await b.run('!!document.querySelector(".confirm-sheet")'), false);
-    assert.equal(await b.run(`document.querySelector('${vent}').textContent`), step ? String(step) : '关');
+    assert.equal(await b.run(`document.querySelector('${vent}').textContent`), step ? String(step) : '');
     assert.deepEqual(await b.run(`(() => {
       const button = document.querySelector('${vent}'), svg = button.querySelector('svg');
       return [button.dataset.level, !!svg.querySelector('path[d="m3 3 18 18"]'), getComputedStyle(svg).animationName];
@@ -608,7 +610,7 @@ try {
   if (process.env.LEAPMORE_TEST_3D === '1') {
     await match(/本地车模/,23000);
     assert.equal(await b.run('document.querySelector(".scene-picker [aria-pressed=true] [data-sky]")?.dataset.sky'), 'day', '未设置 3D 背景时默认选中日间');
-    assert.equal(await b.run("document.querySelector('[aria-label=\"3D 设置\"]').getAttribute('aria-expanded')"),'true');
+    assert.equal(await b.run("document.querySelector('[aria-label=\"外观设置\"]').getAttribute('aria-expanded')"),'true');
     assert.ok(await b.run(`(() => {
       const preview=document.querySelector('.appearance-preview').getBoundingClientRect();
       const settings=document.querySelector('.appearance-controls').getBoundingClientRect();
@@ -840,7 +842,7 @@ try {
     }
     assert.fail(`${field}缺少选项 ${value}\n` + await b.run(`[...document.querySelectorAll('.market-picker, dialog[open]')].map(el => el.innerText).join('\\n')`));
   };
-  await click('仅 2D'); await click('商城选图');
+  await click('2D 车图'); await click('商城选图');
   assert.ok(await b.run('!!document.querySelector(".c3d-stage img.static3d")'), '选择车漆前应保留当前外观');
   await chooseMarketOption('车型', 'C16');
   await chooseMarketOption('年款', '2026');
@@ -853,7 +855,7 @@ try {
   await click('查询商城车模'); await match(/测试白/);
   await b.send('Fetch.disable');
   await click('完成');
-  await match(/B10 · 2D 车模/);
+  await match(/B10 · 2D 车图/);
   await route('/home');
   assert.equal(await b.run("document.querySelector('.home-model')?.dataset.modelStatus"), '2d');
   await route('/energy');
@@ -871,6 +873,7 @@ try {
   await route('/mine');
   await b.click('.settings-page a[href="#/mine/experiments"]');
   const checkIn = '[role=switch][aria-label=自动签到]';
+  await match(/自动签到/);
   assert.equal(await b.run(`document.querySelector('${checkIn}').getAttribute('aria-checked')`), 'false');
   await b.click(checkIn);
   await match(/演示 · 今日已签到/);
@@ -916,9 +919,9 @@ try {
   assert.equal(await b.run('document.documentElement.dataset.theme'),'light');
   await systemColor('light');
   await b.click('.settings-back [aria-label="返回"]'); await wait(190);
-  assert.equal(await b.run("[...document.querySelectorAll('.mine-page .logout-action')].filter(row => row.textContent === '退出登录').length"), 1);
-  await click('退出登录');
-  await match(/退出登录？/);
+  assert.equal(await b.run("[...document.querySelectorAll('.mine-page .logout-action')].filter(row => row.textContent === '退出演示').length"), 1);
+  await click('退出演示');
+  await match(/退出演示？/);
   assert.equal(await b.run("!!document.querySelector('dialog[open] .btn.danger')"), false);
   await click('取消');
   assert.equal(await b.run(`[...document.querySelectorAll('.list-row')].find(row => row.textContent.trim() === '关于 LeapMore')
@@ -1088,7 +1091,9 @@ try {
   }
   await route('/vehicle-manage');
   assert.equal(await b.run("document.querySelectorAll('.manage-vehicles .vcard .meta').length"), 0);
-  assert.equal(await b.run("document.querySelectorAll('.vehicle-grants small').length"), 4);
+  assert.equal(await b.run("document.querySelectorAll('.manage-vehicles .vcard').length"), 4);
+  assert.equal(await b.run("document.querySelectorAll('.manage-vehicles a[href=\"#/vehicle-access\"]').length"), 1);
+  assert.equal(await b.run("!!document.querySelector('.vehicle-grants')"), false);
   await b.click('.vcard:last-of-type');
   await route('/control');
   assert.equal(await b.run(`!!document.querySelector(${JSON.stringify(sentrySwitch)})`), false);

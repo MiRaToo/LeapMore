@@ -49,6 +49,13 @@ async function confirmTitle(page, title) {
   }
   assert.fail('未显示确认框 ' + title);
 }
+async function shown(page, selector) {
+  for (let i = 0; i < 80; i++) {
+    if (await page.run(`!!document.querySelector(${JSON.stringify(selector)})`)) return;
+    await wait(75);
+  }
+  assert.fail('未找到 ' + selector);
+}
 const cancel = page => page.run('[...document.querySelectorAll(".confirm-sheet button")].find(b => b.textContent === "取消").click()');
 
 for (const platform of ['ios', 'openharmony', 'android']) {
@@ -68,6 +75,27 @@ for (const platform of ['ios', 'openharmony', 'android']) {
         assert.deepEqual(await page.run('window.lastPin'), { size, columns: size === 'small' ? 2 : 5 });
         assert.equal(await page.run('!!document.querySelector(".widget-vehicle svg")'), false);
       }
+      await page.run('location.hash = "/mine"');
+      const fromMine = '.mine-page a[href$="/widgets?from=mine"]';
+      const fromWidgets = '.widget-page a[href*="/quick-controls?from=widgets"]';
+      await shown(page, fromMine);
+      await page.click(fromMine);
+      await shown(page, fromWidgets);
+      assert.deepEqual(await page.run('[...document.querySelectorAll(".widget-page [role=switch]")].map(el => el.getAttribute("aria-label"))'),
+        ['小组件免密码控车', '快捷方式免密码控车']);
+      await page.click(fromWidgets);
+      await shown(page, '.settings-detail button.list-row');
+      assert.equal(await page.run('document.querySelectorAll(".settings-detail button.list-row").length'), 12);
+      await page.click('.settings-detail button.list-row');
+      await shown(page, 'dialog[open] [aria-label="关闭"]');
+      await page.click('dialog[open] [aria-label="关闭"]');
+      await shown(page, 'body:not(:has(dialog[open])) .settings-back [data-page-back]');
+      await page.click('.settings-back [data-page-back]');
+      await shown(page, fromWidgets);
+      assert.equal(await page.run('location.hash'), '#/widgets?from=mine');
+      await page.click('.settings-back [data-page-back]');
+      await shown(page, fromMine);
+      assert.equal(await page.run('location.hash'), '#/mine');
       await page.run(`localStorage.removeItem('leapmore.native-demo-controls');
         sessionStorage.setItem('widget-test-effects', JSON.stringify([{vehicleId:'demo-c10', action:'climate-heat'}]))`);
       await page.navigate(new URL('?widget-control=climate&vehicle=demo:demo-c10', origin).href);

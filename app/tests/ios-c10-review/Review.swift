@@ -27,15 +27,79 @@ final class ReviewC10: XCTestCase {
         try await Task.sleep(nanoseconds: UInt64(seconds * 1e9))
     }
     func ready() async throws {
-        try require("后端接收", timeout: 34)
-        try require("切换 2D 车图", timeout: 12)
+        try require("最低胎压", timeout: 34)
+        try require("更新于")
         try require("旋转首页车模", timeout: 45)
-        try await pause(0.6)
+        try await pause(0.7)
     }
+
+    func tab(_ name: String) throws {
+        let target = app.buttons.matching(NSPredicate(format: "label == %@", name)).firstMatch
+        guard target.waitForExistence(timeout: 8) else {
+            shot("missing-tab-" + name)
+            throw Failure.missing(name)
+        }
+        target.tap()
+    }
+
+    func openAppearance() async throws {
+        try tab("我的")
+        try require("车辆外观").tap()
+        if !part("显示模式").waitForExistence(timeout: 2) {
+            try require("外观设置", exact: true).tap()
+        }
+        try require("显示模式")
+        try await pause(0.35)
+    }
+
+    func setDisplay(staticImage: Bool) async throws {
+        try await openAppearance()
+        if staticImage {
+            try require("旋转 3D 车模", timeout: 40)
+            shot("06-appearance")
+            try require("2D 车图", exact: true).tap()
+            try require("2D 图片来源")
+            if !part("使用本机 C10").waitForExistence(timeout: 1) {
+                try require("自动获取", exact: true).tap()
+                try require("使用本机 C10")
+            }
+            try await pause(0.6)
+            shot("07-source")
+        } else {
+            try require("3D 车模", exact: true).tap()
+            try require("旋转 3D 车模", timeout: 40)
+        }
+        try require("返回", exact: true).tap()
+        try await pause(0.55)
+        if !part("最低胎压").exists { try tab("车辆") }
+        if staticImage {
+            try require("车辆外观", exact: true)
+            try require("最低胎压")
+            try await pause(0.7)
+        } else {
+            try await ready()
+        }
+    }
+
+    func testOpenModel() async throws {
+        continueAfterFailure = false
+        app.launch()
+        try require("最低胎压", timeout: 30)
+        if part("车辆外观", exact: true).waitForExistence(timeout: 3) {
+            shot("00-existing-static")
+            try await setDisplay(staticImage: false)
+        }
+        try await ready()
+        shot("00-model")
+    }
+
     func testHome() async throws {
         continueAfterFailure = false
         app.launch()
         try await ready()
+        XCTAssertFalse(part("切换 2D 车图").exists)
+        XCTAssertFalse(part("后端接收", exact: true).exists)
+        XCTAssertFalse(part("车辆上报", exact: true).exists)
         shot("01-home")
         let begin = app.coordinate(withNormalizedOffset: CGVector(dx: 0.34, dy: 0.34))
         let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.60, dy: 0.34))
@@ -45,18 +109,15 @@ final class ReviewC10: XCTestCase {
         end.doubleTap()
         try await pause(1.2)
         shot("03-reset")
-        try require("切换 2D 车图").tap()
-        try require("切换 3D 车模")
-        try require("车辆外观", exact: true)
-        try require("后端接收")
-        try await pause(0.8)
+        try await setDisplay(staticImage: true)
         shot("04-static")
-        try require("切换 3D 车模").tap()
-        try await ready()
+        try await setDisplay(staticImage: false)
         shot("05-restored")
     }
+
     func switchTo(_ car: String) async throws {
-        try require("切换车辆", exact: true).tap()
+        let from = car == "模拟车 1" ? "模拟车 2" : "模拟车 1"
+        try require(from, exact: true).tap()
         try require("我的车辆", exact: true)
         shot("fleet-" + car)
         try require(car).tap()
@@ -64,54 +125,113 @@ final class ReviewC10: XCTestCase {
         try require(car, exact: true)
         try await ready()
     }
+
     func testAppearance() async throws {
         continueAfterFailure = false
         app.launch()
         try await ready()
-        try require("我的", exact: true).tap()
-        try require("车辆外观").tap()
-        try require("旋转 3D 车模")
-        try await pause(0.7)
-        shot("06-appearance")
-        try require("切换静态图").tap()
-        try require("2D 图片来源")
-        try await pause(0.7)
-        shot("07-source")
-        if !part("使用本机 C10").exists {
-            try require("自动获取", exact: true).tap()
-            try require("使用本机 C10")
-        }
-        try await pause(0.6)
-        shot("08-auto")
-        try require("切换 3D 车模").tap()
-        try require("旋转 3D 车模", timeout: 32)
-        app.terminate()
-        app.launch()
-        try await ready()
-        try require("切换 2D 车图").tap()
-        try require("车辆外观", exact: true)
-        try await pause(0.5)
-        shot("09-home-static")
-        try require("切换 3D 车模").tap()
-        try await ready()
         let first = part("模拟车 1", exact: true).exists
         try await switchTo(first ? "模拟车 2" : "模拟车 1")
         shot("10-other-car")
-        try require("切换 2D 车图").tap()
-        try require("车辆外观", exact: true)
-        try require("后端接收")
+        try await setDisplay(staticImage: true)
         shot("11-other-static")
         app.terminate()
         app.launch()
-        try require("切换 3D 车模", timeout: 25)
-        try require("车辆外观", exact: true)
-        try require("后端接收")
+        try require("车辆外观", exact: true, timeout: 25)
+        try require("最低胎压")
         shot("12-static-restart")
-        try require("切换 3D 车模").tap()
-        try await ready()
+        try await setDisplay(staticImage: false)
         try await switchTo(first ? "模拟车 1" : "模拟车 2")
         shot("13-first-car")
     }
+
+    func pull(_ y: CGFloat) {
+        let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.68, dy: y))
+        let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.68, dy: y + 0.25))
+        start.press(forDuration: 0.06, thenDragTo: end, withVelocity: .fast, thenHoldForDuration: 0)
+    }
+
+    func testReview() async throws {
+        continueAfterFailure = false
+        app.launch()
+        try await ready()
+        try require("最低胎压").tap()
+        try require("四轮胎压")
+        try require("设置范围")
+        shot("24-tires")
+        try require("关闭", exact: true).tap()
+        try await pause(0.4)
+        try require("充电管理", exact: true).tap()
+        try require("预约充电")
+        shot("25-charge")
+        try require("返回", exact: true).tap()
+        try await ready()
+        try require("车辆控制", exact: true).tap()
+        try require("一键备车")
+        shot("26-control")
+        try require("关闭", exact: true).tap()
+        try await pause(0.5)
+        try tab("我的")
+        try require("账号与连接")
+        try await pause(0.5)
+        shot("27-mine")
+        try require("账号与连接").tap()
+        try require("车辆上报")
+        try require("后端接收")
+        try require("断开这部手机")
+        try await pause(0.5)
+        shot("28-account")
+        try require("返回", exact: true).tap()
+        try require("车辆管理").tap()
+        try require("当前车辆设置")
+        try await pause(0.5)
+        shot("29-vehicles")
+        try require("车辆授权").tap()
+        try require("本机授权")
+        try await pause(0.5)
+        shot("30-permissions")
+        try require("返回", exact: true).tap()
+        try require("当前车辆设置")
+        try require("返回", exact: true).tap()
+        try require("记录同步").tap()
+        try require("数据管理")
+        try await pause(0.5)
+        shot("31-sync")
+        try require("数据管理").tap()
+        try require("导出本机记录 CSV")
+        try require("清除本机记录")
+        try await pause(0.5)
+        shot("32-management")
+        try require("返回", exact: true).tap()
+        try require("记录同步")
+        try require("返回", exact: true).tap()
+        try require("账号与连接")
+        try tab("统计")
+        try require("本月行驶")
+        try await pause(0.7)
+        shot("33-stats")
+        try tab("车辆")
+        try await ready()
+    }
+
+    func testPull() async throws {
+        continueAfterFailure = false
+        app.launch()
+        try await ready()
+        pull(0.19)
+        try require("车况已更新", timeout: 4)
+        shot("34-pull")
+        try tab("记录")
+        try require("记录设置")
+        try await pause(0.65)
+        shot("35-records")
+        pull(0.22)
+        try require("已刷新行程记录", timeout: 5)
+        shot("36-pull-records")
+        try tab("车辆")
+        try await ready()
+    }
+
     var storedForTest = false
     func authorizeFixture() async throws {
         let send = try require("确认发送", exact: true, timeout: 6)
@@ -179,16 +299,12 @@ final class ReviewC10: XCTestCase {
         continueAfterFailure = false
         app.launch()
         try await ready()
-        try require("切换 2D 车图").tap()
-        try require("车辆外观", exact: true)
-        try require("后端接收")
+        try await setDisplay(staticImage: true)
         shot("19-night-static")
         try await pause(7.5)
         shot("20-night-update")
-        try require("切换 3D 车模").tap()
-        try await ready()
-        try require("我的", exact: true).tap()
-        try require("车辆外观").tap()
+        try await setDisplay(staticImage: false)
+        try await openAppearance()
         let orbit = try require("旋转 3D 车模")
         try await pause(0.8)
         shot("21-before-pinch")

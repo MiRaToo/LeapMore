@@ -10,7 +10,7 @@ import { once } from 'node:events';
 import { createServer } from 'node:net';
 import { browser, wait } from './cdp.mjs';
 import { verifyHistory, checkBackendSession, capture, input, pressButton, shows, showsSeedTrip, until, openPhoneRecords, checkHybrid,
-  disconnectRecords } from './backend-integration.mjs';
+  disconnectRecords, homeReady, homeLock, homeRefresh, lockEnabled, checkVehicleClocks } from './backend-integration.mjs';
 
 const packaged = process.argv.includes('--packaged');
 const harmony = process.argv.includes('--bridge=openharmony');
@@ -58,9 +58,9 @@ async function stop() {
 }
 const press = text => pressButton(phone, text);
 async function localHistory() {
-  await phone.run('location.hash="/records-source"');
+  await phone.run('location.hash="/data-management"');
   await shows(phone, '本机历史迁移');
-  await phone.run('[...document.querySelectorAll("button.row")].find(b=>b.innerText.includes("本机历史迁移")).click()');
+  await phone.click('button[aria-label="本机历史迁移"]');
 }
 async function startTransfer() {
   await until(phone, '!!document.querySelector(".trip-row")', 'charge row');
@@ -143,7 +143,7 @@ async function checkFullDefaults() {
     'a new full invitation for supported C10s includes all available scopes');
 }
 async function editAccess(scope, enabled) {
-  const labels = { control: '车辆控制', location: '车辆定位', media: '车图和媒体' };
+  const labels = { control: '远程控车', location: '位置与轨迹', media: '车图与媒体' };
   const selector = (suffix, allowed) => '#devices .device-access button[data-scope="' + scope +
     '"][aria-label*="尾号 ' + suffix + '"][aria-label*="' + (allowed ? '收回' : '开启') + '"]';
   await admin.click(selector('0002', !enabled));
@@ -168,7 +168,7 @@ async function checkHistoryGrant(location) {
 }
 async function checkDisplay(location, media) {
   await phone.run('location.hash="/home"');
-  await until(phone, '!!document.querySelector(".lock-state:not([disabled])")', 'control retained');
+  await lockEnabled(phone, true, 'control retained');
   if (location) await until(phone, '!!document.querySelector(".home-map-link .map-pin")', 'location on map');
   else {
     await shows(phone, '车辆定位未授权');
@@ -256,20 +256,20 @@ async function run() {
   await phone.run('document.querySelectorAll(".vcard")[1].click()');
   await press('进入车辆');
   await press('稍后设置');
-  await shows(phone, '后端接收');
-  await until(phone, '!!document.querySelector(".lock-state:not([disabled])")', 'vehicle state');
+  await lockEnabled(phone, true, 'vehicle state');
   await checkBackendSession(phone, packaged);
   await capture(phone, 'paired');
-  await phone.run('location.hash="/backend"');
+  await checkVehicleClocks(phone);
+  await phone.run('location.hash="/records-source"');
   await shows(phone, '后端记录 · 采集中');
   await shows(phone, '最近有效采样');
   await capture(phone, 'recording-active');
   await phone.run('location.hash="/home"');
-  await shows(phone, '后端接收');
+  await homeReady(phone);
   await checkDisplay(true, true);
   assert.ok(fullOperations.includes('media/manifest'));
   if (studio) await studio.rejectedControl();
-  await phone.click('.lock-state');
+  await phone.click(homeLock);
   await input(phone, '[aria-label="零跑操作密码"]', '246810');
   await press('确认发送');
   await shows(phone, '车门未锁');
@@ -301,8 +301,8 @@ async function run() {
     await shows(phone, 'kWh');
   }
   await phone.run('location.hash="/home"');
-  await shows(phone, '后端接收');
-  await phone.click('.hero-refresh');
+  await homeReady(phone);
+  await phone.click(homeRefresh);
   await shows(phone, '70%');
   assert.ok(!await phone.run('JSON.stringify(localStorage).includes(' + JSON.stringify(code) + ')'));
   await input(admin, '#admin', testAdmin);
@@ -339,7 +339,7 @@ async function run() {
   console.log('PASS paired device control, location and media edited independently, retained phone and other vehicle, no key enrollment');
   await admin.click('#devices button');
   await shows(admin, '设备授权已撤销');
-  await phone.click('.hero-refresh');
+  await phone.click(homeRefresh);
   await shows(phone, '本机授权已失效');
   assert.equal(await phone.run('document.body.innerText.includes("原因待确认")'), false);
   if (packaged) {
@@ -373,7 +373,7 @@ async function run() {
   await until(admin, '!!document.querySelector("#invitation").value', 'record-only code');
   const recordsCode = await admin.run('document.querySelector("#invitation").value');
   await admin.click('#lock');
-  await press('断开连接或切回手机直连');
+  await press('断开这部手机');
   await press('断开连接');
   await until(phone, '!!document.querySelector("#login-phone")', 'return to direct sign in');
   const operations = [];
@@ -423,7 +423,7 @@ async function run() {
   operations.length = 0;
   await checkHybrid(phone, operations, 'hybrid-recording-off');
   await checkHistoryGrant(true);
-  await phone.run('location.hash="/backend?use=records"');
+  await phone.run('location.hash="/records-source"');
   await shows(phone, '后端记录 · 未开启');
   await shows(phone, '仍可同步已有记录');
   await capture(phone, 'recording-off');

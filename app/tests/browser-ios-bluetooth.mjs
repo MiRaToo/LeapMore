@@ -198,7 +198,7 @@ export async function checkIOSBluetooth(b, records) {
   await until(`document.querySelector('.bluetooth-diagnostics summary')?.innerText.includes('系统错误码 7')`);
   await b.click('.bluetooth-diagnostics summary');
   await until(`document.body.innerText.includes('已向系统发起蓝牙连接')`);
-  await b.click('.diagnostic-pair .ink-button');
+  await b.click('.diagnostic-pair [aria-haspopup="dialog"]');
   for (const [format, saved] of [['TXT', 'saveText'], ['CSV', 'saveCsv']]) {
     await until(`!!document.querySelector('.diagnostic-exports button:not(:disabled)')`);
     await b.click('[aria-label="导出诊断报告（' + format + '）"]');

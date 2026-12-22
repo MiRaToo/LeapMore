@@ -3,7 +3,7 @@
 // login and an independent record-only grant for the same car.
 import assert from 'node:assert/strict';
 import { browser } from './cdp.mjs';
-import { checkHybrid, input, openPhoneRecords, pressButton, shows, until } from './backend-integration.mjs';
+import { checkHybrid, input, lockEnabled, openPhoneRecords, pressButton, shows, until } from './backend-integration.mjs';
 
 export async function checkDevices({ primary, base, origin, admin }) {
   const endpoint = process.env.LEAPMORE_SECOND_CDP_ORIGIN;
@@ -71,9 +71,8 @@ export async function checkDevices({ primary, base, origin, admin }) {
     assert.deepEqual(second.errors, []);
 
     await primary.reload();
-    await shows(primary, '后端接收');
+    await lockEnabled(primary, true, 'other phone retains control');
     await shows(primary, '70%');
-    await until(primary, '!!document.querySelector(".lock-state:not([disabled])")', 'other phone retains control');
     assert.equal(await primary.run(sessionPresent), false);
     const remaining = await manage('status');
     assert.ok(remaining.signed_in);

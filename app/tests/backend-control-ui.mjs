@@ -2,7 +2,7 @@
 // Keep only command kinds and per-attempt ids. Do not log auth or control bodies.
 import assert from 'node:assert/strict';
 import { wait } from './cdp.mjs';
-import { checkBackendSession, input, pressButton, shows, until } from './backend-integration.mjs';
+import { checkBackendSession, homeReady, input, pressButton, shows, until } from './backend-integration.mjs';
 
 export async function checkSharedControls(phone, provider, pin, traffic, packaged = false) {
   const run = phone.run;
@@ -108,7 +108,8 @@ export async function checkSharedControls(phone, provider, pin, traffic, package
   await byName('健康充电');
   await verify(['charge'], '健康充电已开启');
   await until(phone, 'document.querySelector("button[aria-label=充电上限]")?.disabled === true', 'healthy charging protects limit');
-  await route('/home', '后端接收');
+  await run('location.hash="/home"');
+  await homeReady(phone);
   await checkBackendSession(phone, packaged);
   const ids = new Set(submits().map(row => row.id));
   assert.equal(ids.size, 20);

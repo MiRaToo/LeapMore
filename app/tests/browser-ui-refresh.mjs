@@ -133,7 +133,7 @@ try {
   assert.ok(Math.abs(center - nav[3].x) < 1, '导航底座偏移 ' + (center - nav[3].x).toFixed(1) + ' px');
   await b.send('Input.dispatchTouchEvent', { type: 'touchCancel', touchPoints: [] });
   await until('document.querySelector(".tab[data-highlighted=true]")?.ariaLabel === "车辆"');
-  await b.click('.hero-refresh');
+  await b.click('.home button[data-pull-refresh]');
   await until('document.body.innerText.includes("演示车况已更新")');
   await b.click('.hero-title .name-btn');
   await until('document.querySelector(".fleet-sheet .vcard[aria-pressed=true]")?.disabled');
@@ -147,17 +147,17 @@ try {
   await b.click('[aria-label=在地图显示家]');
   await until('document.querySelector(".amap-favorite")?.ariaLabel === "家"');
   await route('home', '.home-entries');
-  await b.click('[aria-label=切换车辆]');
+  await b.click('.hero-title .name-btn');
   await b.click('.fleet-sheet .vcard:nth-child(2)');
   await until('document.querySelector(".name-btn")?.textContent?.includes("B10")');
   await route('location', '[aria-label=在地图显示家]');
   assert.equal(await b.run('document.querySelector("[aria-label=在地图显示家]").ariaPressed'), 'false', '车辆间不应共享标点状态');
   assert.equal(await b.run('!!document.querySelector(".location-map .amap-favorite")'), false);
   await route('home', '.home-entries');
-  await b.click('[aria-label=切换车辆]');
+  await b.click('.hero-title .name-btn');
   await b.click('.fleet-sheet .vcard:first-child');
   await until('document.querySelector(".name-btn")?.textContent === "通勤车" && !document.querySelector("dialog[open]")');
-  await click('控制');
+  await click('车辆控制');
   await b.click('.control-menu [aria-label=哨兵模式]');
   await until('!!document.querySelector("dialog[open] .confirm-sheet")');
   assert.deepEqual(await b.run('[document.querySelectorAll("dialog[open]").length, document.querySelectorAll("dialog[open] .grabber").length]'), [1, 1]);
@@ -451,7 +451,7 @@ try {
       assert.ok(await b.run(`(() => {
         const bar = document.querySelector('.tabbar').getBoundingClientRect();
         const labels = [...document.querySelectorAll('.home-entries .entry-title')];
-        return labels.length === 3 && labels.every(n => n.getBoundingClientRect().bottom < bar.top);
+        return labels.length === 2 && labels.every(n => n.getBoundingClientRect().bottom < bar.top);
       })()`), width + ' × ' + height + ' 车辆工具不应被底栏遮住');
     }
     await route('energy', '.drive-grid');
@@ -459,7 +459,8 @@ try {
     assert.equal(await b.run('!!document.querySelector(".energy-grid .dm-rolls")'), false);
     await showRecordList('records?tab=charges');
     for (const [view, label] of [['cards', '卡片'], ['thumbnail', '缩略图'], ['simple', '列表']]) {
-      await b.click('[aria-label=充电显示] [aria-label=' + label + ']');
+      await b.click('.record-view-toggle');
+      await b.click('.range-menu [aria-label=' + label + ']');
       await until('!!document.querySelector(".record-rows[data-view=' + view + '] .charge-estimate")');
       if (view === 'cards') assert.deepEqual(await b.run('Array.from(document.querySelector(".charge-legend").children, item => item.dataset.series)'),
         ['bolt', 'battery', 'thermometer']);
@@ -474,6 +475,7 @@ try {
       })()`), width + 'px ' + label + '的充入电量与预估电费应同字号且不溢出');
     }
     await showRecordList('records');
+    await b.click('.record-view-toggle');
     await b.click('[aria-label=卡片]');
     await checkCards('.record-rows[data-view=cards] .record-swipe');
   }

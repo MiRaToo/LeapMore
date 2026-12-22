@@ -91,12 +91,12 @@ final class Pairing: XCTestCase {
         _ = try label(car)
         try label("进入车辆").tap()
         try label("稍后设置").tap()
-        _ = try label("后端接收")
+        _ = try label("胎压")
         _ = try label("车门已锁")
         saveScreen("First connection")
         app.terminate()
         app.launch()
-        _ = try label("后端接收")
+        _ = try label("胎压")
         _ = try label("车门已锁")
         _ = try label(car)
         saveScreen("After cold launch")
@@ -115,7 +115,10 @@ final class Pairing: XCTestCase {
         _ = try label("3.6")
         saveScreen("Downloaded trips")
         try label("记录设置").tap()
-        let export = try label("导出历史档案")
+        let management = try label("数据管理")
+        if !management.isHittable { app.swipeUp() }
+        management.tap()
+        let export = try label("导出后端历史档案")
         if !export.isHittable { app.swipeUp() }
         export.tap()
         try label("同步并核对").tap()
@@ -163,12 +166,11 @@ final class Pairing: XCTestCase {
     private func checkDeviceAccess(_ env: [String: String]) async throws {
         XCTAssertEqual(env["LEAPMORE_CHECK_PORT"], "18123")
         _ = try label("基础车况")
-        _ = try label("车辆上报")
-        _ = try label("后端接收")
+        _ = try label("胎压")
         try await change("foreground")
-        let refresh = app.buttons["刷新"].firstMatch
-        XCTAssertTrue(refresh.waitForExistence(timeout: 8))
-        refresh.tap()
+        let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.68, dy: 0.19))
+        let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.68, dy: 0.48))
+        start.press(forDuration: 0.08, thenDragTo: end)
         try await change("manual")
         let review = try label("车图未授权")
         if !review.isHittable { app.swipeUp() }
@@ -221,7 +223,7 @@ final class Pairing: XCTestCase {
                 XCTAssertFalse(app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", name)).firstMatch.exists)
             }
             try label("我的").tap()
-            for text in ["故障诊断与导出", "读取后端诊断"] {
+            for text in ["故障诊断", "读取后端诊断"] {
                 let item = try label(text)
                 for _ in 0..<3 where !item.isHittable { app.swipeUp() }
                 XCTAssertTrue(item.isHittable)
@@ -272,9 +274,9 @@ final class Pairing: XCTestCase {
         app.launch()
         _ = try label("模拟车 1")
         _ = try label("基础车况")
-        _ = try label("后端接收")
         let delayed = try label("上报延迟")
-        _ = try label("车辆上报")
+        XCTAssertFalse(app.staticTexts["车辆上报"].exists)
+        XCTAssertFalse(app.staticTexts["后端接收"].exists)
         let find = try label("鸣笛寻车")
         let restored = Date().addingTimeInterval(15)
         while !find.isEnabled && Date() < restored {

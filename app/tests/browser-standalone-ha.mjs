@@ -10,7 +10,7 @@ import { routeFixtureLAN, fixtureAddress } from './backend-lan-fixture.mjs';
 import { installNativeLAN, verifyNativeLAN } from './backend-native-lan.mjs';
 import { browser, wait } from './cdp.mjs';
 import { verifyHistory, checkBackendSession, capture, input, pressButton, shows, showsSeedTrip, until, openPhoneRecords, checkHybrid,
-  disconnectRecords } from './backend-integration.mjs';
+  disconnectRecords, homeReady, homeLock, homeRefresh, lockEnabled, checkVehicleClocks } from './backend-integration.mjs';
 
 const packaged = process.argv.includes('--packaged');
 const lan = process.argv.includes('--lan');
@@ -192,9 +192,9 @@ async function run() {
     await until(phone, 'document.querySelectorAll(".vcard").length === 1', 'single authorized vehicle');
     await press('进入车辆');
     await press('稍后设置');
-    await shows(phone, '后端接收');
+    await homeReady(phone);
     await shows(phone, '70%');
-    await until(phone, '!!document.querySelector(".lock-state:not([disabled])")', 'locked state');
+    await lockEnabled(phone, true, 'locked state');
     await checkBackendSession(phone, packaged);
     await capture(phone, lan ? 'lan-connected' : 'ha-connected');
     if (paired) {
@@ -229,7 +229,7 @@ async function run() {
       await until(phone,'!document.querySelector(".key-radio-report") && !document.querySelector("dialog[open]")','return from key status');
       console.log('PASS packaged',bridge,'HA LAN permission, local key metadata, manual radio check, no login or activation');
     }
-    await phone.click('.lock-state');
+    await phone.click(homeLock);
     await input(phone, '[aria-label="零跑操作密码"]', pin);
     await press('确认发送');
     await shows(phone, '车门未锁');
@@ -273,7 +273,7 @@ async function run() {
       assert.equal(await phone.run('document.body.innerText.includes("请联系主账号")'), false);
       assert.ok(operations.filter(op => op === 'devices/access').length > initial);
       await go('/home');
-      await until(phone, '!document.querySelector(".lock-state:not([disabled])")', 'no control during grant outage');
+      await lockEnabled(phone, false, 'no control during grant outage');
       await go('/vehicle-access');
       child.kill('SIGHUP');
       await ready('HA test vehicle list online');
@@ -284,22 +284,23 @@ async function run() {
       assert.equal(operations.filter(op => op === 'control/submit').length, expectedSubmits);
       console.log('PASS admin control grant retained through upstream 500, controls blocked until recheck, no second pairing');
     }
+    await checkVehicleClocks(phone);
     await go('/home');
-    await shows(phone, '后端接收');
+    await homeReady(phone);
     child.kill('SIGUSR1');
     await ready('HA permissions reduced');
-    await until(phone, '!!document.querySelector(".hero-refresh:not([disabled])")', 'refresh before narrowing');
-    await phone.click('.hero-refresh');
-    await until(phone, '!document.querySelector(".lock-state:not([disabled])")', 'control unavailable');
+    await until(phone, `!!document.querySelector('${homeRefresh}:enabled')`, 'refresh before narrowing');
+    await phone.click(homeRefresh);
+    await lockEnabled(phone, false, 'control unavailable');
     if (!packaged) await until(phone, 'import("/src/platform/secure.ts").then(async p => {const g=(await p.secureGet("leapmore-backend"))?.vehicles[0]?.grants;return !!g?.mileage && !g.control && !g.location})', 'reduced scoped credentials');
     await go('/records');
     await showsSeedTrip(phone);
     await go('/home');
-    await shows(phone, '后端接收');
-    await until(phone, '!!document.querySelector(".hero-refresh:not([disabled])")', 'refresh before revocation');
+    await homeReady(phone);
+    await until(phone, `!!document.querySelector('${homeRefresh}:enabled')`, 'refresh before revocation');
     child.kill('SIGUSR2');
     await ready('HA devices revoked');
-    await phone.run('document.querySelector(".hero-refresh:not([disabled])")?.click()');
+    await phone.run(`document.querySelector('${homeRefresh}:enabled')?.click()`);
     await until(phone, '/授权已失效|重新配对|设备授权已撤销|已失效/.test(document.body.innerText)', 'revocation');
     assert.equal(operations.filter(x => x === 'control/submit').length, expectedSubmits);
     if (bridge) assert.equal(await phone.run('window.testLANBridge().rejected'), 0);

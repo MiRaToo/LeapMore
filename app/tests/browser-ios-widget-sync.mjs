@@ -30,6 +30,7 @@ function installWidgetFixture() {
     locked: stage === 'locked', rejectSession: false, vaultReads: 0, removed: false, rejected: [],
     updates: [], clears: 0, failures: stage === 'retry' ? 1 : 0, statusReads: 0,
     status: { extensionPresent: true, shared: true, configurationKnown: true, configured: true, read: true },
+    controls: { available: false },
     summary: () => JSON.parse(sessionStorage.getItem(snapshot) ?? 'null'),
     focus(isActive) {
       let count = 0;
@@ -92,7 +93,8 @@ function installWidgetFixture() {
       if (plugin === 'LeapWidget') {
         if (method === 'takeDemo') return { effects: '[]' };
         if (method === 'hasLargeWidget') return { active: false };
-        if (method === 'directAvailable' || method === 'controlCenterStatus') return { available: false };
+        if (method === 'directAvailable') return { available: false };
+        if (method === 'controlCenterStatus') return fixture.controls;
         if (method === 'widgetStatus') {
           fixture.statusReads++;
           const written = fixture.status.shared && !!fixture.summary();
@@ -174,6 +176,47 @@ try {
   assert.deepEqual(await run('widgetTest.summary()'), retried.summary);
   console.log('桌面卡片能区分扩展缺失、共享权限和系统刷新等待，手动重新同步后确认读取。');
 
+  const widgetPin = '[role=switch][aria-label="小组件免密码控车"]';
+  const shortcutPin = '[role=switch][aria-label="控制中心免密码控车"]';
+  const back = '.settings-back [data-page-back]';
+  const widgetEntry = '.mine-page a[href$="/widgets?from=mine"]';
+  const shortcutEntry = '.mine-page a[href$="/quick-controls"]';
+  await run('location.hash = "/mine"');
+  await until('!!document.querySelector(".mine-page")');
+  assert.deepEqual(await run(`[${JSON.stringify(widgetEntry)}, ${JSON.stringify(shortcutEntry)}].map(sel =>
+    document.querySelector(sel + ' .t')?.textContent)`), ['桌面小组件', '控制中心与快捷指令']);
+  assert.equal(await run(`document.querySelector('${widgetEntry} svg').innerHTML === document.querySelector('${shortcutEntry} svg').innerHTML`), false);
+  await page.click(widgetEntry);
+  await until('document.querySelector(".settings-title")?.textContent === "桌面小组件"');
+  assert.equal(await run(`document.querySelector('${widgetPin}').disabled`), true);
+  assert.equal(await run(`!!document.querySelector('${shortcutPin}')`), false);
+  await page.click('.widget-page a[href$="/widgets/guide"]');
+  await until('!!document.querySelector(".widget-guide")');
+  await page.click(back);
+  await until('location.hash === "#/widgets?from=mine" && !!document.querySelector(".widget-page")');
+  await page.click(back);
+  await until('!!document.querySelector(".mine-page")');
+  await page.click(shortcutEntry);
+  await until('document.querySelector(".settings-title")?.textContent === "控制中心与快捷指令" && document.body.innerText.includes("iOS 18")');
+  assert.equal(await run(`!!document.querySelector('${widgetPin}')`), false);
+  await until(`!!document.querySelector('${shortcutPin}:enabled')`);
+  await page.click(shortcutPin);
+  await until('document.querySelector("dialog[open]")?.innerText.includes("确认操作即可发送")');
+  assert.equal(await run('document.querySelector("dialog[open] button[type=submit]").disabled'), true);
+  await page.click('dialog[open] button[aria-label="关闭"]');
+  await until('!document.querySelector("dialog[open]")');
+  await page.click(back);
+  await until('!!document.querySelector(".mine-page")');
+  await run('widgetTest.controls = { available: true, kinds: ["com.leapmore.find"] }');
+  await page.click(shortcutEntry);
+  await until('document.querySelector(".control-catalog")?.innerText.includes("已添加 1 项")');
+  assert.equal(await run(`document.querySelector('${shortcutPin}').getAttribute('aria-checked')`), 'false');
+  await page.click(back);
+  await until('!!document.querySelector(".mine-page")');
+  await page.click(widgetEntry);
+  await until('!!document.querySelector(".widget-page")');
+  console.log('iOS 小组件与控制中心分开管理，版本检查、控车验证和三级返回通过。');
+
   await run('sessionStorage.setItem("widget-stage", "locked")');
   await page.reload();
   await until('widgetTest.vaultReads >= 2 && document.body.innerText.includes("暂时无法读取本机会话")');
@@ -185,9 +228,9 @@ try {
   console.log('钥匙串短暂不可读时保留快照，自动恢复会话后再次同步。');
 
   await run('location.hash = "/home"');
-  await until('!!document.querySelector(".hero-refresh:not(:disabled)")');
+  await until('!!document.querySelector(\'button[aria-label="刷新车况"]:enabled\')');
   await run('widgetTest.rejectSession = true');
-  await page.click('.hero-refresh');
+  await page.click('button[aria-label="刷新车况"]');
   await until('widgetTest.clears > 0 && document.body.innerText.includes("零跑账号登录已失效")');
   const refusals = await run('widgetTest.rejected');
   for (const denied of ['signal/info/query', 'account/v1/login', 'appuseroperate/getnewtoken']) {
