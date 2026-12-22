@@ -8,7 +8,9 @@ import type * as Session from '../src/features/account/session.ts';
 let session: typeof Session;
 before(async () => {
   const bundle = await build({ configFile: false, publicDir: false, logLevel: 'silent',
-    build: { write: false, lib: { entry: resolve('src/features/account/session.ts'), formats: ['es'] } } });
+    // A data URL has no base path for the SMS login chunk.
+    build: { write: false, rollupOptions: { output: { inlineDynamicImports: true } },
+      lib: { entry: resolve('src/features/account/session.ts'), formats: ['es'] } } });
   const code = (Array.isArray(bundle) ? bundle[0] : bundle).output[0].code;
   session = await import('data:text/javascript;base64,' + Buffer.from(code).toString('base64'));
 });

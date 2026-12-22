@@ -9,7 +9,9 @@ import type { Vehicle } from '../src/data/types.ts';
 let client: typeof Cloud;
 before(async () => {
   const bundle = await build({ configFile: false, publicDir: false, logLevel: 'silent',
-    build: { write: false, lib: { entry: resolve('src/data/cloud/LiveClient.ts'), formats: ['es'] } } });
+    // A data URL has no base path for the SMS login chunk.
+    build: { write: false, rollupOptions: { output: { inlineDynamicImports: true } },
+      lib: { entry: resolve('src/data/cloud/LiveClient.ts'), formats: ['es'] } } });
   const code = (Array.isArray(bundle) ? bundle[0] : bundle).output[0].code;
   client = await import('data:text/javascript;base64,' + Buffer.from(code).toString('base64'));
 });

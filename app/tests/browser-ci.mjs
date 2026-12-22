@@ -31,7 +31,7 @@ try {
   await site.listen();
   const env = { ...process.env, LEAPMORE_CDP_ORIGIN: 'http://127.0.0.1:' + port,
     LEAPMORE_DEMO_ORIGIN: 'http://127.0.0.1:' + site.httpServer.address().port + '/' };
-  for (const test of ['recording-scope', 'track-lifecycle', 'poster-map', 'chunks']) {
+  for (const test of ['recording-scope', 'track-lifecycle', 'poster-map', 'harmony-login', 'chunks']) {
     const result = await promisify(execFile)(process.execPath, ['tests/browser-' + test + '.mjs'], { env, timeout: 60000 });
     process.stdout.write(result.stdout);
   }
