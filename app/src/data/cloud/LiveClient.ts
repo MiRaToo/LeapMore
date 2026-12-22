@@ -185,7 +185,7 @@ function accountHeaders(deviceId: string): Record<string, string> {
 
 export async function sendSmsCode(phone: string, deviceId = randomDeviceId()): Promise<void> {
   phone = phone.replace(/\D/g, '');
-  const url = ACCOUNT_BASE + '/applogin/compliance/sendmessagecode?phoneNo=' + encodeURIComponent(rsaEncryptPhone(phone));
+  const url = ACCOUNT_BASE + '/applogin/compliance/sendmessagecode?phoneNo=' + encodeURIComponent(await rsaEncryptPhone(phone));
   const res = await requestJson('GET', url, { headers: accountHeaders(deviceId), timeoutMs: 20000 });
   requireCloudResponse(res);
   const code = Number(res.code);
@@ -195,7 +195,7 @@ export async function sendSmsCode(phone: string, deviceId = randomDeviceId()): P
 export async function loginWithSms(phone: string, smsCode: string, deviceId = randomDeviceId()): Promise<AccountLogin> {
   phone = phone.replace(/\D/g, '');
   smsCode = smsCode.trim();
-  const accountNumber = rsaEncryptPhone(phone);
+  const accountNumber = await rsaEncryptPhone(phone);
   const query = new URLSearchParams({
     phoneNoCiphertext: accountNumber,
     smsCode,

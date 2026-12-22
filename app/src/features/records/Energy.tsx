@@ -2,7 +2,7 @@ import { MotionValue } from './MotionValue';
 import { MotionRefresh, useCardEntrance, useChartReveal } from './useChartReveal';
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { ChildPageLink } from '../../ui/pageNavigation';
+import { MileageNotice } from './MileageNotice';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ModelSnapshot, useModelContext } from '../context';
 import { useSetting } from '../../data/preferences';
@@ -443,8 +443,4 @@ function RankBar({ percentile }: { percentile: string }) {
   return <div className="rank-progress" aria-label={'超过 ' + percentile + ' 的车主'}>
     <span data-grow="X" ref={reveal} style={{ width: Math.min(100, Math.max(0, parseFloat(percentile) || 0)) + '%' }} />
   </div>;
-}
-
-export function MileageNotice() {
-  return <div className="card grant-card"><div className="confirm-ic"><Icon name="chart" /></div><b>里程能耗未授权</b><ChildPageLink className="link" to="/vehicle-access">查看车辆授权</ChildPageLink></div>;
 }

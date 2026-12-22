@@ -4,7 +4,7 @@ import { Capacitor } from '@capacitor/core';
 import { focusManager, useQueries, useQueryClient } from '@tanstack/react-query';
 import { ChildPageLink, useReturnToParent } from '../../ui/pageNavigation';
 import { SettingsPage } from './SettingsPage';
-import licenseText from '../../../../LICENSE?raw';
+import { deferred } from '../../ui/deferred';
 import { readSetting } from '../../data/localDatabase';
 import { useSetting } from '../../data/preferences';
 import { backupDownloads, checkUpdates, compareVersions, gitcodeRepository, githubRepository, installedPackageUrl, officialWebsite, packageFormats,
@@ -15,6 +15,8 @@ import { useExternalLink } from './useExternalLink';
 import { asset, Sheet, Switch } from '../../ui/components';
 import { Icon } from '../../ui/Icon';
 import { disclaimer } from '../account/pages';
+
+const LicenseText = deferred(() => import('./LicenseText').then(m => m.LicenseText));
 
 function repository(value: string | undefined, fallback: string) {
   const path = value?.trim() ?? '';
@@ -276,7 +278,7 @@ export function AboutPage({ simulateUpdate }: { simulateUpdate: boolean }) {
     <details className="about-license">
       <summary>应用说明与开源许可<Icon name="chevron" size={15} /></summary>
       <p className="tiny muted">{disclaimer}</p><b>GNU GPL v3.0</b>
-      <pre className="about-license-text" tabIndex={0}>{licenseText}</pre>
+      <LicenseText />
     </details>
   </SettingsPage>;
 }

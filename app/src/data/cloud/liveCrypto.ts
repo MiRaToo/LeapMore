@@ -1,5 +1,3 @@
-import { JSEncrypt } from 'jsencrypt';
-
 export const ACCOUNT_BASE = 'https://appuser.leapmotor.cn/app-user';
 export const GLOBAL_HOST = 'https://app-gw-global-master.leapmotor.com';
 export const GLOBAL_BASE = GLOBAL_HOST + '/app/app-global-service/';
@@ -14,7 +12,8 @@ export function randomDeviceId(): string {
   return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
 }
 
-export function rsaEncryptPhone(phone: string): string {
+export async function rsaEncryptPhone(phone: string): Promise<string> {
+  const { JSEncrypt } = await import('jsencrypt');
   const enc = new JSEncrypt();
   enc.setPublicKey('-----BEGIN PUBLIC KEY-----\n' + RSA_PUBLIC_KEY + '\n-----END PUBLIC KEY-----');
   const out = enc.encrypt(phone);

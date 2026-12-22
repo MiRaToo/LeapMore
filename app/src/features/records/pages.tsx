@@ -14,7 +14,7 @@ import { useModelContext } from '../context';
 import { AppBar, Hint, Row, Section, Seg, Sheet, SheetButtons, Switch, clock, stamp, value } from '../../ui/components';
 import { SlidingSelector } from '../../ui/SlidingSelector';
 import { Icon } from '../../ui/Icon';
-import { MileageNotice } from './Energy';
+import { MileageNotice } from './MileageNotice';
 import { localDay } from '../../data/ha/measurements';
 import { haTripTrack } from '../../data/ha/ledger';
 import { recordSource } from '../../data/preferences';
