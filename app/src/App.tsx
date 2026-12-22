@@ -14,7 +14,7 @@ import { VehicleSurfaces } from './features/appearance/VehicleSurfaces';
 import { useVehicleScene, VehicleVisualProvider } from './features/appearance/VehicleModel';
 import { ChargeDetail, RecordsSource, TripDetail } from './features/records/pages';
 import { RecordSurfaces } from './features/records/RecordSurfaces';
-import { EnergyPage } from './features/records/Energy';
+import { EnergySurface } from './features/records/Energy';
 import { HAConnect } from './features/records/HA';
 import { RewardPage } from './features/settings/RewardSheet';
 import { AccountProfile } from './features/settings/AccountProfile';
@@ -347,7 +347,7 @@ function Screen() {
         <Route path="*" element={<Navigate to={m.activeId ? '/home' : '/vehicles'} replace />} />
       </Routes>}
       {homeKey && <RecordSurfaces key={recordKey} active={atRecords ? onCharges ? 1 : 0 : undefined} preview={recordPreview} />}
-      {energyKey && (atEnergy || openedEnergy === energyKey) && <EnergyPage key={'energy:' + energyKey} active={atEnergy} />}
+      {energyKey && (atEnergy || openedEnergy === energyKey) && <EnergySurface key={'energy:' + energyKey} active={atEnergy} scope={recordKey} />}
       </div>
     </div>
     <SentryCheck allowed={!!main || (m.booted && path === '/control')} />

@@ -1,10 +1,10 @@
 import { MotionValue } from './MotionValue';
 import { MotionRefresh, useCardEntrance, useChartReveal } from './useChartReveal';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { ChildPageLink } from '../../ui/pageNavigation';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useModelContext } from '../context';
+import { ModelSnapshot, useModelContext } from '../context';
 import { useSetting } from '../../data/preferences';
 import { haEnergy, haWeeklyEnergy } from '../../data/ha/ledger';
 import type { EnergyDay } from '../../data/types';
@@ -41,7 +41,22 @@ function restoreCards(saved?: SavedCards): Card[] {
   }
   return [...new Set(migrated)];
 }
-export function EnergyPage({ active }: { active: boolean }) {
+// Keep chart selections when navigating away. A hidden page still receives
+// permission and account changes, but can skip unrelated telemetry frames.
+const RetainedEnergy = memo(function RetainedEnergy({ active, model }: {
+  active: boolean; model: ReturnType<typeof useModelContext>; scope: string;
+}) {
+  return <ModelSnapshot value={model}><EnergyPage active={active} /></ModelSnapshot>;
+}, (previous, next) => !previous.active && !next.active && previous.scope === next.scope);
+
+export function EnergySurface({ active, scope }: { active: boolean; scope: string }) {
+  const model = useModelContext();
+  const access = JSON.stringify([scope, model.ha.querySource, model.ha.config?.localScope, model.ha.vin,
+    model.ha.connected, model.ha.expired, model.ha.autoSync, model.usesHA, model.usesPhone]);
+  return <RetainedEnergy active={active} scope={access} model={model} />;
+}
+
+function EnergyPage({ active }: { active: boolean }) {
   const m = useModelContext();
   const qc = useQueryClient();
   const [search, setSearch] = useSearchParams();
