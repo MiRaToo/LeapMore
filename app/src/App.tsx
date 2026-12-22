@@ -21,13 +21,13 @@ import { AccountProfile } from './features/settings/AccountProfile';
 import { AboutPage, AppUpdateNotice, AppUpdateProvider } from './features/settings/AppUpdates';
 import { AmapSettings, AppAppearance, BackgroundGuide, CachePage, Experiments, Mine, PrivacyPage, OperationPin, StateIdentitySettings, States } from './features/settings/pages';
 import { PublishWidget, WidgetAction, WidgetControl, WidgetPreview } from './features/vehicle/Widgets';
-import { CommandProvider, useCommands } from './features/vehicle/commands';
+import { CommandProvider, useCommandVisibility } from './features/vehicle/commands';
 import { PublishQuickControls, QuickAction, QuickControlSettings } from './features/vehicle/QuickControls';
 import { VehicleControl } from './features/vehicle/VehicleControl';
 import { CabinRemotePage } from './features/vehicle/ProximityPage';
 import { SentryCheck } from './features/vehicle/useLiveSentry';
 import { ControlsProvider } from './features/vehicle/controls';
-import { useModelContext, useNotice } from './features/context';
+import { useNavigationModel, useNotice } from './features/context';
 import { useSetting } from './data/preferences';
 import { IosTabBar, SlidingSelector } from './ui/SlidingSelector';
 import { usePageScroll } from './ui/usePageScroll';
@@ -150,7 +150,7 @@ function SessionExpiredPrompt({ account }: { account: 'cloud' | 'ha' }) {
 
 function ScreenNotice({ checkUpdates }: { checkUpdates: boolean }) {
   const { toast: message, undoRemoval } = useNotice();
-  const { lockPending } = useCommands();
+  const { lockPending } = useCommandVisibility();
   const toast = message || (lockPending ? '车门指令已发送，车辆待确认' : '');
   return <>
     {checkUpdates && !toast && <AppUpdateNotice />}
@@ -162,12 +162,12 @@ function ScreenNotice({ checkUpdates }: { checkUpdates: boolean }) {
 
 function Screen() {
   useIosEdgeBack();
-  const m = useModelContext();
+  const m = useNavigationModel();
   const [experimentalGlass, setExperimentalGlass] = useSetting('experimentalLiquidGlass', false);
   const [androidGlass, setAndroidGlass] = useSetting('androidGlassNavigation', false);
   const platform = Capacitor.getPlatform();
   const liquidGlass = (platform === 'android' && androidGlass === true) || (platform === 'web' && experimentalGlass === true);
-  const { command } = useCommands();
+  const { commandOpen } = useCommandVisibility();
   const location = useLocation();
   const navigate = useNavigate();
   const path = location.pathname;
@@ -193,20 +193,20 @@ function Screen() {
   const navigation = useNavigationType();
   // The SMS step can leave a phone-entry page in browser history. Never
   // mount that form on back/restore once the user has entered a vehicle.
-  const staleLogin = navigation === 'POP' && m.booted && m.mode && m.vehicle && !m.expired &&
+  const staleLogin = navigation === 'POP' && m.booted && m.mode && m.activeId && !m.expired &&
     ['/welcome', '/login', '/login/code', '/subaccount'].includes(path);
   const publicRoutes = [...authRoutes, '/vehicle-access', '/states'];
-  const main = m.booted && !m.expired && m.vehicle && tab >= 0;
+  const main = m.booted && !m.expired && m.activeId && tab >= 0;
   useAndroidBack(!!main);
   const diagnosticViewer = path === '/states' && new URLSearchParams(location.search).get('check') === '3d';
-  const homeKey = m.booted && !m.expired && m.mode && m.vehicle ? JSON.stringify([m.mode, m.cloudKey, m.vehicle.id]) : '';
-  const hasRecordTabs = m.canSee('mileage');
+  const homeKey = m.booted && !m.expired && m.mode && m.activeId ? JSON.stringify([m.mode, m.cloudKey, m.activeId]) : '';
+  const hasRecordTabs = m.mileage;
   const snapshotScope = JSON.stringify([homeKey, m.profileScope, m.theme, m.themeAccent,
-    m.canSee('control'), m.canSee('location'), m.vehicle?.backendAccess?.media, hasRecordTabs, m.tripScope]);
+    m.control, m.location, m.media, hasRecordTabs, m.tripScope]);
   const recordTab = new URLSearchParams(location.search).get('tab');
   const onCharges = recordTab === 'charges';
   const atRecords = path === '/records' && recordTab !== 'cost';
-  const recordKey = JSON.stringify([homeKey, m.profileScope, m.tripScope, m.source, hasRecordTabs, m.canSee('location')]);
+  const recordKey = JSON.stringify([homeKey, m.profileScope, m.tripScope, m.source, hasRecordTabs, m.location]);
   const neighbor = (direction: -1 | 1) => {
     if (!main) return;
     if (path === '/records' && hasRecordTabs && (direction === 1 ? !onCharges : onCharges)) {
@@ -230,8 +230,8 @@ function Screen() {
   const swipeBack = !main;
   useSwipeBack(screen, body, path + location.search, snapshotScope, swipeBack);
   const expiredAccount = m.mode === 'backend' ? null : m.expired ? 'cloud' :
-    !m.recordsViaBackend && m.ha.connected && m.ha.expired && (m.mode === 'ha' || m.mode === 'cloud' && m.usesHA) ? 'ha' : null;
-  const energyKey = homeKey && (m.mode === 'ha' ? JSON.stringify([homeKey, m.ha.config?.url, m.ha.vin]) : homeKey);
+    m.haExpired ? 'ha' : null;
+  const energyKey = homeKey && (m.mode === 'ha' ? JSON.stringify([homeKey, m.haUrl, m.haVin]) : homeKey);
   const [openedEnergy, setOpenedEnergy] = useState('');
   useEffect(() => { if (atEnergy || !energyKey) setOpenedEnergy(energyKey); }, [atEnergy, energyKey]);
   const energyScroll = useRef({ key: '', top: 0 });
@@ -299,9 +299,9 @@ function Screen() {
         m.expired && ['/vehicles', '/vehicle-access'].includes(path)) ? <Navigate to="/backend" replace /> :
       m.expired && ![...authRoutes, '/vehicle-access', '/vehicles', '/states', ...mineRoutes].includes(path) ?
         <Navigate to={m.mode === 'backend' ? '/backend' : '/login'} replace /> :
-      m.mode && !m.vehicle && ![...publicRoutes, '/vehicles', '/states', '/quick-action', '/quick-controls', ...mineRoutes].includes(path) ? <Navigate to="/vehicles" replace /> :
+      m.mode && !m.activeId && ![...publicRoutes, '/vehicles', '/states', '/quick-action', '/quick-controls', ...mineRoutes].includes(path) ? <Navigate to="/vehicles" replace /> :
       <Routes>
-        <Route path="/" element={<Navigate to={m.vehicle ? '/home' : '/vehicles'} replace />} />
+        <Route path="/" element={<Navigate to={m.activeId ? '/home' : '/vehicles'} replace />} />
         <Route path="/welcome" element={<Login />} />
         <Route path="/login" element={<Login />}><Route path="code" /></Route>
         <Route path="/subaccount" element={<Subaccount />} />
@@ -322,14 +322,14 @@ function Screen() {
         <Route path="/records-source" element={<RecordsSource />} />
         <Route path="/energy" element={null} />
         <Route path="/backend" element={<BackendConnect />} />
-        <Route path="/ha" element={m.backendInfo?.kind === 'server' ? <Navigate to="/backend" replace /> : <HAConnect />} />
+        <Route path="/ha" element={m.server ? <Navigate to="/backend" replace /> : <HAConnect />} />
         <Route path="/ha-mapping" element={<Navigate to="/ha" replace />} />
         <Route path="/mine" element={<Mine showBack={!main} />} />
         <Route path="/mine/experiments" element={<Experiments liquidGlass={experimentalGlass} setLiquidGlass={setExperimentalGlass} />} />
         <Route path="/mine/profile" element={<AccountProfile key={m.profileScope} edit />} />
         <Route path="/mine/privacy" element={<PrivacyPage />} />
         <Route path="/mine/cache" element={<CachePage />} />
-        <Route path="/mine/about" element={<AboutPage simulateUpdate={m.demo && m.debug.updateAvailable} />} />
+        <Route path="/mine/about" element={<AboutPage simulateUpdate={m.simulateUpdate} />} />
         <Route path="/mine/reward" element={<RewardPage />} />
         <Route path="/mine/appearance" element={<AppAppearance androidGlass={androidGlass} setAndroidGlass={setAndroidGlass} />} />
         <Route path="/vehicle-manage/energy" element={<VehicleEnergy key={m.vehicleId} />} />
@@ -344,19 +344,19 @@ function Screen() {
         <Route path="/quick-controls" element={<QuickControlSettings />} />
         <Route path="/quick-action" element={<QuickAction key={location.key} />} />
         <Route path="/widget-action" element={<WidgetAction key={location.key} />} />
-        <Route path="*" element={<Navigate to={m.vehicle ? '/home' : '/vehicles'} replace />} />
+        <Route path="*" element={<Navigate to={m.activeId ? '/home' : '/vehicles'} replace />} />
       </Routes>}
       {homeKey && <RecordSurfaces key={recordKey} active={atRecords ? onCharges ? 1 : 0 : undefined} preview={recordPreview} />}
       {energyKey && (atEnergy || openedEnergy === energyKey) && <EnergyPage key={'energy:' + energyKey} active={atEnergy} />}
       </div>
     </div>
     <SentryCheck allowed={!!main || (m.booted && path === '/control')} />
-    <ScreenNotice checkUpdates={!!main && (atHome || path === '/mine') && !command && !expiredAccount} />
+    <ScreenNotice checkUpdates={!!main && (atHome || path === '/mine') && !commandOpen && !expiredAccount} />
     {main && (platform === 'ios'
       ? <IosTabBar icons={tabIcons} selected={tab} dark={dark} concealed={navigationHidden} change={changeTab} />
       : <SlidingSelector nav liquidGlass={liquidGlass} concealed={navigationHidden} label="主导航" selected={tab} change={changeTab}
           dark={dark} optionLabels={tabLabels} options={tabIcons} />)}
-    {m.booted && expiredAccount && <SessionExpiredPrompt key={expiredAccount === 'ha' ? 'ha:' + m.ha.config?.url : 'cloud:' + m.profileScope} account={expiredAccount} />}
+    {m.booted && expiredAccount && <SessionExpiredPrompt key={expiredAccount === 'ha' ? 'ha:' + m.haUrl : 'cloud:' + m.profileScope} account={expiredAccount} />}
   </div>;
 }
 export default function App({ widgetControl }: { widgetControl: WidgetControlRequest | null }) {

@@ -1,7 +1,7 @@
 import { freshCommandReport, watchCommandReport } from '../../data/backend/commandFeedback';
 import { shortcutRight } from '../../data/cabin';
 import { backendChargeRight, backendCommandKey } from '../../data/backend/protocol';
-import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { Link, useMatch } from 'react-router-dom';
 import { ChildPageLink } from '../../ui/pageNavigation';
@@ -636,17 +636,21 @@ function useCommandModel(onClose?: () => void) {
 }
 
 const Context = createContext<ReturnType<typeof useCommandModel> | null>(null);
+const Visibility = createContext({ commandOpen: false, lockPending: false });
+export const useCommandVisibility = () => useContext(Visibility);
 export function CommandProvider({ children, onClose }: { children: ReactNode; onClose?: () => void }) {
   const run = useCommandModel(onClose);
   const model = useModelContext();
-  const { command: c, step, send, close } = run;
+  const { command: c, step, send, close, lockPending } = run;
+  const commandOpen = !!c;
+  const visibility = useMemo(() => ({ commandOpen, lockPending }), [commandOpen, lockPending]);
   const verifyTemperature = c && temperatureOnly(c) && !model.simulated && !run.useSaved;
   const passwordPrompt = c?.directVerification && !step && !run.verifying && !run.loadingAuth;
   const pinInput = useRef<HTMLInputElement>(null);
   useEffect(() => {
     if (passwordPrompt) pinInput.current?.focus({ preventScroll: true });
   }, [passwordPrompt]);
-  return <Context.Provider value={run}>{children}{c && (step ?
+  return <Context.Provider value={run}><Visibility.Provider value={visibility}>{children}</Visibility.Provider>{c && (step ?
     <Sheet title={c.title} className="cmd-sheet" decorated={false} state={step === 'saved' || step === 'preheatSaved' || step === 'preparationSaved' ? 'confirmed' : step} close={step === 'unconfirmed' || step === 'failed' ? close : undefined}>
       <div className="cmd-circle" aria-hidden="true"><span className="cmd-track" /><span className="cmd-spin" />
         <span className="cmd-symbol cmd-source"><Icon name={c.icon} size={26} /></span><span className="cmd-symbol cmd-check"><Icon name="check" size={32} /></span>

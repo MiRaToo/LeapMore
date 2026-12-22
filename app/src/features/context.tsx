@@ -114,6 +114,7 @@ function useModel(widgetControl: boolean, setToast: (notice: Notice) => void) {
   const live = mode === 'cloud' || mode === 'backend';
   const [resuming, setResuming] = useState(handoffPending);
   const [resumeIssue, setResumeIssue] = useState(false);
+  const retryHandoff = useCallback(() => setResumeIssue(false), []);
   const handoffRecovery = useRef<Promise<BackendConnection | null>>();
   const [booted, setBooted] = useState(!live && !resuming);
   const [cloudExpired, setCloudExpired] = useState(false);
@@ -1062,7 +1063,7 @@ function useModel(widgetControl: boolean, setToast: (notice: Notice) => void) {
     }),
   };
   return {
-    mode, live, booted, resumeIssue, serviceDiagnostics, retryHandoff: () => setResumeIssue(false), backendClient, backendIssue,
+    mode, live, booted, resumeIssue, serviceDiagnostics, retryHandoff, backendClient, backendIssue,
     backendCapabilities: backendClient && !expired && cloudVehicles.isSuccess && backendCapabilities.isSuccess
       ? visibleCapabilities(backendCapabilities.data, grants.control) : undefined,
     backendAccessPending: !!backendClient && !expired && !!currentId && (cloudVehicles.isPending || backendCapabilities.isPending),
@@ -1161,6 +1162,36 @@ function useModel(widgetControl: boolean, setToast: (notice: Notice) => void) {
   };
 }
 type Model = ReturnType<typeof useModel>;
+// A telemetry frame changes the full model. The navigation host only depends
+// on identity, grants and presentation. Avoid passing mutable vehicle/session
+// objects here, including those that carry credentials or live measurements.
+function useNavigationState(model: Model) {
+  const { mode, booted, resumeIssue, retryHandoff, expired, vehicleId, cloudKey, profileScope, colorScheme,
+    theme, themeAccent, tripScope, source, recordVehicleScope, setToast, vehicleRefresh } = model;
+  const activeId = model.vehicle?.id;
+  const media = model.vehicle?.backendAccess?.media;
+  const control = model.canSee('control'), mileage = model.canSee('mileage'), location = model.canSee('location');
+  const server = model.backendInfo?.kind === 'server';
+  const simulateUpdate = model.demo && model.debug.updateAvailable;
+  const haUrl = model.ha.config?.url, haVin = model.ha.vin;
+  const haExpired = !model.recordsViaBackend && model.ha.connected && model.ha.expired &&
+    (mode === 'ha' || mode === 'cloud' && model.usesHA);
+  return useMemo(() => ({
+    mode, booted, resumeIssue, retryHandoff, expired, vehicleId, cloudKey, profileScope, colorScheme,
+    theme, themeAccent, tripScope, source, recordVehicleScope, setToast, vehicleRefresh,
+    activeId, media, control, mileage, location, server, simulateUpdate, haUrl, haVin, haExpired,
+  }), [mode, booted, resumeIssue, retryHandoff, expired, vehicleId, cloudKey, profileScope, colorScheme,
+    theme, themeAccent, tripScope, source, recordVehicleScope, setToast, vehicleRefresh,
+    activeId, media, control, mileage, location, server, simulateUpdate, haUrl, haVin, haExpired]);
+}
+
+const NavigationContext = createContext<ReturnType<typeof useNavigationState> | null>(null);
+export function useNavigationModel() {
+  const state = useContext(NavigationContext);
+  if (!state) throw new Error('缺少导航会话');
+  return state;
+}
+
 const Context = createContext<Model | null>(null);
 export const ModelSnapshot = Context.Provider;
 // Notice expiry and the start of a background poll must not invalidate the
@@ -1168,7 +1199,11 @@ export const ModelSnapshot = Context.Provider;
 const ModelState = memo(function ModelState({ children, widgetControl, setToast }: {
   children: ReactNode; widgetControl: boolean; setToast: (notice: Notice) => void;
 }) {
-  return <Context.Provider value={useModel(widgetControl, setToast)}>{children}</Context.Provider>;
+  const model = useModel(widgetControl, setToast);
+  const navigation = useNavigationState(model);
+  return <NavigationContext.Provider value={navigation}>
+    <Context.Provider value={model}>{children}</Context.Provider>
+  </NavigationContext.Provider>;
 });
 
 export function ModelProvider({ children, widgetControl = false }: { children: ReactNode; widgetControl?: boolean }) {
@@ -1184,14 +1219,14 @@ export function ModelProvider({ children, widgetControl = false }: { children: R
 }
 
 export function useVehicleRefreshing() {
-  const { vehicleRefresh } = useModelContext();
+  const { vehicleRefresh } = useNavigationModel();
   return useSyncExternalStore(vehicleRefresh.subscribe, vehicleRefresh.isBusy);
 }
 
 export function useNotice() {
-  const { recordVehicleScope, canSee, setToast } = useModelContext();
+  const { recordVehicleScope, mileage, setToast } = useNavigationModel();
   const notice = useContext(NoticeContext);
-  const removal = typeof notice !== 'string' && notice.scope === recordVehicleScope && canSee('mileage') ? notice : undefined;
+  const removal = typeof notice !== 'string' && notice.scope === recordVehicleScope && mileage ? notice : undefined;
   const toast = typeof notice === 'string' ? notice : removal ? '已从本机删除' + removal.label + '记录' : '';
   const undoRemoval = removal && (async () => {
     setToast('');

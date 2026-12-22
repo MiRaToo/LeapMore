@@ -13,7 +13,7 @@ import { cloud3DQueryKey, dropCloud3D } from '../../data/cloud/modelCache';
 import { startModelTrace } from '../../data/modelDiagnostics';
 import { asset, hasLocalCarAssets } from '../../ui/components';
 import { Icon } from '../../ui/Icon';
-import { useModelContext } from '../context';
+import { useModelContext, useNavigationModel } from '../context';
 import type { MarketSelection } from './MarketPicker';
 import { canUseBackendPreview, fallbackSource, mayReadPicture, viewerEvent, viewerWait, type ViewerPhase } from './modelFallback';
 
@@ -68,7 +68,7 @@ function useVisualPreferences() {
   const [background, setBackground] = useSetting('visualBackground', 'day');
   const [iconsOnly, setIconsOnly] = useSetting('homeTileIconsOnly', true);
   const [quality, setQuality] = useSetting('visualQuality', 'high');
-  const { vehicleId: id, cloudKey, mode: accountMode, setToast, colorScheme } = useModelContext();
+  const { vehicleId: id, cloudKey, mode: accountMode, setToast, colorScheme } = useNavigationModel();
   const vehicleId = accountMode === 'backend' ? cloudKey : id;
   const scene = background === 'auto' ? colorScheme === 'dark' ? 'night' : 'day' : background;
   const queryClient = useQueryClient();
