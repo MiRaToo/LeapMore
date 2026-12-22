@@ -173,15 +173,15 @@ const features = {
       },
     },
     {
-      art: 'sync', title: '记录与同步', summary: '合并手机和 HA 记录',
+      art: 'sync', title: '记录与同步', summary: '合并手机和后端的记录',
       screens: {
         'data-sources': {
           name: '选择数据源',
-          text: '从「记录」右上角的齿轮进入「记录与数据源」。记录默认关闭，可选手机记录、HA 同步，或让两端记录同一辆车并自动合并。',
+          text: '手机登录时，在「我的 → 记录与数据源」选择手机记录、后端同步、两者同时开启或关闭。完整连接后由后端记录，可在「我的 → 记录同步」查看。',
         },
         'ha-connect': {
           name: '连接 HA',
-          text: '在 HA 添加零跑汽车集成后，填入服务器地址，登录并授权。LeapMore 会识别车辆，只读同步行程、充电和历史采样。',
+          text: '已有手机登录时，选「仅同步记录」就能补充同一辆车的历史。想让 HA 同时提供车况和控车，请在登录页选「连接个人后端」，按官网的后端部署教程配对。',
         },
         'records-export': {
           name: '导出记录',
@@ -557,7 +557,7 @@ document.addEventListener('keydown', event => {
 });
 
 const head = $('.site-head');
-const sections = $$('.wide-nav a').map(link => ({ link, section: $(link.hash) }));
+const sections = $$('.wide-nav a[href^="#"]').map(link => ({ link, section: $(link.hash) }));
 function updateNavigation() {
   head.classList.toggle('scrolled', window.scrollY > 24);
   const position = window.scrollY + head.offsetHeight + 36;
