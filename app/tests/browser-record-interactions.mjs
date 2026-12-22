@@ -724,7 +724,13 @@ try {
     assert.equal(await b.run("getComputedStyle(document.querySelector('.home .hero')).translate"), 'none');
   };
   await b.run(`document.querySelector('${viewport}').scrollTop=0`);
-  await swipe({ x:175, y:205 }, { x:175, y:288 }, homeNotPulling);
+  await swipe({ x:175, y:82 }, { x:175, y:165 }, async () => {
+    const shift = await b.run("document.querySelector('.home .hero').getBoundingClientRect().top");
+    assert.ok(Math.abs(shift - 83 / (3 + 83 / 36)) < .2, 'Home uses the same resisted pull as statistics');
+    assert.equal(await b.run("document.querySelector('.home .pull-indicator').dataset.pull"), 'dragging');
+  });
+  await wait(280);
+  await homeNotPulling();
   await b.run(`const homeView=document.querySelector('${viewport}'); homeView.scrollTop=homeView.scrollHeight`);
   assert.ok(await b.run(`(() => {
     const dock = document.querySelector('.tabbar').getBoundingClientRect();

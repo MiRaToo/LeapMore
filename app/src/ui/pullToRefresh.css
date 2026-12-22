@@ -1,3 +1,16 @@
+.app-scroll-content > .vehicle-surfaces[data-view=home] {
+  translate: var(--page-pull, none);
+  transition: var(--page-rebound);
+}
+/* The damped offset stays below 36px. Extend the matching sky behind the moving scene. */
+.vehicle-surfaces[data-view=home]::before {
+  content: ''; position: absolute; inset: -40px 0 auto; height: 41px;
+  pointer-events: none; background: #d8e6f4;
+}
+.vehicle-surfaces[data-view=home][data-night-sky]::before { background: #0d1728; }
+/* The retained record host is also an app-scroll-content. Inherit the live drag's transition. */
+.app-scroll-content .retained-records { --page-rebound: inherit; }
+.records-page, .energy-page { position: relative; }
 .pull-refresh {
   position: absolute;
   inset: 0 0 auto;
@@ -7,27 +20,30 @@
   text-align: center;
 }
 .home .pull-refresh { top: var(--page-top); }
-.records-page { position: relative; }
-.records-page .pull-refresh { top: 4px; }
 .pull-refresh button:focus-visible {
   position: absolute; left: 50%; transform: translateX(-50%);
   min-height: var(--tap-size); padding: 0 12px; border-radius: var(--r);
   background: var(--card); color: var(--text); border: none; pointer-events: auto;
 }
 .pull-indicator {
-  position: absolute; top: 0; left: 50%; display: grid; place-items: center;
-  width: 36px; height: 36px; border-radius: 50%; opacity: 0;
-  background: var(--card); box-shadow: var(--shadow-float); color: var(--text2);
-  transform: translate(-50%, -12px); transition: opacity 150ms ease, transform 180ms var(--ease-out);
+  position: absolute; top: -12px; left: 50%; transform: translateX(-50%);
+  width: 17px; height: 17px; display: grid; place-items: center;
+  opacity: 0; color: var(--text2); transition: opacity 120ms ease;
 }
+.home .pull-indicator { top: -21px; }
 .pull-indicator[data-pull] { transition: none; }
-.pull-indicator[data-pull=ready], .pull-refresh[data-pending] .pull-indicator {
-  background: var(--accent); color: var(--on-accent);
-}
-.pull-refresh[data-pending] .pull-indicator { opacity: 1; transform: translate(-50%, 0); }
+.pull-indicator[data-pull=ready], .pull-refresh[data-pending] .pull-indicator { color: var(--accent); }
+[data-night-sky] .home .pull-indicator { color: #c4e2ff; }
+.pull-refresh[data-pending] .pull-indicator { opacity: 1; }
 @media (prefers-reduced-motion: no-preference) {
+  .pull-indicator[data-pull] svg { transform: rotate(var(--pull-angle, 0deg)); }
   .pull-refresh[data-pending] .pull-indicator svg { animation: spin .8s linear infinite; }
+  /* While the request runs, keep the icon clear of the first line without inserting a row. */
+  :is(.app-scroll-content,.energy-screen) > :is(.records-page,.energy-page):has(> .pull-refresh[data-pending]),
+  .app-scroll-content > .vehicle-surfaces[data-view=home]:has(.pull-refresh[data-pending]) { translate: 0 16px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .pull-indicator { transform: translate(-50%, 0); transition: opacity 150ms ease; }
+  .pull-indicator { top: 0; height: 12px; }
+  .pull-indicator svg { width: 12px; height: 12px; }
+  .home .pull-indicator { top: -12px; }
 }

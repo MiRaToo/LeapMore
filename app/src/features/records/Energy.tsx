@@ -17,6 +17,7 @@ import { cloudDay } from '../../data/cloud/records';
 import { transientVehicleStateFailure } from '../../data/cloud/polling';
 import { AppBar, Seg, Sheet, value } from '../../ui/components';
 import { Icon } from '../../ui/Icon';
+import { PullToRefresh } from '../../ui/PullToRefresh';
 import { cardGroupOptions, catalogOrder, energyCards, statTone, type EnergyCard as Card } from './energyCards';
 import { MetricCard, MiniPlot, PeriodMetric, StatIcon, statNumber, type Readings } from './PeriodMetric';
 import { ExpenseCard } from './Expenses';
@@ -24,6 +25,7 @@ import { DriveMap } from './DriveMap';
 import { CompositionRing, CompositionReadings, EnergyCompositionCard, useCloudComposition } from './EnergyComposition';
 import { Trend } from './Trend';
 import { useCardReorder } from './useCardReorder';
+import { refreshStatistics } from './refreshStatistics';
 
 const initialCards: Card[] = ['monthKm', 'weekKm', 'efficiency', 'rank', 'trend', 'totalDays', 'totalKm', 'totalKwh', 'breakdown', 'cost'];
 type SavedCards = string[] | { version?: number; cards: string[] };
@@ -180,10 +182,11 @@ function EnergyPage({ active }: { active: boolean }) {
     setRefreshingStats(true);
     forceHaWeek.current = haWeekEnabled;
     try {
-      await qc.refetchQueries({ type: 'active', predicate: ({ queryKey: [source, kind, scope, vin, , localScope] }) => {
+      const notice = await refreshStatistics(qc, ([source, kind, scope, vin, , localScope]) => {
         if (source === 'cloud') return useCloud && scope === m.cloudKey && cloudEnergyQueries.has(String(kind));
         return source === 'ha' && (kind === 'energy' || kind === 'energy-week') && scope === m.ha.config?.url && vin === m.ha.vin && localScope === m.ha.config?.localScope;
-      } });
+      });
+      if (notice && page.current?.isConnected && !page.current.closest('[hidden]')) m.setToast(notice);
     } finally {
       forceHaWeek.current = false;
       setRefreshingStats(false);
@@ -417,12 +420,12 @@ function EnergyPage({ active }: { active: boolean }) {
   }
   return <div className="energy-screen" hidden={!active}><AppBar title="统计" className="root-heading" action={mileage ?
     <div className="stats-actions" role="group" aria-label="统计操作">
-      {!editing && (m.simulated || useCloud || m.ha.connected) && <button type="button" className="appbar-action icon-action" aria-label="刷新统计"
-        title="刷新统计" aria-busy={refreshingStats} disabled={refreshingStats} onClick={() => void refreshStats()}><Icon name="refresh" size={21} /></button>}
       <button type="button" className={'appbar-action ' + (editing ? 'finish-editing' : 'icon-action')} aria-label={editing ? '完成' : '编辑'}
         title={editing ? '完成' : '编辑'} onClick={toggleEditing}>{editing ? '完成' : <Icon name="statsEdit" size={22} />}</button>
     </div> : undefined} />
     <div className="page energy-page" ref={page}>{!mileage ? <MileageNotice /> : <>
+      <PullToRefresh enabled={active && !editing && !adding && (m.simulated || useCloud || m.ha.connected)}
+        refreshing={refreshingStats} onRefresh={refreshStats} label="刷新统计" />
       {editing && <div className="card-edit-toolbar"><span>长按卡片排序</span>
         <button type="button" aria-expanded={adding} aria-controls="energy-card-library"
           onClick={openLibrary}><Icon name="plus" size={17} />添加卡片</button></div>}

@@ -20,7 +20,7 @@ export function PullToRefresh({ enabled, refreshing, onRefresh, label }: {
   return <div className="pull-refresh" data-pending={pending || undefined}>
     <button type="button" className="sr-only" data-pull-refresh aria-label={label}
       aria-busy={pending || refreshing} disabled={pending || refreshing} onClick={() => void refresh()}>{label}</button>
-    <span aria-hidden="true" className="pull-indicator"><Icon name="refresh" size={19} /></span>
+    <span aria-hidden="true" className="pull-indicator"><Icon name="refresh" size={17} /></span>
     <span className="sr-only" role="status">{pending && '正在' + label}</span>
   </div>;
 }
@@ -29,23 +29,20 @@ export function beginRefreshPull(viewport: HTMLElement) {
   const button = viewport.querySelector<HTMLButtonElement>('button[data-pull-refresh]:enabled');
   const indicator = button?.parentElement?.querySelector('.pull-indicator');
   if (!button || !(indicator instanceof HTMLElement)) return;
-  const threshold = 84;
+  const reveal = 48, threshold = 84;
   let ready = false;
   return {
-    move(distance: number, reduced: boolean) {
+    move(distance: number) {
       ready = distance >= threshold;
       indicator.dataset.pull = ready ? 'ready' : 'dragging';
-      const progress = Math.min(distance / threshold, 1);
-      indicator.style.opacity = String(Math.min(progress * 1.7, 1));
-      if (!reduced) {
-        const y = 42 * progress + Math.min(12, Math.max(0, distance - threshold) / 6);
-        indicator.style.transform = `translate(-50%, ${y - 42}px) rotate(${(progress - 1) * 225}deg)`;
-      }
+      const progress = Math.min(1, Math.max(0, (distance - reveal) / (threshold - reveal)));
+      indicator.style.opacity = String(progress);
+      indicator.style.setProperty('--pull-angle', `${(progress - 1) * 135}deg`);
     },
     finish(released: boolean) {
       delete indicator.dataset.pull;
       indicator.style.removeProperty('opacity');
-      indicator.style.removeProperty('transform');
+      indicator.style.removeProperty('--pull-angle');
       if (released && ready && button.isConnected && !button.disabled && viewport.contains(button)) button.click();
     },
   };
