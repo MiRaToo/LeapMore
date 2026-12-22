@@ -6,6 +6,7 @@ import { chargeCostTotals, chargeWindowStart } from '../../data/tariff';
 import { combineCharges } from '../../data/combinedRecords';
 import { chargeEnergy } from '../../data/recordEnergy';
 import { StatIcon } from './PeriodMetric';
+import { TariffButton } from './TariffSheet';
 import { Seg } from '../../ui/components';
 import { useModelContext } from '../context';
 import { useDailyPlot } from './useDailyPlot';
@@ -110,5 +111,6 @@ export function ExpenseCard({ active }: { active: boolean }) {
       <span className="tiny muted">交流 {costText(selected.ac)} · 直流 {costText(selected.dc)}</span>
     </div>}
     {(partial || totals.count < recordCount) && <p className="tiny muted">{partial ? '部分 HA 历史暂不可用。' : ''}合计仅含有实付或估算金额的记录。</p>}
+    <div className="expense-tariff"><span>按充电记录计算，实付优先</span>{active && <TariffButton />}</div>
   </section>;
 }

@@ -262,13 +262,25 @@ function EnergyPage({ active }: { active: boolean }) {
   const officialMileage = new Map([...(showMap ? earlierMileage.data ?? [] : []), ...(summary.data?.daily ?? [])]
     .map(row => [row.day, row.km]));
   const cloudDays = new Map(useCloud ? [...(previousMonth ? monthlyCloud.data ?? [] : []), ...(cloud.data ?? [])].map(row => [row.day, row]) : []);
+  const syncedSource = m.recordsViaBackend ? '后端统计' : 'HA 统计';
+  const fallbackSource = m.simulated ? '演示数据' : 'HA 采样';
   const end = Date.parse(today);
-  const rows: EnergyDay[] = Array.from({ length: dayCount }, (_, i) => {
+  const rows = Array.from({ length: dayCount }, (_, i) => {
     const day = new Date(end - (dayCount - 1 - i) * 86_400_000).toISOString().slice(0, 10);
     const cloudRow = cloudDays.get(day), ha = haDays.get(day), local = fallback.get(day), trip = tripTotals.byDay.get(day);
-    const km = cloudRow?.km ?? officialMileage.get(day) ?? ha?.km ?? local?.km ?? trip?.km ?? null;
+    const official = cloudRow?.km ?? officialMileage.get(day);
+    const [km, kmSource] = official != null ? [official, '车辆统计'] :
+      ha?.km != null ? [ha.km, syncedSource] :
+      local?.km != null ? [local.km, fallbackSource] :
+      trip?.km != null ? [trip.km, '已记录行程'] : [null, undefined];
     const kwh = m.live ? dailyReading(cloudRow, ha, local, trip, km) : ha?.kwh ?? local?.kwh ?? trip?.kwh ?? null;
-    return { day, km, kwh, efficiency: km !== null && km > 0 && kwh !== null ? 100 * kwh / km : null };
+    // dailyReading skips HA trip estimates and rejects incomplete trip totals in live mode.
+    const kwhSource = kwh == null ? undefined :
+      m.live && cloudRow?.kwh != null ? '车辆统计' :
+      ha?.kwh != null && !ha.estimatedFromTrips ? syncedSource :
+      !m.live && ha?.kwh != null ? 'HA 行程估算' :
+      local?.kwh != null ? fallbackSource : '已记录行程';
+    return { day, km, kmSource, kwh, kwhSource, efficiency: km !== null && km > 0 && kwh !== null ? 100 * kwh / km : null };
   });
   const periodRows = { day: rows.slice(-1), week: rows.slice(-energyWindow('week', today).days), month: rows.slice(-Number(today.slice(-2))) };
   // A partial trip sum can differ substantially from the first cloud/HA reading.
@@ -351,7 +363,10 @@ function EnergyPage({ active }: { active: boolean }) {
       const km = info.metric === 'km', month = info.period === 'month';
       const officialTotal = month ? (km ? summary.data?.monthKm : monthKwh) : null;
       const loading = officialTotal == null && (km ? mileageLoading(days) : dailyLoading || (month && monthSplit.isLoading));
-      return <PeriodMetric label={info.label} icon={info.icon} metric={info.metric} period={info.period}
+      const sources = new Set(days.map(row => km ? row.kmSource : row.kwhSource).filter(Boolean));
+      const source = officialTotal != null ? '车辆统计' :
+        sources.size > 1 ? '多来源汇总' : sources.values().next().value;
+      return <PeriodMetric label={info.label} icon={info.icon} metric={info.metric} period={info.period} source={source}
         wide={info.size === 'wide'} loading={loading} rows={days} hours={tripTotals.hours} officialTotal={officialTotal} />;
     }
     if (key === 'composition') return <EnergyCompositionCard active={active} today={today} haDays={history.data?.daily}
@@ -379,6 +394,8 @@ function EnergyPage({ active }: { active: boolean }) {
         pending={m.tripsLoading || waitingForCharges} />;
     }
     if (key === 'efficiency') return <MetricCard icon={fuel ? 'fuel' : 'bolt'} label={labelFor(key)} pending={fuel ? fuelAverage.isLoading : dailyLoading}
+      note={fuel ? averageFuel == null ? '暂无数据' : m.simulated ? '演示数据' : m.mode === 'ha' ? 'HA 统计' : '车辆统计' :
+        dailyLoading ? undefined : eff == null ? '暂无数据' : paired.length + ' 天有数据'}
       reading={value(fuel ? averageFuel : eff, 1)} unit={fuel ? 'L/100km' : 'kWh/100km'}>
       {!fuel && !dailyLoading && <MiniPlot line points={periodRows.week.map(row => row.efficiency)} label="本周百公里能耗" />}
     </MetricCard>;

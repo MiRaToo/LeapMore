@@ -9,7 +9,7 @@ export const energyCards = {
   dayKwh: { label: '今日能耗', icon: 'bolt', size: 'small', period: 'day', metric: 'kwh' },
   weekKm: { label: '本周行驶', icon: 'route', size: 'small', period: 'week', metric: 'km' },
   weekRangeAchievement: { label: '本周续航达成率', icon: 'batterybar', size: 'small' },
-  efficiency: { label: '平均能耗', icon: 'bolt', size: 'small' },
+  efficiency: { label: '本周电耗', icon: 'bolt', size: 'small' },
   monthKmSmall: { label: '本月里程', icon: 'route', size: 'small', period: 'month', metric: 'km' },
   monthKwh: { label: '本月能耗', icon: 'bolt', size: 'small', period: 'month', metric: 'kwh' },
   sinceChargeKm: { label: '上次充电后里程', icon: 'route', size: 'small' },

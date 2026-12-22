@@ -62,9 +62,9 @@ export function MiniPlot({ points, slots = points.length, line = false, label }:
   </svg>;
 }
 
-export function PeriodMetric({ label, icon, period, metric, wide, loading, rows, hours, officialTotal }: {
+export function PeriodMetric({ label, icon, period, metric, wide, loading, rows, hours, officialTotal, source }: {
   label: string; icon: IconName; period: EnergyPeriod; metric: Metric; wide: boolean; loading: boolean;
-  rows: EnergyDay[]; hours: Readings[]; officialTotal?: number | null;
+  rows: EnergyDay[]; hours: Readings[]; officialTotal?: number | null; source?: string;
 }) {
   const known = rows.flatMap(row => row[metric] === null ? [] : [row[metric]]);
   const total = officialTotal ?? (known.length ? known.reduce((sum, n) => sum + n, 0) : null);
@@ -77,16 +77,19 @@ export function PeriodMetric({ label, icon, period, metric, wide, loading, rows,
   const slots = hourly ? 24 : period === 'week' ? 7 : rows.length;
   const chartLabel = hourly ? '按出发小时' : period === 'week' ? '本周逐日' : '本月逐日';
   const plot = <MiniPlot points={points} slots={slots} label={chartLabel + (metric === 'km' ? '里程' : '能耗')} />;
-  if (!wide) return <MetricCard icon={icon} label={label} reading={statNumber(total)} pending={loading} unit={unit} note={loading ? undefined : note}>
+  if (!wide) return <MetricCard icon={icon} label={label} reading={statNumber(total)} pending={loading} unit={unit}
+    note={loading ? undefined : total === null ? '暂无数据' : source}>
     {!loading && !note && plot}
+    {!loading && note && <span>{note}</span>}
   </MetricCard>;
   const average = total !== null && !hourly ? '日均 ' + value(total / rows.length, 1) + ' ' + unit : undefined;
+  const caption = [source, note ?? average].filter(Boolean).join(' · ');
   return <div className={'card period-metric metric-' + metric}>
     <div className="period-reading"><span className="k"><StatIcon icon={icon} />{label}</span>
       <strong className="num" data-length={statNumber(total).length > 7 ? 'long' : 'short'}>
         <MotionValue text={statNumber(total)} pending={loading} /><small className="energy-unit"> {unit}</small>
       </strong>
-      <small>{loading ? '正在读取…' : note ?? average ?? (hourly ? '已记录行程' : '暂无数据')}</small>
+      <small>{loading ? '正在读取…' : caption || (total === null ? '暂无数据' : '已记录行程')}</small>
     </div>
     {!loading && (hasPoints ? <div className="period-plot">
       <small>{chartLabel}</small>{plot}
