@@ -1,4 +1,5 @@
 import { browser, wait } from './cdp.mjs';
+import { phoneSwitch, sourceIs } from './record-sources.mjs';
 import assert from 'node:assert/strict';
 
 const app = process.env.LEAPMORE_DEMO_ORIGIN ?? 'http://127.0.0.1:5175/';
@@ -229,8 +230,9 @@ try {
   assert.equal(await b.run(`getComputedStyle(document.querySelector('input[aria-label="车辆昵称"]')).userSelect`), 'text');
   await b.run('document.activeElement.blur()');
   await route('/records-source');
-  assert.equal(await b.run("document.querySelector('.source-opt.on b')?.textContent"), '关闭记录');
-  await b.click('.source-opt:first-of-type');
+  assert.ok(await b.run(sourceIs(false, false)), 'A new phone login starts with both sources off');
+  await b.click(phoneSwitch);
+  await until(sourceIs(true, false));
   await route('/energy');
   for (let i = 0; i < 50 && !await b.run('!!document.querySelector("[data-energy-card]")'); i++) await wait(100);
   assert.deepEqual(await b.run('[...document.querySelectorAll("[data-energy-card]")].map(card => card.dataset.energyCard)'),
@@ -713,13 +715,15 @@ try {
   await swipe({ x:175, y:265 }, { x:175, y:180 }, homeNotPulling);
   await b.send('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});
   await route('/records-source');
-  const defaultOption = () => b.run(`[...document.querySelectorAll('.source-opt')].filter(b => b.querySelector('.pill')?.textContent === '默认')
-    .map(b => [b.querySelector('b').textContent, b.getAttribute('aria-pressed')])`);
-  assert.deepEqual(await defaultOption(), [['关闭记录', 'false']]);
-  await b.run(`[...document.querySelectorAll('.source-opt')].find(b => b.querySelector('b').textContent === 'App 后台记录').click()`);
+  assert.ok(await b.run(sourceIs(true, false)));
+  assert.equal(await b.run("document.querySelectorAll('.records-source .source-opt').length"), 0);
+  await b.click(phoneSwitch);
+  await until(sourceIs(false, false));
+  await b.click(phoneSwitch);
+  await until(sourceIs(true, false));
   await b.reload();
-  assert.deepEqual(await defaultOption(), [['关闭记录', 'false']]);
-  assert.equal(await b.run("document.querySelector('.source-opt[aria-pressed=true] b').textContent"), 'App 后台记录');
+  await until(sourceIs(true, false));
+  assert.equal(await b.run("JSON.parse(localStorage.getItem('leapmore.source'))"), 'phone');
   assert.deepEqual(b.errors, []);
   await b.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 420, deviceScaleFactor: 1, mobile: true });
   await route('/records?tab=charges');

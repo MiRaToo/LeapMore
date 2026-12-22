@@ -3,11 +3,13 @@ import { useLayoutEffect, useRef, useState } from 'react';
 import { Sheet } from '../../ui/components';
 import { useModelContext } from '../context';
 import { Icon } from '../../ui/Icon';
+import { imageSource } from '../../data/backend/protocol';
 import garage from './garage.svg';
 
 export function ParkingPhoto({ close }: { close: () => void }) {
   const m = useModelContext();
-  const allowed = m.canSee('location');
+  const mediaDenied = m.mode === 'backend' && m.vehicle?.backendAccess?.media === false;
+  const allowed = !mediaDenied && m.canSee('location');
   const photo = useQuery({
     queryKey: ['cloud', 'parking-photo', m.profileScope, m.vehicleId],
     queryFn: () => m.client!.getParkingPhoto(m.vehicleId),
@@ -17,7 +19,8 @@ export function ParkingPhoto({ close }: { close: () => void }) {
   const [failed, setFailed] = useState('');
   const [zoom, setZoom] = useState(false);
   const view = useRef<HTMLDivElement>(null);
-  const remote = photo.data?.url?.startsWith('https://') ? photo.data.url : '';
+  const url = photo.data?.url;
+  const remote = (m.backendClient ? imageSource(url) : url?.startsWith('https://')) ? url : '';
   const source = allowed ? remote || (m.simulated ? garage : '') : '';
   const visible = source && failed !== source;
   const title = m.simulated ? 'B1 层 · C 区 036 号' : m.name;
@@ -45,7 +48,7 @@ export function ParkingPhoto({ close }: { close: () => void }) {
       <div className="parking-heading"><h3>{title}</h3>
         <button type="button" className="iconbtn" aria-label={zoomLabel} onClick={() => setZoom(!zoom)}><Icon name={zoom ? 'minus' : 'plus'} size={21} /></button></div>
       {m.simulated && <p className="parking-description">世纪公园 · 模拟停车场景</p>}
-    </> : <p className="confirm-desc" role="status">{!allowed ? '车辆定位未授权。' : photo.isFetching ? '正在读取驻车照片…'
+    </> : <p className="confirm-desc" role="status">{mediaDenied ? '后端未授权车图和媒体。' : !allowed ? '车辆定位未授权。' : photo.isFetching ? '正在读取驻车照片…'
       : failed || photo.isError ? '驻车照片暂时无法加载。' : '当前数据源暂无驻车照片。'}</p>}
   </Sheet>;
 }

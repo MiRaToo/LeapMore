@@ -19,7 +19,7 @@ function subscribe(notify: () => void) {
 export function useLiveSentry() {
   const m = useModelContext();
   // Require a new opt-in. Old always-sentry flags predate the current owner check.
-  const key = m.mode === 'cloud' && m.client && m.canSee('control') && m.operationScope && !sentryAccessIssue(m.vehicle)
+  const key = m.live && m.client && m.canSee('control') && m.operationScope && !sentryAccessIssue(m.vehicle)
     ? 'keep-sentry.v2:' + m.operationScope : '';
   const enabled = useSyncExternalStore(subscribe, () => !!key && readSetting<boolean>(key, false) === true);
   function save(value: boolean) {

@@ -29,6 +29,7 @@ final class DirectQuickControl {
     private final Context context;
     private final String action, widgetSlot;
     private final String targetId, vehicleKey, approval;
+    private final QuickAccess access;
     private String enteredPin;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final long deadline = SystemClock.elapsedRealtime() + 30000;
@@ -39,7 +40,7 @@ final class DirectQuickControl {
     private final BiConsumer<String, String> result;
 
     private DirectQuickControl(Context context, String action, String widgetSlot, String targetId, String vehicleKey, String approval, String pin,
-                               BiConsumer<String, String> result) {
+                               BiConsumer<String, String> result, QuickAccess access) {
         this.context = context.getApplicationContext();
         this.action = action;
         this.widgetSlot = widgetSlot;
@@ -48,6 +49,7 @@ final class DirectQuickControl {
         this.approval = approval;
         this.enteredPin = pin;
         this.result = result;
+        this.access = access;
     }
 
     static void run(Context context, VehicleTile.Action action, String id, String approval, String pin, Consumer<String> notify) {
@@ -61,10 +63,10 @@ final class DirectQuickControl {
     private static void run(Context context, String action, String slot, String id, String approval, String pin,
                             BiConsumer<String, String> notify) {
         try {
-            JSONArray key = new JSONArray(id);
-            String vehicle = new JSONArray().put(key.getString(0)).put(key.getString(2)).toString();
+            QuickAccess access = new QuickAccess(id, slot != null, "prepare".equals(action) || "prepare-2".equals(action));
+            String vehicle = new JSONArray().put(access.account).put(access.vin).toString();
             if (!vehiclesInFlight.add(vehicle)) { notify.accept("该车正在执行操作", ""); return; }
-            new DirectQuickControl(context, action, slot, id, vehicle, approval, pin, notify).start();
+            new DirectQuickControl(context, action, slot, id, vehicle, approval, pin, notify, access).start();
         } catch (Exception ignored) { notify.accept("绑定的车辆无效", ""); }
     }
 
@@ -88,7 +90,8 @@ final class DirectQuickControl {
             runtime.getSettings().setAllowFileAccess(false);
             runtime.getSettings().setAllowContentAccess(false);
             runtime.getSettings().setBlockNetworkLoads(true);
-            runtime.addJavascriptInterface(new Host(), "QuickHost");
+            Host host = access.paired ? new PairedHost() : access.cloud ? new CloudHost() : new Host();
+            runtime.addJavascriptInterface(host, "QuickHost");
             runtime.setWebViewClient(new WebViewClient() {
                 @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) { return true; }
                 @Override public void onPageFinished(WebView view, String url) {
@@ -112,27 +115,64 @@ final class DirectQuickControl {
         } catch (Exception ignored) { return null; }
     }
 
-    public final class Host {
-        @JavascriptInterface public String enteredPin() { return current() == null ? "" : enteredPin; }
+    private String direct() {
+        if (!access.cloud || current() == null) return null;
+        try {
+            synchronized (LeapVaultPlugin.class) {
+                if (context.getSharedPreferences("leapmore.vault", Context.MODE_PRIVATE).contains("leapmore-backend")) return null;
+                String raw = LeapVaultPlugin.stored(context, "leapmotor-session");
+                return access.cloudDevice(raw) != null ? raw : null;
+            }
+        } catch (Exception ignored) { return null; }
+    }
+
+    private boolean activeTarget() {
+        return access.paired ? current() != null && BackendTransport.controlAllowed(context, access.account, access.vehicle, access.vin)
+            : direct() != null;
+    }
+
+    public class Host {
         @JavascriptInterface public String input() { JSONObject entry = current(); return entry == null ? "" : entry.toString(); }
+        @JavascriptInterface public void finish(String message, String effect) { main.post(() -> complete(message, effect)); }
+    }
+
+    public class VehicleHost extends Host {
+        @JavascriptInterface public String enteredPin() {
+            return widgetSlot == null && approval.startsWith("pin:") && activeTarget() ? enteredPin : "";
+        }
         @JavascriptInterface public String vault(String key) {
-            String pattern = widgetSlot == null ? "shortcut-control:pin:[0-9a-f]{64}" : "widget-control:pin:[0-9a-f]{64}";
-            if (current() == null || !("leapmotor-session".equals(key) || key.matches(pattern) || key.matches("state-identity:[0-9a-f]{64}"))) return null;
+            if (!access.permits(key)) return null;
+            if ("leapmotor-session".equals(key)) return direct();
+            if (!activeTarget()) return null;
             try { return LeapVaultPlugin.stored(context, key); } catch (Exception ignored) { return null; }
         }
+    }
+
+    public final class PairedHost extends VehicleHost {
+        @JavascriptInterface public String backend(String raw) {
+            return !access.paired || current() == null ? "" : BackendTransport.quick(context, targetId, raw, deadline);
+        }
+    }
+
+    public final class CloudHost extends VehicleHost {
         @JavascriptInterface public String credentials(String account,String device) {
-            if (current()==null) return "";
-            try { return RecorderCloud.session(context,account,device,"",false,"").toString(); }
+            if (!access.cloud || !access.account.equals(account) || device == null || !device.equals(access.cloudDevice(direct()))) return "binding";
+            try {
+                String reply = RecorderCloud.session(context,account,device,"",false,"").toString();
+                return device.equals(access.cloudDevice(reply)) && device.equals(access.cloudDevice(direct())) ? reply : "binding";
+            }
             catch (RecorderCloud.Failure e) { return e.kind; }
             catch (Exception e) { return ""; }
         }
         @JavascriptInterface public boolean session(String previous, String next) {
-            return current() != null && LeapVaultPlugin.replaceSession(context, previous, next);
+            synchronized (LeapVaultPlugin.class) {
+                return access.acceptsUpdate(previous, next) && previous.equals(direct()) && LeapVaultPlugin.replaceSession(context, previous, next);
+            }
         }
         @JavascriptInterface public String http(String raw) {
             HttpsURLConnection connection = null;
             try {
-                if (current() == null) return "";
+                if (direct() == null) return "";
                 JSONObject request = new JSONObject(raw);
                 URL url = new URL(request.getString("url"));
                 String host = url.getHost().toLowerCase(Locale.ROOT);
@@ -161,7 +201,6 @@ final class DirectQuickControl {
             } catch (Exception ignored) { return ""; }
             finally { if (connection != null) connection.disconnect(); }
         }
-        @JavascriptInterface public void finish(String message, String effect) { main.post(() -> complete(message, effect)); }
     }
 
     private void complete(String message, String effect) {

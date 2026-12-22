@@ -28,8 +28,17 @@ export interface HAConfig {
   auto: boolean;
   auth: 'oauth' | 'manual';
   localScope?: string;
+  /** In-memory record source. Never put a device token in preferences. */
+  backendVehicle?: string;
+  recordKey?: string;
+  backendScope?: string;
+  hideLocation?: boolean;
+  /** Only attached to a live backend config. Never copied to saved HA settings. */
+  checkHistoryAccess?: () => void;
+  denyHistoryAccess?: (code: import('./historyAccess.ts').HistoryDenial) => void;
 }
 export interface Token {
+  origin?: string;
   access: string;
   refresh?: string;
   expiresAt?: number;

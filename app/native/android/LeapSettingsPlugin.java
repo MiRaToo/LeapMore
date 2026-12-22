@@ -39,6 +39,8 @@ import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -232,6 +234,32 @@ public class LeapSettingsPlugin extends Plugin {
         } catch (RuntimeException failed) { call.reject("系统未能切换应用图标"); }
     }
 
+    private static final String LEAPMOTOR_APP = "com.dahua.leapmotor";
+
+    // Rebuild a plain launcher intent. Do not forward any URL, options, extras,
+    // vehicle identity, credentials or commands from the WebView or resolver.
+    static Intent officialAppIntent(Intent resolved) {
+        ComponentName component = resolved == null ? null : resolved.getComponent();
+        if (component == null || !LEAPMOTOR_APP.equals(component.getPackageName())) return null;
+        return Intent.makeMainActivity(component).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+    }
+
+    @PluginMethod
+    public void openLeapmotorApp(PluginCall call) {
+        getActivity().runOnUiThread(() -> {
+            try {
+                PackageManager manager = getContext().getPackageManager();
+                Intent launcher = officialAppIntent(manager.getLaunchIntentForPackage(LEAPMOTOR_APP));
+                if (launcher != null) {
+                    getActivity().startActivity(launcher);
+                    call.resolve();
+                    return;
+                }
+            } catch (RuntimeException ignored) { /* Unavailable or blocked by the device. */ }
+            call.reject("无法打开零跑 App");
+        });
+    }
+
     @PluginMethod
     public void openAmap(PluginCall call) {
         Uri app = Uri.parse(call.getString("app", ""));
@@ -299,22 +327,69 @@ public class LeapSettingsPlugin extends Plugin {
     public void saveTripFile(PluginCall call) {
         try {
             File source = tripFile(call);
-            chooseDocument(call, call.getString("name"), source.getName().endsWith(".png") ? "image/png" : "text/csv");
+            String mime = source.getName().endsWith(".png") ? "image/png" :
+                    source.getName().endsWith(".txt") ? "text/plain" : "text/csv";
+            chooseDocument(call, call.getString("name"), mime);
         } catch (IOException | SecurityException invalid) {
             call.reject("行程文件无效或已过期");
         }
     }
 
+    @PluginMethod
+    public void saveModelFile(PluginCall call) {
+        try {
+            File model = modelFile(call);
+            String mime = model.getName().endsWith(".zip") ? "application/zip" :
+                    model.getName().endsWith(".glb") ? "model/gltf-binary" : "application/octet-stream";
+            chooseDocument(call, call.getString("name"), mime);
+        } catch (IOException | SecurityException invalid) {
+            call.reject("模型文件无效或已过期");
+        }
+    }
+
     // Resolve only an app-private cache entry, never a caller-provided path.
-    private File tripFile(PluginCall call) throws IOException {
-        String name = call.getString("name", "");
+    private File cachedFile(PluginCall call, String name, int bytes) throws IOException {
         String token = call.getString("token", "");
-        int bytes = call.getInt("bytes", 0);
-        if (!name.matches("leapmore-track-[0-9]{8}-[0-9]{6}\\.(?:csv|png)") ||
-                !token.matches("[0-9a-f]{32}") || bytes <= 0) throw new IOException();
+        if (!token.matches("[0-9a-f]{32}") || bytes <= 0) throw new IOException();
         File cache = getContext().getCacheDir().getCanonicalFile();
         File file = new File(cache, "leapmore-export-" + token + name.substring(name.length() - 4));
         if (!file.equals(file.getCanonicalFile()) || !file.isFile() || file.length() != bytes) throw new IOException();
+        return file;
+    }
+
+    private File modelFile(PluginCall call) throws IOException {
+        String name = call.getString("name", "");
+        int bytes = call.getInt("bytes", 0);
+        boolean glb = name.endsWith(".glb");
+        boolean zip = name.endsWith(".zip");
+        if (!name.matches("leapmore-model-[0-9]{8}-[0-9]{6}\\.(?:fbx|glb|zip)") ||
+                bytes < (zip ? 30 : glb ? 24 : 28) || bytes > (zip ? 65 : 32) * 1024 * 1024) throw new IOException();
+        File file = cachedFile(call, name, bytes);
+        byte[] header = new byte[23];
+        try (DataInputStream input = new DataInputStream(new FileInputStream(file))) {
+            input.readFully(header);
+        }
+        ByteBuffer view = ByteBuffer.wrap(header).order(ByteOrder.LITTLE_ENDIAN);
+        if (zip) {
+            if (view.getInt(0) != 0x04034b50) throw new IOException();
+        } else if (glb) {
+            int jsonLength = view.getInt(12);
+            if (view.getInt(0) != 0x46546c67 || view.getInt(4) != 2 || view.getInt(8) != bytes ||
+                    bytes % 4 != 0 || view.getInt(16) != 0x4e4f534a || jsonLength <= 0 ||
+                    jsonLength % 4 != 0 || jsonLength > bytes - 20) throw new IOException();
+        } else if (!Arrays.equals(header, "Kaydara FBX Binary  \000\032\000".getBytes(StandardCharsets.US_ASCII))) {
+            throw new IOException();
+        }
+        return file;
+    }
+
+    private File tripFile(PluginCall call) throws IOException {
+        String name = call.getString("name", "");
+        int bytes = call.getInt("bytes", 0);
+        if (!name.matches("leapmore-(?:track-[0-9]{8}-[0-9]{6}\\.(?:csv|png)|archive-[0-9]{8}-[0-9]{6}\\.txt)")) {
+            throw new IOException();
+        }
+        File file = cachedFile(call, name, bytes);
         if (name.endsWith(".png")) {
             byte[] header = new byte[16];
             try (DataInputStream input = new DataInputStream(new FileInputStream(file))) {
@@ -362,21 +437,29 @@ public class LeapSettingsPlugin extends Plugin {
     }
 
     private void writeDocumentContents(PluginCall call, Uri target) {
-        File track;
+        boolean model = "saveModelFile".equals(call.getMethodName());
+        File source;
         try {
-            track = "saveTripFile".equals(call.getMethodName()) ? tripFile(call) : null;
+            // The process may have been suspended while the system picker was open.
+            source = model ? modelFile(call) : "saveTripFile".equals(call.getMethodName()) ? tripFile(call) : null;
         } catch (IOException | SecurityException invalid) {
-            call.reject("行程文件无效或已过期");
+            call.reject(model ? "模型文件无效或已过期" : "行程文件无效或已过期");
             return;
         }
         try (OutputStream output = getContext().getContentResolver().openOutputStream(target, "wt")) {
             if (output == null) throw new IllegalStateException("Missing output stream");
-            if (track != null || "saveRewardImage".equals(call.getMethodName())) {
-                try (InputStream input = track != null ? new FileInputStream(track) :
+            if (source != null || "saveRewardImage".equals(call.getMethodName())) {
+                try (InputStream input = source != null ? new FileInputStream(source) :
                         getContext().getAssets().open("public/assets/wechat-reward-qr.png")) {
                     byte[] buffer = new byte[32768];
+                    long remaining = source == null ? Long.MAX_VALUE : call.getInt("bytes", 0);
                     int count;
-                    while ((count = input.read(buffer)) != -1) output.write(buffer, 0, count);
+                    while ((count = input.read(buffer)) != -1) {
+                        remaining -= count;
+                        if (remaining < 0) throw new IOException();
+                        output.write(buffer, 0, count);
+                    }
+                    if (source != null && remaining != 0) throw new IOException();
                 }
             } else {
                 output.write(call.getString("text", "").getBytes(StandardCharsets.UTF_8));

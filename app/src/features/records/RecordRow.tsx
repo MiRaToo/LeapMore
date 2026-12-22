@@ -30,7 +30,7 @@ export function RecordRow({ row, view, mapStyle, places, onDelete, onExport }: {
   row: Trip | Charge; view: RecordView; mapStyle: MapStyle; onDelete?: () => void;
   places?: readonly [string, string]; onExport?: () => void;
 }) {
-  const { simulated, canSee, chargeFees, tariff, source } = useModelContext();
+  const { simulated, canSee, chargeFees, tariff, source, recordsViaBackend } = useModelContext();
   const trip = 'distanceKm' in row;
   const previewTrips = useMemo(() => trip ? [row] : [], [trip, row]);
   const card = view === 'cards';
@@ -64,7 +64,7 @@ export function RecordRow({ row, view, mapStyle, places, onDelete, onExport }: {
       <small className="record-caption">
         {simple || card ? summary : trip ? place || info : <>{place || info} · {duration}</>}{status}
         {(!simulated || source === 'hybrid') && row.source &&
-          <span className="record-source"> · {row.source === 'ha' ? 'HA' : row.source === 'live' ? '零跑云' : '手机'}</span>}
+          <span className="record-source"> · {row.source === 'replay' ? '已迁入' : row.source === 'ha' ? recordsViaBackend ? '后端' : 'HA' : row.source === 'live' ? '零跑云' : '手机'}</span>}
       </small>
       {!card && station}
     </span>

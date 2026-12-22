@@ -3,6 +3,32 @@ import { CloudSessionExpired, LiveVehicleClient, renewVehicleCredentials, vehicl
 import type { LiveVehicles } from '../../src/data/cloud/LiveClient';
 import { CloudRateLimited, VehiclePolling } from '../../src/data/cloud/polling';
 import { cloudFrame, RepeatedReportParking } from '../../src/data/cloud/records';
+import type { CarState } from '../../src/data/types';
+import { backendRecordingState } from '../../src/data/backend/protocol';
+
+type PairedState = CarState & { mileageAllowed?: boolean; locationAllowed?: boolean; controlAllowed?: boolean };
+
+// The native host verifies the pairing and fetches state. This converter has no vault or HTTP bridge.
+export function backendTripSampler(id: string, startedAt = Date.now()) {
+  const polling = new VehiclePolling();
+  const parking = new RepeatedReportParking();
+  return (state: PairedState, location: boolean) => {
+    if (!id || state?.vehicleId !== id) return { interrupt: '车辆信息不匹配' };
+    if (state.mileageAllowed !== true) return { interrupt: '车辆行程授权已变更' };
+    const mayLocate = location === true && state.locationAllowed === true;
+    const granted = { ...state, mileageAllowed: true, locationAllowed: mayLocate, controlAllowed: state.controlAllowed === true };
+    let report: CarState;
+    try { report = backendRecordingState(granted, id, mayLocate); }
+    catch { return { delay: 30_000, note: '等待后端返回有效车况' }; }
+    const now = Date.now();
+    const eligible = report.freshness === 'fresh' && Number.isSafeInteger(report.reportedAt ?? report.recordingFallbackAt);
+    if (eligible) polling.observe(report, now);
+    const delay = polling.delay(now);
+    const frame = eligible && cloudFrame(report, mayLocate, now, delay);
+    const sample = frame && frame.at >= startedAt - 1000 ? parking.observe(frame, now) ?? frame : null;
+    return { report, frame: sample, delay };
+  };
+}
 
 // The sampler can replace only its bound session and never receives an operation password.
 export function tripSampler(credentials: string, account: string, id: string, vin: string) {

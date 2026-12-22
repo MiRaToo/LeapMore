@@ -6,6 +6,7 @@ import java.util.HashSet;
 import java.util.Locale;
 import java.util.Set;
 import java.util.TimeZone;
+import org.json.JSONArray;
 import org.json.JSONObject;
 
 /** Retain only telemetry understood by the app. Never journal an entire cloud response. */
@@ -19,16 +20,95 @@ final class RecordingSample {
     private static Set<String> keys(String text) {
         return new HashSet<>(Arrays.asList(text.split(" ")));
     }
-    final JSONObject payload, signal;
+    final JSONObject payload, signal, state;
     final long at;
     final boolean t03, named;
     private RecordingSample(JSONObject data, JSONObject raw, long at, boolean t03, boolean named)
         throws Exception {
         this.payload = RecorderCloud.json("data", data);
         this.signal = raw;
+        this.state = null;
         this.at = at;
         this.t03 = t03;
         this.named = named;
+    }
+    private RecordingSample(JSONObject state, long at) {
+        this.state = state;
+        payload = new JSONObject();
+        signal = new JSONObject();
+        this.at = at;
+        t03 = named = false;
+    }
+    private static boolean validNumber(Object value) {
+        return value instanceof Number && Double.isFinite(((Number) value).doubleValue());
+    }
+    private static boolean validTime(Object value) {
+        return validNumber(value) && ((Number) value).longValue() == ((Number) value).doubleValue()
+            && ((Number) value).longValue() > 0 && ((Number) value).longValue() <= 9_007_199_254_740_991L;
+    }
+    private static void validateTripState(JSONObject state) throws Exception {
+        if (!state.optString("charging").matches("unknown|charging|done|plugged|unplugged")
+            || !state.optString("freshness").matches("unknown|fresh|stale|offline")
+            || !validTime(state.opt("updatedAt")) && !("unknown".equals(state.opt("freshness"))
+                && validNumber(state.opt("updatedAt")) && state.getDouble("updatedAt") == 0))
+            throw new RecorderCloud.Failure("response");
+        for (String key : new String[] {"reportedAt", "recordingFallbackAt"})
+            if (!state.isNull(key) && !validTime(state.opt(key))) throw new RecorderCloud.Failure("response");
+        for (String key : new String[] {"soc", "rangeKm", "odometer", "gear", "speedKmh",
+            "chargingPowerKw", "batteryMinTempC", "latitude", "longitude"})
+            if (!state.isNull(key) && !validNumber(state.opt(key))) throw new RecorderCloud.Failure("response");
+        for (String key : new String[] {"isDriving", "parked"})
+            if (!state.isNull(key) && !(state.opt(key) instanceof Boolean)) throw new RecorderCloud.Failure("response");
+        if (Math.abs(state.optDouble("latitude", 0)) > 90 || Math.abs(state.optDouble("longitude", 0)) > 180)
+            throw new RecorderCloud.Failure("response");
+        if (!state.isNull("chargeType") && !state.optString("chargeType").matches("ac|dc")) state.remove("chargeType");
+        JSONObject ranges = state.optJSONObject("rangeReadings");
+        state.remove("rangeReadings");
+        if (ranges != null) {
+            JSONObject safe = new JSONObject();
+            for (String key : new String[] {"ev", "live", "total", "combined", "fuel"})
+                if (validNumber(ranges.opt(key))) safe.put(key, ranges.opt(key));
+            if (ranges.optString("mode").matches("CLTC|WLTC")) safe.put("mode", ranges.getString("mode"));
+            if (ranges.optString("evidence").matches("fuel-range|combined-range")) safe.put("evidence", ranges.getString("evidence"));
+            state.put("rangeReadings", safe);
+        }
+    }
+
+    // BackendTransport already normalized the model-specific signal set. Never invent a vehicle timestamp.
+    static RecordingSample fromBackend(JSONObject report, String vehicle, boolean location, long now) throws Exception {
+        if (!vehicle.equals(report.opt("vehicleId"))) throw new RecorderCloud.Failure("binding");
+        if (!Boolean.TRUE.equals(report.opt("mileageAllowed"))) throw new RecorderCloud.Failure("revoked");
+        JSONObject state = new JSONObject(report.toString());
+        boolean mayLocate = location && Boolean.TRUE.equals(report.opt("locationAllowed"));
+        state.put("controlAllowed", Boolean.TRUE.equals(report.opt("controlAllowed")));
+        if (!mayLocate) hideLocation(state);
+        validateTripState(state);
+        Object stamp = state.isNull("reportedAt") ? state.opt("recordingFallbackAt") : state.opt("reportedAt");
+        long at = 0;
+        if ("fresh".equals(state.opt("freshness")) && stamp instanceof Number) {
+            Number time = (Number) stamp;
+            long value = time.longValue();
+            if (value == time.doubleValue() && value >= 1_000_000_000_000L && value <= now + 60_000)
+                at = value;
+        }
+        return new RecordingSample(state, at);
+    }
+    static void hideLocation(JSONObject state) throws Exception {
+        state.put("locationAllowed", false).put("latitude", JSONObject.NULL).put("longitude", JSONObject.NULL);
+    }
+    JSONObject report(int delay, long received, boolean journal) throws Exception {
+        JSONObject row = RecorderCloud.json("payload", payload, "t03", t03, "received", received, "delay", delay);
+        if (state != null) {
+            // The foreground can display the full sanitized CarState. Persist just the fields cloudFrame consumes.
+            JSONObject saved = journal ? new JSONObject(state, new String[] {
+                "vehicleId", "mileageAllowed", "locationAllowed", "controlAllowed",
+                "updatedAt", "reportedAt", "recordingFallbackAt", "freshness", "charging",
+                "latitude", "longitude", "odometer", "isDriving", "speedKmh", "gear", "parked", "soc",
+                "rangeKm", "rangeReadings", "chargeType", "chargingPowerKw", "batteryMinTempC"
+            }).put("tirePressureKpa", new JSONArray()) : state;
+            row.put("state", saved);
+        }
+        return row;
     }
     private static long timestamp(Object value, boolean t03, long now) {
         if (value == null || value == JSONObject.NULL)
@@ -152,11 +232,33 @@ final class RecordingSample {
         }
     }
     boolean plugged() {
+        if (state != null) {
+            String charge = state.optString("charging");
+            return charge.equals("plugged") || charge.equals("charging") || charge.equals("done");
+        }
         double conn = value("1149", "chargeState");
         return value("47", "") == 1 || value("1197", "dcInputFastCharge") == 1 || conn >= 1 && conn <= 4;
     }
     boolean moving() {
+        if (state != null)
+            return Boolean.TRUE.equals(state.opt("isDriving")) || state.optDouble("speedKmh", 0) > 0;
         double gear = value("1010", "gearStatus");
         return gear == 1 || gear == 3 || value("1319", "speed") > 0;
+    }
+    boolean launchHint() {
+        double gear = state == null ? value("1010", "gearStatus") : state.optDouble("gear", Double.NaN);
+        boolean ready = state == null ? value("1298", "driverDoorLockStatus") == 0 || value("1258", "") == 1
+            : Boolean.FALSE.equals(state.opt("locked")) || Boolean.TRUE.equals(state.opt("ready"));
+        return ready || !Double.isNaN(gear) && gear != 0 && gear != 2;
+    }
+    boolean parked() {
+        if (state != null) return Boolean.TRUE.equals(state.opt("parked"));
+        double gear = value("1010", "gearStatus");
+        return gear == 0 || gear == 2 || value("1319", "speed") == 0;
+    }
+    boolean charging() {
+        if (state != null) return "charging".equals(state.opt("charging"));
+        return value("1149", "chargeState") == 1
+            || plugged() && value("1177", "batteryVoltage") > 0 && Math.abs(value("1178", "batteryCurrent")) > 0;
     }
 }

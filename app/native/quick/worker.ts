@@ -1,4 +1,5 @@
 import 'core-js/web/url';
+import { quickPaired } from './paired';
 import 'core-js/web/url-search-params';
 import { CloudSessionExpired, renewVehicleCredentials, LiveVehicleClient, RemoteDeliveryUnknown, vehicleCredentialsRejected, vehicleRenewalDue } from '../../src/data/cloud/LiveClient';
 import type { LiveVehicles } from '../../src/data/cloud/LiveClient';
@@ -25,6 +26,7 @@ export interface QuickHost {
   enteredPin?(): string;
   vault(key: string): string | null;
   session(previous: string, next: string): boolean | Promise<boolean>;
+  backend?(request: string): string | Promise<string>;
   http(request: string): string | Promise<string>;
   finish(message: string, effect: string): void;
 }
@@ -53,8 +55,11 @@ async function execute(action: string, target: string, approval: string) {
     return value;
   };
   const current = entry();
-  const [profile, vehicleId, vin, presetId] = JSON.parse(target) as string[];
-  if (!vehicleId || !vin || current.definition?.id !== presetId) throw new RemoteCommandError(invalid);
+  const parts = JSON.parse(target) as string[];
+  if (!Array.isArray(parts) || parts.length !== (current.preset ? 4 : 3)
+      || parts.some(part => typeof part !== 'string' || !part.trim())) throw new RemoteCommandError(invalid);
+  const [profile, vehicleId, vin, presetId] = parts;
+  if (current.definition?.id !== presetId || !current.preset && current.definition) throw new RemoteCommandError(invalid);
   const climatePreset = quickClimatePreset(action);
   const windowPosition = action === 'window-close' ? 'closed' : action === 'window-vent' ? 'vent' : null;
   if (!widget && !climatePreset && !windowPosition && !['prepare', 'prepare-2', 'lock-only', 'climate-on', 'climate-off', 'find'].includes(action)) throw new RemoteCommandError(invalid);
@@ -75,10 +80,12 @@ async function execute(action: string, target: string, approval: string) {
     return;
   }
   const read = <T>(key: string): T | null => JSON.parse(QuickHost.vault(key) || 'null');
-  let original = QuickHost.vault('leapmotor-session') || '';
+  const paired = profile.startsWith('backend:');
+  if (!paired && !profile.startsWith('cloud:')) throw new RemoteCommandError(invalid);
+  let original = paired ? '' : QuickHost.vault('leapmotor-session') || '';
   let session = JSON.parse(original || 'null') as LiveVehicles | null;
-  if (!session || profile !== 'cloud:' + session.account.userId) throw new RemoteCommandError('请先登录绑定车辆的账号');
-  const scope = await sha256Hex(JSON.stringify([session.account.userId, vin.toUpperCase()]));
+  if (!paired && (!session || profile !== 'cloud:' + session.account.userId)) throw new RemoteCommandError('请先登录绑定车辆的账号');
+  const scope = await sha256Hex(JSON.stringify([paired ? profile : session!.account.userId, vin.toUpperCase()]));
   function savedPin() {
     const pin = read<unknown>((widget ? 'widget' : 'shortcut') + '-control:pin:' + scope);
     return typeof pin === 'string' && /^\d{4,6}$/.test(pin) ? pin : '';
@@ -88,39 +95,49 @@ async function execute(action: string, target: string, approval: string) {
     if (approval || !saved) throw new RemoteCommandError('请在桌面卡片与快捷方式中开启小组件免密码控车');
   } else if (!await userApproved(saved ? 'confirm' : 'pin')) return;
   const pin = saved || QuickHost.enteredPin?.() || '';
-  if (!/^\d{4,6}$/.test(pin)) throw new RemoteCommandError('请输入 4 至 6 位操作密码');
-  const accountId = session.account.userId, deviceId = session.deviceId;
-  async function save(next: LiveVehicles) {
-    const encoded = JSON.stringify(next);
-    if (await QuickHost.session(original, encoded)) {
-      original = encoded;
-      return next;
-    }
-    original = QuickHost.vault('leapmotor-session') || '';
-    const latest = JSON.parse(original || 'null') as LiveVehicles | null;
-    if (!latest || latest.account.userId !== accountId || latest.deviceId !== deviceId) throw new CloudSessionExpired();
-    return latest;
-  }
-  if (typeof QuickHost.credentials === 'function') {
-    const raw = QuickHost.credentials(accountId, deviceId);
-    if (raw === 'auth' || raw === 'binding') throw new CloudSessionExpired();
-    session = JSON.parse(raw) as LiveVehicles;
-  } else if (vehicleRenewalDue(session.car, 30_000)) {
-    const car = await renewVehicleCredentials(session, async account => {
-      const next = { ...session!, account };
-      session = await save(next);
-      return session === next;
-    });
-    if (car) session = await save({ ...session, car });
-  }
-  const active = session;
-  const client = new LiveVehicleClient(active.car, active.account, active.deviceId, active.vehicles, quickStateIdentity(active.account.userId));
+  if (typeof pin !== 'string' || !/^\d{4,6}$/.test(pin)) throw new RemoteCommandError('请输入 4 至 6 位操作密码');
   const checkSession = () => {
-    const latest = read<LiveVehicles>('leapmotor-session');
-    if (latest?.account.userId !== active.account.userId || latest.deviceId !== active.deviceId ||
-        latest.car.accessToken !== active.car.accessToken) throw new CloudSessionExpired();
+    checkIdentity();
     if (JSON.stringify(entry()) !== JSON.stringify(current) || savedPin() !== saved) throw new RemoteCommandError(invalid);
   };
+  let checkIdentity: () => void = () => {};
+  let client: ReturnType<typeof quickPaired>;
+  if (paired) {
+    client = quickPaired(QuickHost, vehicleId, vin, checkSession);
+  } else {
+    if (!session) throw new CloudSessionExpired();
+    const accountId = session.account.userId, deviceId = session.deviceId;
+    async function save(next: LiveVehicles) {
+      const encoded = JSON.stringify(next);
+      if (await QuickHost.session(original, encoded)) {
+        original = encoded;
+        return next;
+      }
+      original = QuickHost.vault('leapmotor-session') || '';
+      const latest = JSON.parse(original || 'null') as LiveVehicles | null;
+      if (!latest || latest.account.userId !== accountId || latest.deviceId !== deviceId) throw new CloudSessionExpired();
+      return latest;
+    }
+    if (typeof QuickHost.credentials === 'function') {
+      const raw = QuickHost.credentials(accountId, deviceId);
+      if (raw === 'auth' || raw === 'binding') throw new CloudSessionExpired();
+      session = JSON.parse(raw) as LiveVehicles;
+    } else if (vehicleRenewalDue(session.car, 30_000)) {
+      const car = await renewVehicleCredentials(session, async account => {
+        const next = { ...session!, account };
+        session = await save(next);
+        return session === next;
+      });
+      if (car) session = await save({ ...session, car });
+    }
+    const active = session;
+    client = new LiveVehicleClient(active.car, active.account, active.deviceId, active.vehicles, quickStateIdentity(active.account.userId));
+    checkIdentity = () => {
+      const latest = read<LiveVehicles>('leapmotor-session');
+      if (latest?.account.userId !== active.account.userId || latest.deviceId !== active.deviceId ||
+          latest.car.accessToken !== active.car.accessToken) throw new CloudSessionExpired();
+    };
+  }
   const guard = { throwIfAborted: checkSession } as AbortSignal;
   let submitted = false;
   try {
@@ -131,14 +148,18 @@ async function execute(action: string, target: string, approval: string) {
     const trunk = effect?.slot === 'trunk';
     const commandId = action.startsWith('prepare') ? 360 : find ? 120 : door ? 110 : trunk ? 130 : windowPosition ? windowCommandId : 170;
     if (!(windowPosition ? cabinCapabilities(car).action(commandId) : permitsCommand(car, commandId))) throw new RemoteCommandError('此车未授权该操作');
+    const pairedState = paired ? await client.getState(vehicleId, 6000) : undefined;
+    if (pairedState && !door && (pairedState.isDriving || (pairedState.speedKmh ?? 0) > 0 || pairedState.stationaryGear !== true)) {
+      throw new RemoteCommandError('未确认车辆已驻车。请停车挂 P 挡并刷新车况。');
+    }
     let command: RemoteCommand;
     if (current.definition) command = { kind: 'prepare', content: preparationContent(current.definition, car) };
     else if (windowPosition) command = { kind: 'window', position: windowPosition };
     else if (climatePreset) command = { kind: 'climate', on: true, preset: true, ...climatePreset[2] };
     else if (find) command = { kind: 'find' };
     else {
-      const state = await client.getState(vehicleId, 6000);
-      const age = Date.now() - (state.reportedAt ?? 0);
+      const state = pairedState ?? await client.getState(vehicleId, 6000);
+      const age = Date.now() - (state.reportedAt ?? pairedState?.recordingFallbackAt ?? 0);
       const fresh = age >= -5000 && age <= 90_000;
       if (door) {
         const locked = action !== 'widget-unlock';
@@ -161,6 +182,7 @@ async function execute(action: string, target: string, approval: string) {
       const matched = await client.getState(vehicleId, 6000).then(frame => matchesReportedCommand(command, receipt.before, frame, receipt.sentAt)).catch(() => false);
       if (seatCommandFeedback(command, ack, matched) !== 'observed') ack = 'pending';
     }
+    if (paired) checkSession();
     feedback(ack === 'confirmed' ? '车辆已确认' : ack === 'failed' ? '车辆执行失败' : '云端已受理，等待车辆确认', ack === 'confirmed');
   } catch (error) {
     if (saved && error instanceof OperationPinRejected) {

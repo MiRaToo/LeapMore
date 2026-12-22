@@ -7,7 +7,8 @@ import type { CarState } from '../types';
 import type { Charge, Frame } from '../ha/measurements';
 import { deriveTrips, numberOf, withChargePositions } from '../ha/measurements';
 import { mapState, type LiveVehicleClient } from './LiveClient';
-import { appendCloudFrame, cloudFrame, dayStart, mergeTripFrames, RepeatedReportParking } from './records';
+import { appendCloudFrame, cloudFrame, dayStart, frameWithoutLocation, mergeTripFrames, RepeatedReportParking } from './records';
+import { backendRecordingState } from '../backend/protocol';
 import { reconcileCharges, sampledCharges } from './charges';
 import type { VehicleEnergySettings } from '../vehicleEnergy';
 
@@ -17,7 +18,7 @@ const empty: Frame[] = [];
 const chargeCacheTime = 6 * 60 * 60_000;
 type ChargeCache = { at: number; rows: Charge[] };
 
-export function useCloudRecords(key: string, vehicle: string, client: LiveVehicleClient | null,
+export function useCloudRecords(key: string, vehicle: string, client: Pick<LiveVehicleClient, 'getCharges'> | null,
   recording: boolean, location: boolean, state: CarState | undefined, settings: VehicleEnergySettings, observedAt: number, manualTrips = false, nativeSampling = false, pollIntervalMs?: number, vin = '') {
   const readable = !!key;
   const queries = useQueryClient();
@@ -31,9 +32,12 @@ export function useCloudRecords(key: string, vehicle: string, client: LiveVehicl
 
   const scope = useRef(frameKey);
   scope.current = frameKey;
+  const includeLocation = useRef(location);
+  includeLocation.current = location;
   const importFrames = useCallback((batch: Frame[]) => {
     const commit = writing.current.catch(() => {}).then(async () => {
       if (blocked.current || scope.current !== frameKey) throw new Error('记录范围已变更');
+      if (!includeLocation.current) batch = batch.map(frameWithoutLocation);
       const frames = await updateDataset<Frame[]>(frameKey, prior => {
         const existing = prior ?? [];
         if (batch.length === 1 && (!existing.length || batch[0].at > existing[existing.length - 1].at)) return appendCloudFrame(existing, batch[0]);
@@ -58,7 +62,10 @@ export function useCloudRecords(key: string, vehicle: string, client: LiveVehicl
         const batch = await recorder.batch({ scope });
         const frames = batch.rows.flatMap(row => {
           if ('frame' in row) return [row.frame];
-          const state = mapState(vehicle, vin, row.payload, row.t03);
+          if (key.startsWith('backend:') && row.state?.mileageAllowed !== true) return [];
+          const state = key.startsWith('backend:') ? backendRecordingState(row.state, vehicle, location) :
+            mapState(vehicle, vin, row.payload, row.t03);
+          if (state.vehicleId !== vehicle) return [];
           const frame = cloudFrame(state, location, row.received, row.delay);
           return frame ? [frame] : [];
         });
@@ -155,7 +162,8 @@ export function useCloudRecords(key: string, vehicle: string, client: LiveVehicl
   }, [readable, client, chargeQuery, queries]);
   const cachedCharges = useQuery({ queryKey: ['cloud', 'cached-charges', key], enabled: readable, networkMode: 'always', staleTime: Infinity,
     queryFn: () => readDataset<ChargeCache>(chargeKey).then(value => value ?? null) });
-  const frames = readable && saved?.key === frameKey ? saved.frames : empty;
+  const frames = useMemo(() => !readable || saved?.key !== frameKey ? empty :
+    location ? saved.frames : saved.frames.map(frameWithoutLocation), [saved, readable, frameKey, location]);
   const localCharges = useMemo(() => sampledCharges(frames, settings.capacityKwh, Date.now()),
     [frames, settings.capacityKwh, observedAt]);
   const { latestFrame, tripFrame } = useMemo(() => {

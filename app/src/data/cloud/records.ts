@@ -9,6 +9,7 @@ const DAY = 86_400_000;
 const CHINA = 8 * 3_600_000;
 export const cloudDay = (at: number) => new Date(at + CHINA).toISOString().slice(0, 10);
 export const dayStart = (at: number) => Math.floor((at + CHINA) / DAY) * DAY - CHINA;
+
 export const vehicleTimestamp = (value: unknown) => {
   const n = numberOf(value);
   if (n === null || n <= 0) return null;
@@ -39,6 +40,13 @@ export function officialCharge(row: Record<string, unknown>, includeLocation = f
 
 export function validFrameTime(at: number | null | undefined, now = Date.now()): at is number {
   return typeof at === 'number' && Number.isFinite(at) && at > 0 && now - at <= cloudFrozenTime && at <= now + 60_000;
+}
+
+export function frameWithoutLocation(frame: Frame): Frame {
+  const { latitude, longitude, tracker, position, ...data } = frame.data;
+  const changed = frame.changed.filter(field => !['latitude', 'longitude', 'tracker'].includes(field));
+  return latitude == null && longitude == null && tracker == null && position == null && changed.length === frame.changed.length
+    ? frame : { ...frame, data, changed };
 }
 
 export function cloudFrame(state: CarState, location: boolean, now = Date.now(), pollIntervalMs?: number): Frame | null {

@@ -5,6 +5,7 @@ import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { zipSync } from 'fflate';
 import { browser, wait } from './cdp.mjs';
+import { phoneSwitch, sourceIs, syncSwitch } from './record-sources.mjs';
 
 const base = process.env.LEAPMORE_DEMO_ORIGIN ?? 'http://127.0.0.1:5175/';
 const origin = new URL(base).origin;
@@ -426,7 +427,8 @@ async function open() {
         outColor: [{ color: '经典白', appearanceCarImgs: whiteRender }] };
     }
     else if (url.hostname === 'ueapp-oss-static.leapmotor.com') {
-      binary = readFileSync(new URL('../public/assets/c10.png', import.meta.url)).toString('base64');
+      // Use the checked-in demo image so a clean checkout does not require the private prototype assets.
+      binary = readFileSync(new URL('../src/features/appearance/c10-demo.png', import.meta.url)).toString('base64');
       contentType = 'image/png';
     }
     else if (path.endsWith('/carpicture/3d/key')) {
@@ -478,6 +480,7 @@ async function open() {
     if (replyDelay) setTimeout(reply, replyDelay); else reply();
   });
   await tab.send('Fetch.enable', { patterns: [
+    ...(upgradeOnly ? [{ urlPattern: 'https://*/*' }] : []),
     ...[...carHosts, ...marketHosts, 'restapi.amap.com'].map(host => ({ urlPattern: 'https://' + host + '/*' })),
     ...(pinOnly ? [{urlPattern: origin + '/src/platform/secure.ts*'}] : []),
   ] });
@@ -840,9 +843,33 @@ sessionTests: try {
     await text(tab, /73%/);
     assert.deepEqual(requests, { sms: 1, signIn: 1, exchange: 1 });
     assert.ok(upgradeReadIdentities.length && upgradeReadIdentities.every(identity => identity === 'fixture-vehicle-user'));
-    console.log('0.1.9 实际登录并写入会话，使用车辆服务身份读取车况。');
+    console.log('0.1.9 原版页面通过模拟登录写入会话，使用车辆服务身份读取车况。');
 
     const beforeUpgrade = upgradeReadIdentities.length;
+    if (process.argv.includes('--skip-010')) {
+      await tab.run('location.hash="/records-source"');
+      await until(tab, 'document.querySelector(".source-opt.on b")?.textContent === "关闭记录"');
+      await tab.click('.source-opt:first-of-type');
+      await until(tab, 'document.querySelector(".source-opt.on b")?.textContent === "手机记录"');
+      const preferences = `['mode','activeVehicle','source','chosePhoneRecording'].map(key => JSON.parse(localStorage.getItem('leapmore.' + key)))`;
+      const saved = ['cloud', vehicle.carId, 'phone', true];
+      assert.deepEqual(await tab.run(preferences), saved);
+      soc = 74;
+      reportedAt = Date.now();
+      await tab.navigate(base + '#/home');
+      await text(tab, /74%/);
+      assert.ok(upgradeReadIdentities.slice(beforeUpgrade).includes('fixture-account'));
+      assert.deepEqual(await tab.run(preferences), saved);
+      assert.equal(await tab.run('import("/src/platform/secure.ts").then(async p => !!await p.secureGet("leapmore-backend"))'), false);
+      await tab.run('location.hash="/records-source"');
+      await until(tab, sourceIs(true, false));
+      await text(tab, /仅同步记录/);
+      await tab.run('location.hash="/mine/experiments"');
+      await text(tab, /自动签到/);
+      assert.deepEqual(requests, { sms: 1, signIn: 1, exchange: 1 });
+      console.log('0.1.9 直接升级到当前版，保留手机直连、选车、手机记录和签到入口，无额外换证或后端授权。');
+      break sessionTests;
+    }
     await tab.navigate(new URL('v010/index.html#/states', base).href);
     await until(tab, '!!document.querySelector(\'a[href="#/states/identity"]\')');
     await click(tab, '检测网络与车辆');
@@ -1583,10 +1610,11 @@ sessionTests: try {
     break sessionTests;
   }
   await tab.run('location.hash="/records-source"');
-  await until(tab, 'document.querySelector(".source-opt.on b")?.textContent === "关闭记录"');
+  await until(tab, sourceIs(false, false));
   assert.equal(chargeRequests, 0);
-  await tab.click('.source-opt:first-of-type');
-  await until(tab, 'document.querySelector(".source-opt.on b")?.textContent === "App 后台记录"');
+  await until(tab, `!!document.querySelector(${JSON.stringify(phoneSwitch + ':enabled')})`);
+  await tab.click(phoneSwitch);
+  await until(tab, sourceIs(true, false));
   await tab.run('location.hash="/home"');
   await text(tab, /73%/);
   if (!zip) {
@@ -1594,7 +1622,7 @@ sessionTests: try {
     assert.equal(await tab.run('document.querySelectorAll(".home-model iframe").length'), 0);
     assert.notEqual(await tab.run('JSON.parse(localStorage.getItem("leapmore.visualMode"))'), '2d');
   }
-  await click(tab, '胎压');
+  await tab.click('.home-entries button[aria-label*=胎压]');
   await text(tab, /200–270 kPa/);
   assert.equal(await tab.run('document.querySelector(".tire-3")?.dataset.pressureState'), 'missing');
   assert.equal(await tab.run('document.querySelector(".tire-3")?.ariaLabel'), '右后轮，未上报');
@@ -1786,7 +1814,7 @@ sessionTests: try {
   await click(tab, '取消');
   const [red, green, blue] = (await tab.run('getComputedStyle(document.querySelector(".lock-open-status")).color')).match(/\d+/g).map(Number);
   assert.ok(red > green + 40 && red > blue + 40);
-  assert.deepEqual(await tab.run('Array.from(document.querySelectorAll(".home-entries .entry-title"),e=>e.textContent)'), ['充电', '胎压', '控制']);
+  assert.deepEqual(await tab.run('Array.from(document.querySelectorAll(".home-entries .entry-title"),e=>e.textContent)'), ['充电', '231 kPa', '控制']);
   await click(tab, '控制');
   await text(tab, /车辆控制/);
   assert.equal(await tab.run("!!document.querySelector('.vehicle-controls .proximity-controls')"), false);
@@ -1976,7 +2004,10 @@ sessionTests: try {
   await tab.run('location.hash="/charging"');
   await text(tab, /80%/);
   await text(tab, /电池最低温\s*0\.0\s*°C/);
-  await text(tab, /上报时加热中/);
+  // Build 36 removed the temperature-source caption. Keep checking the heating bit independently of the card.
+  assert.equal(await tab.run(`import('/src/data/cloud/LiveClient.ts').then(({mapState}) =>
+    mapState('fixture-car', '${vehicle.vin}', {data:{signalMap:{sts:Date.now(),1182:0,1186:1}}}, false).batteryHeating)`), true);
+  assert.equal(await tab.run('document.querySelectorAll(".charging-status .uc-temperature").length'), 1);
   await until(tab, '!!document.querySelector(".charge-options [aria-label=启用预约充电]:enabled")');
   await until(tab, '!!document.querySelector(\'.charge-options [aria-label="启用电池预热预约 2"]:enabled\')');
   assert.deepEqual(await tab.run(`[...document.querySelectorAll('.charge-options [role=switch][aria-label^=启用]')]
@@ -2475,14 +2506,17 @@ sessionTests: try {
       chargeStart:sampleStart + 28_000, chargeEnd:sampleStart + 44_000 });
     assert.ok((await fetch(hybridHA + '/fixture-overlap?' + overlap, { method:'POST' })).ok);
     await tab.run('location.hash="/records-source"');
-    await text(tab, /App 后台记录 \+ HA 同步/);
-    await tab.run("[...document.querySelectorAll('.source-opt')].find(b => b.querySelector('b')?.textContent === 'App 后台记录 + HA 同步').click()");
+    await until(tab, sourceIs(true, false));
+    await until(tab, '!!document.querySelector(\'.records-source [aria-label="HA 同步"]\')');
+    await tab.click('.records-source [aria-label="HA 同步"]');
     await text(tab, /手动输入长期访问令牌/);
     await click(tab, '手动输入长期访问令牌');
     await fill(tab, 'HA 地址', hybridHA);
     await fill(tab, '访问令牌', 'local-manual-fixture');
     await click(tab, '连接并测试');
     await text(tab, /已读取 2 条行程 · 2 条充电记录/);
+    assert.equal(await tab.run("JSON.parse(localStorage.getItem('leapmore.source'))"), 'hybrid',
+      'connecting the original HA recorder keeps phone recording enabled');
     await tab.run('location.hash="/records"');
     await until(tab, 'document.querySelectorAll(".trip-row").length === 2');
     assert.equal(await tab.run('document.querySelectorAll(".trip-row[href*=same-drive]").length'), 1);
@@ -2498,16 +2532,17 @@ sessionTests: try {
     await tab.run(`location.hash="/charges/sampled-charge-${sampleStart + 28000}"`);
     await until(tab, 'document.querySelector(".record-detail-header .src-badge")?.textContent === "HA"');
     const setHA = mode => fetch(hybridHA + '/fixture-mode?mode=' + mode, { method:'POST' });
-    const chooseSource = async label => {
+    const toggleSource = async (selector, phone, sync) => {
       await tab.run('location.hash="/records-source"');
-      await until(tab, '!!document.querySelector(".source-opt")');
-      await tab.run(`[...document.querySelectorAll('.source-opt')].find(el => el.querySelector('b').textContent === ${JSON.stringify(label)}).click()`);
+      await until(tab, `!!document.querySelector(${JSON.stringify(selector + ':enabled')})`);
+      await tab.click(selector);
+      await until(tab, sourceIs(phone, sync));
     };
-    await chooseSource('HA 同步');
+    await toggleSource(phoneSwitch, false, true);
     await tab.run('location.hash="/records?tab=charges"');
     await until(tab, 'document.querySelectorAll(".trip-row").length === ' + savedCharges.length);
     assert.deepEqual(await visibleRows(), savedCharges);
-    await chooseSource('关闭记录');
+    await toggleSource(syncSwitch, false, false);
     const counters = async () => {
       const {trips, charges, history} = await (await fetch(hybridHA + '/fixture-stats')).json();
       return [trips, charges, history, chargeRequests];
@@ -2522,7 +2557,8 @@ sessionTests: try {
     await tab.run(`location.hash="/trips/live-${sampleStart + 6000}"`);
     await until(tab, 'document.querySelector(".record-detail-header .src-badge")?.textContent === "HA"');
     assert.deepEqual(await counters(), before, '只读历史不应触发行程、充电或采样同步');
-    await chooseSource('App 后台记录 + HA 同步');
+    await toggleSource(phoneSwitch, true, false);
+    await toggleSource(syncSwitch, true, true);
     await setHA('offline');
     await tab.run('location.hash="/ha"');
     await text(tab, /立即同步/);
@@ -2571,9 +2607,7 @@ sessionTests: try {
     await tab.reload();
     await until(tab, '!!document.querySelector(".trip-row[href*=ledger-test]")');
     assert.equal(await tab.run(`document.querySelectorAll(${deleteRow}).length`), 0);
-    await tab.run('location.hash="/records-source"');
-    await until(tab, '!!document.querySelector(".source-opt")');
-    await tab.click('.source-opt:first-of-type');
+    await toggleSource(syncSwitch, true, false);
     await tab.run('location.hash="/records"');
   }
   Object.assign(vehicle, { abilities: '21,22,32,43,60,67', seatLayout: 0 });
@@ -2733,7 +2767,7 @@ sessionTests: try {
   console.log('App 后台记录经模拟车况、SOC 采样和持久化生成行程与充电；容量和交流、直流效率按车保存，并回算费用。');
   if (!hybridHA) {
     await tab.run('location.hash="/records-source"');
-    await until(tab, '!!document.querySelector(".source-opt")');
+    await until(tab, sourceIs(true, false));
     await tab.run("Array.from(document.querySelectorAll('button.row')).find(el=>el.innerText.includes('清理本地记录')).click()");
     await fill(tab, '输入清除本地记录', '清除本地记录');
     await click(tab, '清除记录');
@@ -2741,7 +2775,10 @@ sessionTests: try {
     assert.equal(await tab.run("JSON.parse(localStorage.getItem('leapmore.source'))"), 'off');
     const readFrames = "import('/src/data/localDatabase.ts').then(db=>db.readDataset('cloud-frames:fixture-account:fixture-car'))";
     assert.equal(await tab.run(readFrames + '.then(rows=>rows?.length ?? 0)'), 0);
-    await tab.run("Array.from(document.querySelectorAll('.source-opt')).find(el=>el.querySelector('b')?.textContent==='App 后台记录').click()");
+    await until(tab, sourceIs(false, false));
+    await until(tab, `!!document.querySelector(${JSON.stringify(phoneSwitch + ':enabled')})`);
+    await tab.click(phoneSwitch);
+    await until(tab, sourceIs(true, false));
     await until(tab, "JSON.parse(localStorage.getItem('leapmore.source'))==='phone'");
     await tab.run('location.hash="/home"');
     reportedAt = Math.max(reportedAt + 1000, Date.now());
@@ -2806,7 +2843,7 @@ sessionTests: try {
   await until(tab, '!!document.querySelector(".widget-medium")');
   assert.equal(await tab.run('!!document.querySelector(".widget .sentry-indicator")'), false);
   await tab.run('location.hash="/vehicle-manage"');
-  await text(tab, /车主账号/);
+  await until(tab, '!!document.querySelector(".manage-vehicles .vcard[aria-pressed=true][aria-description*=车主账号]")');
   boundOwner = false;
   sentryAbilities = undefined;
   sentrySignal = 0;
@@ -2870,7 +2907,8 @@ sessionTests: try {
   await text(tab, /桌面卡片与快捷方式/);
   await tab.click('.widget-picker button:last-child');
   await until(tab, '!!document.querySelector(".widget-large .widget-level.battery")');
-  assert.ok(await tab.run('!!document.querySelector(".widget-large .widget-vehicle svg") && !!document.querySelector(".widget-large .widget-vehicle b").textContent'));
+  // The current large widget shows only the selected vehicle name in its header.
+  assert.equal(await tab.run('document.querySelector(".widget-large .widget-vehicle b").textContent'), secondVehicle.nickName);
   assert.equal(await tab.run('!!document.querySelector(".widget-level.fuel")'), false);
   assert.match(await tab.run('document.querySelector(".widget-range").innerText'), /383/);
   await tab.run('location.hash="/energy"');
@@ -2898,7 +2936,16 @@ sessionTests: try {
   await click(tab, '管理本车动力类型');
   await tab.click('[aria-label="动力类型"] button:nth-child(2)');
   await tab.reload();
-  await text(tab, /当前按纯电显示/);
+  async function checkBev(preference, expectedVehicle) {
+    await until(tab, 'document.querySelector(\'[aria-label="动力类型"] [aria-pressed="true"]\')?.textContent === ' + JSON.stringify(preference));
+    assert.equal(await tab.run('document.querySelector(".manage-vehicles .vcard.selected .name").textContent'), expectedVehicle);
+    // The resolved drivetrain is shown in Diagnostics, independently of the stored preference.
+    await tab.run('location.hash="/states"');
+    await until(tab, '!!document.querySelector(".card.diagnostic-fold > summary")');
+    if (!await tab.run('document.querySelector(".card.diagnostic-fold").open')) await tab.click('.card.diagnostic-fold > summary');
+    await text(tab, /当前按纯电显示/);
+  }
+  await checkBev('纯电', secondVehicle.nickName);
   await tab.run('location.hash="/home"');
   await text(tab, new RegExp(soc + '%'));
   Object.assign(recordSignals, { 3259: 420, 3261: 570 });
@@ -2910,9 +2957,12 @@ sessionTests: try {
   await tab.run('location.hash="/vehicle-manage"');
   await text(tab, /动力类型/);
   await tab.click('[aria-label="动力类型"] button:first-child');
-  await text(tab, /当前按纯电显示/);
+  await checkBev('自动识别', secondVehicle.nickName);
+  await click(tab, '管理本车动力类型');
+  await until(tab, '!!document.querySelector(".manage-vehicles .vcard")');
   await tab.click('.vcard');
-  await text(tab, /当前按纯电显示/);
+  await until(tab, 'document.querySelector(".manage-vehicles .vcard.selected .name")?.textContent === ' + JSON.stringify(vehicle.nickName));
+  await checkBev('自动识别', vehicle.nickName);
   console.log('C11 固定 80% 虚假油量、增程空油箱记忆、按车手动覆盖及车辆切换验收通过。');
   includeSecondVehicle = false;
   console.log('首次选车的容量引导可保存或稍后设置，刷新后保留选择。');

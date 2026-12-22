@@ -5,7 +5,7 @@ const { version, buildNumber } = JSON.parse(readFileSync('package.json', 'utf8')
 const overlay = 'native/harmony';
 const ets = entry + '/ets';
 for (const [file, folder] of [['LeapNative.ets', 'plugins'], ['CheckIn.ets', 'plugins'], ['WidgetCard.ets', 'widget'],
-  ['WidgetAbility.ets', 'widget'], ['WidgetDirect.ets', 'widget'], ['WidgetWorker.d.ts', 'widget']]) {
+  ['WidgetAbility.ets', 'widget'], ['WidgetDirect.ets', 'widget'], ['WidgetBackend.ets', 'widget'], ['WidgetWorker.d.ts', 'widget']]) {
   mkdirSync(ets + '/' + folder, { recursive: true });
   copyFileSync(overlay + '/' + file, ets + '/' + folder + '/' + file);
 }

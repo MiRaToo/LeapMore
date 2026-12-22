@@ -1,12 +1,13 @@
 import { Capacitor, registerPlugin, type PluginListenerHandle } from '@capacitor/core';
 import { useQueryClient } from '@tanstack/react-query';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Frame } from '../data/ha/measurements';
-import { newestState } from '../data/cloud/polling';
 import type { CarState, Vehicle } from '../data/types';
+import { loadBackend } from '../data/ha/backend';
+import { backendRecordingState, newestPermittedState } from '../data/backend/protocol';
 import { loadCloudSession } from '../features/account/session';
 
-type Binding = { account: string; id: string; vin: string; name: string };
+type Binding = { account: string; id: string; vin: string; name: string; location?: boolean };
 type Reading = { ownsSampling: boolean; report?: CarState; reportVersion?: number };
 type State = Reading & { phase: 'idle' | 'starting' | 'recording' | 'ended' | 'interrupted'; scope: string; vehicle: string; vehicleId: string; lastSample: number; note: string };
 type Config = { account: string; cars: { id: string; vin: string; location: boolean }[] };
@@ -16,7 +17,8 @@ interface TripPlugin {
   pendingShortcut(): Promise<Partial<RecordingShortcut>>;
   applyShortcut(options: { id: string; demo: boolean; issue?: string }): Promise<void>;
   configure(options: Config): Promise<void>;
-  reading(car: Binding): Promise<Reading>;
+  setView(car: Binding & { viewId: string; active: boolean }): Promise<void>;
+  reading(car: Binding & { manual?: boolean }): Promise<Reading>;
   state(car: Binding): Promise<State>;
   start(car: Binding): Promise<State>;
   stop(car: Binding & { scope: string }): Promise<State>;
@@ -93,25 +95,29 @@ function withVehicle<T>(car: Binding, work: () => Promise<T>): Promise<T> {
   void done.then(() => { if (handoffs.get(scope) === done) handoffs.delete(scope); });
   return next;
 }
-export function readRecordingOrCloud(car: Binding, signal: AbortSignal, cached: () => CarState | undefined, read: () => Promise<CarState>) {
+export function readRecordingOrCloud(car: Binding, signal: AbortSignal, cached: () => CarState | undefined,
+  read: () => Promise<CarState>, manual = false) {
   return withVehicle(car, async () => {
     signal.throwIfAborted();
-    const { ownsSampling, report } = await plugin.reading(car);
+    const { ownsSampling, report } = await plugin.reading({ ...car, manual });
     signal.throwIfAborted();
     if (!ownsSampling) return read();
     const latest = report?.vehicleId === car.id ? report : cached();
     if (!latest) throw new Error('等待车辆记录的首次采样');
-    return latest;
+    return car.account.startsWith('backend:') ? backendRecordingState(latest, car.id, car.location === true) : latest;
   });
 }
 
 export function useIOSTripRecording(ready: boolean, enabled: boolean, account: string, cars: Vehicle[], car: Vehicle | undefined, name: string) {
   const qc = useQueryClient();
   const supported = supportsManualTrips();
-  const config = supported && ready ? JSON.stringify({ account, cars: enabled ? cars.filter(v => !v.shared || v.grants?.mileage)
-    .map(v => ({ id: v.id, vin: v.vin, location: !v.shared || !!v.grants?.location })) : [] }) : '';
-  const binding = supported && account && car?.vin ? { account, id: car.id, vin: car.vin, name } : undefined;
-  const key = config && binding && enabled && (!car?.shared || car.grants?.mileage) ? JSON.stringify(binding) : '';
+  const backend = account.startsWith('backend:');
+  const readable = (v: Vehicle) => !backend && !v.shared || v.grants?.mileage === true;
+  const config = supported && ready ? JSON.stringify({ account, cars: enabled ? cars.filter(readable)
+    .map(v => ({ id: v.id, vin: v.vin, location: !backend && !v.shared || v.grants?.location === true })) : [] }) : '';
+  const binding = supported && account && car?.vin && (!backend || readable(car)) ?
+    { account, id: car.id, vin: car.vin, name, ...(backend && { location: car.grants?.location === true }) } : undefined;
+  const key = config && binding && enabled && car && readable(car) ? JSON.stringify(binding) : '';
   const [view, setView] = useState<{ key: string; state: State }>();
   const [syncIssue, setSyncIssue] = useState('');
   const [issue, setIssue] = useState('');
@@ -135,12 +141,13 @@ export function useIOSTripRecording(ready: boolean, enabled: boolean, account: s
       try {
         if (!configured) { await plugin.configure(JSON.parse(config)); configured = true; }
         if (!car || !live || document.hidden || acting.current) return;
-        const state = await plugin.state(car);
+        const raw = await plugin.state(car);
         if (!live || revision.current !== expected) return;
+        const state = backend && raw.report ? { ...raw, report: backendRecordingState(raw.report, car.id, car.location === true) } : raw;
         if (state.ownsSampling && state.report?.vehicleId === car.id && state.reportVersion !== version) {
           const report = state.report;
           qc.setQueryData<CarState>(['cloud', 'state', car.account + ':' + car.id], old =>
-            newestState(old, report));
+            newestPermittedState(old, report));
         }
         version = state.reportVersion;
         setView(prior => prior?.key === key && prior.state.scope === state.scope && prior.state.ownsSampling === state.ownsSampling &&
@@ -155,7 +162,7 @@ export function useIOSTripRecording(ready: boolean, enabled: boolean, account: s
     const timer = key ? window.setInterval(refresh, 2500) : undefined;
     document.addEventListener('visibilitychange', refresh);
     return () => { live = false; sync.current = undefined; clearInterval(timer); document.removeEventListener('visibilitychange', refresh); };
-  }, [key, config, qc]);
+  }, [key, config, qc, backend]);
   const state = key && view?.key === key ? view.state : undefined;
   const active = state?.phase === 'starting' || state?.phase === 'recording';
   async function toggle() {
@@ -166,9 +173,9 @@ export function useIOSTripRecording(ready: boolean, enabled: boolean, account: s
       if (active) next = await plugin.stop({ ...binding, scope: state.scope });
       else {
         const started = await withVehicle(binding, async () => {
-          const session = await loadCloudSession();
+          const activeAccount = backend ? (await loadBackend())?.accountScope : (await loadCloudSession())?.account.userId;
           if (scope.current !== key) return;
-          if (session?.account.userId !== binding.account) throw new Error('请重新登录后继续');
+          if (activeAccount !== binding.account) throw new Error(backend ? '请重新配对后继续' : '请重新登录后继续');
           return plugin.start(binding);
         });
         if (!started) return;
@@ -184,7 +191,12 @@ export function useIOSTripRecording(ready: boolean, enabled: boolean, account: s
     await plugin.clear(binding);
     setView(undefined);
   }
-  return { available: !!key, key, binding, state, active, busy, toggle, issue: issue || syncIssue, clear };
+  const setRecordingView = useMemo(() => {
+    if (!key || !state?.ownsSampling) return;
+    const car: Binding = JSON.parse(key);
+    return (viewId: string, active: boolean) => plugin.setView({ ...car, viewId, active });
+  }, [key, state?.ownsSampling]);
+  return { available: !!key, key, binding, state, active, busy, toggle, issue: issue || syncIssue, clear, setRecordingView };
 }
 
 // Drain the durable native queue on an observation or phase change and on return to the foreground.

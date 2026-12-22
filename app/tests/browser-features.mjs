@@ -1,4 +1,5 @@
 import { browser, wait } from './cdp.mjs';
+import { phoneSwitch } from './record-sources.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
@@ -133,7 +134,8 @@ try {
     await route('/home');
     assert.equal(await b.run("window.checkedHomeViewer === document.querySelector('.home-model iframe') && window.checkedHomeViewerLoads === 0"), true);
   }
-  await click('胎压');
+  assert.equal(await b.run('document.querySelector(".home-entries button[aria-label*=胎压] .entry-title").textContent'), '230 kPa');
+  await b.click('.home-entries button[aria-label*=胎压]');
   assert.deepEqual(await b.run(`Array.from(document.querySelectorAll('.tire-point'), point => point.ariaLabel)`),
     ['左前轮，240 kPa','右前轮，240 kPa','左后轮，230 kPa','右后轮，230 kPa']);
   assert.equal(await b.run(`(() => {
@@ -174,6 +176,11 @@ try {
   assert.equal(await b.run("document.querySelectorAll('.tire-diagram .tire[data-pressure-alert]').length"), 2);
   await b.click('dialog[open] [aria-label=关闭]');
   assert.equal(await b.run("document.querySelector('.home-entries button').getAttribute('aria-description')"), '胎压异常');
+  assert.equal(await b.run(`(() => {
+    const label = document.querySelector('.home-entries [data-pressure-alert] .entry-title');
+    const marker = document.querySelector('.home-entries [data-pressure-alert] .entry-ic');
+    return label.textContent === '230 kPa' && getComputedStyle(label).color === getComputedStyle(marker,'::after').backgroundColor;
+  })()`), true);
   assert.equal(await b.run("getComputedStyle(document.querySelector('.home-entries button .entry-ic'), '::after').backgroundColor"), 'rgb(219, 68, 55)');
   await b.run(`(() => {
     const car = JSON.parse(localStorage.getItem('leapmore.activeVehicle'));
@@ -584,7 +591,7 @@ try {
     assert.deepEqual(await visiblePlaces(), [], '关闭标点后重新进入应保持关闭');
   }
   await route('/records-source');
-  await b.click('.source-opt:first-of-type');
+  await b.click(phoneSwitch);
   await route('/trips/demo-trip-0');
   const mapZoom = () => b.run("Number(document.querySelector('.amap-trip').dataset.mapZoom)");
   const originalZoom = await mapZoom();
@@ -800,8 +807,9 @@ try {
   b.on('Fetch.requestPaused', ({ requestId, request }) => {
     const path = new URL(request.url).pathname;
     if (path.endsWith('.png')) {
+      // This verifies image transport and selection. The optional local prototype is absent in clean checkouts.
       void b.send('Fetch.fulfillRequest', { requestId, responseCode: 200,
-        responseHeaders: [{ name: 'Content-Type', value: 'image/png' }], body: readFileSync(new URL('../public/assets/b10.png', import.meta.url)).toString('base64') });
+        responseHeaders: [{ name: 'Content-Type', value: 'image/png' }], body: readFileSync(new URL('../src/features/appearance/c10-demo.png', import.meta.url)).toString('base64') });
       return;
     }
     if (marketUnavailable) {
@@ -958,8 +966,9 @@ try {
   await click('连接 Home Assistant');
   await match(/HA 同步设置/);
   await route('/background-guide');
-  await click('选择记录数据源');
-  await match(/选择数据源/);
+  await b.click('a[href="#/records-source"]');
+  await match(/记录方式/);
+  assert.ok(await b.run(`!!document.querySelector(${JSON.stringify(phoneSwitch)})`));
   for (const [name, layout] of [['三排 C16', 'three'], ['我的 C10', 'two'], ['家里的 B10', 'two']]) {
     await route('/vehicles');
     await click(name, '.vcard .name');

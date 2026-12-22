@@ -122,7 +122,8 @@ function useControlsModel() {
     reportedWindow ? preciseWindow && preciseWindow !== 'closed' ? preciseWindow : 'open' : 'closed';
   const window = windows[windowPosition];
   const windowOpen = windowPosition !== 'closed' && windowPosition !== 'unknown';
-  const canToggleWindow = windowPosition !== 'unknown' && model.scenario !== 'stale' && !cmd.reason('window');
+  // Backend submissions verify parked state again. Keep the direct-mode freshness requirement.
+  const canToggleWindow = windowPosition !== 'unknown' && (model.backendClient || model.scenario !== 'stale') && !cmd.reason('window');
   const canChooseWindowMode = canToggleWindow && supportsWindowModes(model.vehicle);
   // The live client does not support fully opening the windows.
   const windowOptions = windowChoices.filter(key => key !== 'full' || model.simulated)
@@ -219,7 +220,7 @@ function useControlsModel() {
     return { kind: 'climate', title: on ? '开启空调' : '关闭空调', icon: 'climateFan',
       description: on && !model.simulated ? [auto ? '自动空调' : ({ cool: '制冷', heat: '制热', vent: '通风', def: '风挡除霜', auto: '自动空调' } as const)[climate.mode], climate.temp + '℃',
         model.cabin.fanControl === 'manual' && '风量 ' + climate.fan + ' 档'].filter(Boolean).join(' · ') : undefined,
-      remote: { ...climate, kind: 'climate', on, mode: auto ? 'auto' : climate.mode, preset: false },
+      remote: { kind: 'climate', on, mode: auto ? 'auto' : climate.mode, temp: climate.temp, fan: climate.fan, preset: false },
       apply: () => patch(before => ({ climate: { ...before.climate, on } })) };
   }
   function setClimatePower(on: boolean) { cmd.ask(powerCommand(on)); }
@@ -238,7 +239,8 @@ function useControlsModel() {
     if (model.cabin.fanControl === 'auto') target.mode = 'auto';
     else if (target.mode === 'def' || target.mode === 'auto') target.mode = current.climateMode ?? 'cool';
     return { kind: 'climate', title: '发送空调设置', icon: 'climateFan', description,
-      remote: { ...target, kind: 'climate', on: true, preset: false, checkMode: update.mode !== undefined },
+      remote: { kind: 'climate', on: true, mode: target.mode, temp: target.temp, fan: target.fan,
+        preset: false, checkMode: update.mode !== undefined },
       apply: () => patch({ climate: target }), onComplete: after };
   }
   function presetCommand(p: (typeof presets)[number], after?: () => void): CabinCommand {

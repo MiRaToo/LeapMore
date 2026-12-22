@@ -44,6 +44,7 @@ public class WidgetControlActivity extends BridgeActivity {
                 .setPluginsConfiguration(new JSObject().put("App", new JSObject().put("disableBackButtonHandler", true)))
                 .create();
             registerPlugin(LeapVaultPlugin.class);
+            registerPlugin(LeapLanPlugin.class);
             registerPlugin(LeapWidgetPlugin.class);
         }
         super.onCreate(state);

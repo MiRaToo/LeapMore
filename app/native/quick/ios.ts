@@ -1,2 +1,2 @@
 export * from './worker';
-export { tripSampler } from './trip';
+export { backendTripSampler, tripSampler } from './trip';

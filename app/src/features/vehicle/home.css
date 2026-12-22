@@ -89,7 +89,7 @@ html[data-theme="dark"] .home {
 .home-model .car-image-missing, .home-model img.static3d:not([data-landscape]) { top: 42%; height: 44%; }
 /* The scene slot anchors the car and gestures. Only the sky extends to the top edge. */
 .home-model[data-model-status=full] { overflow: visible; }
-.home-model iframe, .home-model[data-model-status=full]::after {
+.home-model iframe, .home-model .imported-backdrop, .home-model[data-model-status=full]::after {
   position: absolute; inset: calc(0px - var(--scene-top)) 0 auto;
   height: calc(100% + var(--scene-top));
   -webkit-mask-image: linear-gradient(black calc(100% - var(--sw) * .19), transparent 100%);
@@ -222,6 +222,20 @@ html[data-theme=dark] .home-map-link::after { background: linear-gradient(#26333
 .home-entries .entry-title { font-size: 13px; font-weight: 500; }
 .home-entries .entry[data-scheduled]::after { top: 10px; right: calc(50% - 21px); }
 .home-caption { font-size: 11px; line-height: 17px; padding: 0 0 4px; }
+.hero[data-basic-state] { height: auto; padding-bottom: 18px; }
+.hero[data-basic-state] .hero-actions { position: relative; inset: auto; }
+.hero[data-basic-state] .home-model-slot { height: 0; top: 0; }
+.backend-readings { margin: 18px 0; padding: 14px; border-radius: 20px; }
+.backend-readings-head { display: flex; align-items: center; justify-content: space-between; font-size: 14px; }
+.backend-readings-head .link { font-size: 12px; }
+.backend-readings dl, .backend-times { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin: 0; }
+.backend-readings dl:first-of-type { grid-template-columns: repeat(4, minmax(0, 1fr)); margin: 12px 0; font-size: 14px; }
+.backend-readings dt, .backend-times dt { color: var(--text2); font-size: 11px; line-height: 17px; }
+.backend-readings dd, .backend-times dd { margin: 2px 0 0; font-weight: 550; font-variant-numeric: tabular-nums; }
+.backend-readings .backend-times { padding: 10px 0 0; border-top: 1px solid var(--line); }
+@media (max-width: 340px) {
+  .backend-readings dl:first-of-type { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
 /* On short displays the tools can scroll behind the bar. Keep the caption out of its lower inset. */
 .with-nav.home-screen::after {
   content: ""; position: absolute; z-index: 18; pointer-events: none; inset: auto 0 0;

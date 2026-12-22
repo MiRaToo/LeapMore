@@ -61,6 +61,26 @@ test('Recorder can provide completed trip and charge from separate mapped entiti
   assert.equal(results.charges[0].type, 'ac');
 });
 
+test('named T03 archive preserves precise battery, charging current sign, temperatures and confirmed type', () => {
+  const archive: Archive = { cursor:'1', events:{}, records:{}, observations:{}, membership:{} };
+  for (const [i, id] of ['a','b'].entries()) archive.observations[id] = {
+    observation_id:id, vehicle_id:'car', origin:'leapmotor_cloud', fidelity:'native_raw', field_schema:'leapmotor.raw.v1',
+    layout:'named_signal', coordinate_system:'gcj02', received_at_ms:at(i), source_timestamps:{},
+    signals_raw:{soc:40, socPrecise:String(40.6+i), speed:0, acInputSlowCharge:true, dcInputFastCharge:false,
+      batteryVoltage:330, batteryCurrent:-15, minBatteryTemp:i-1},
+  };
+  archive.records['charge:first'] = { vehicle_id:'car', kind:'charge', phase:'completed', revision:1,
+    record_id:'first', membership_revision:1, boundary_hint:{started_at_ms:at(0), ended_at_ms:at(1)} };
+  archive.membership['charge:first'] = {coverage:'complete', membership_revision:1, observation_ids:['a','b']};
+  const charge = deriveArchive(archive).charges.find(c => c.group === 'archive')!;
+  assert.equal(charge.socStart,40.6);
+  assert.equal(charge.socEnd,41.6);
+  assert.equal(charge.type,'ac');
+  assert.deepEqual(charge.batteryTemperatures,[{at:at(0),value:-1},{at:at(1),value:0}]);
+  assert.deepEqual(charge.powers,[{at:at(0),value:4.95},{at:at(1),value:4.95}]);
+  assert.equal(charge.kwh,0.0825);
+});
+
 test('Known archive membership is scoped to the announced observation IDs', () => {
   const archive: Archive = {
     cursor: 'a', events: {}, records: {}, observations: {}, membership: {},

@@ -82,8 +82,11 @@ struct RecordingShortcutRequest {
         if demo && parts[0] == "demo" {
             message = start ? "已开启演示记录" : "演示记录已停止"
         } else {
-            guard !demo, parts[0].hasPrefix("cloud:") else { throw Failure(message: "记录账号已切换，请重新选择车辆") }
-            let car = TripBinding(account: String(parts[0].dropFirst("cloud:".count)), id: parts[1], vin: parts[2], name: record.title)
+            guard !demo, parts[0].hasPrefix("cloud:") || parts[0].hasPrefix("backend:") else {
+                throw Failure(message: "记录账号已切换，请重新选择车辆")
+            }
+            let account = parts[0].hasPrefix("backend:") ? parts[0] : String(parts[0].dropFirst("cloud:".count))
+            let car = TripBinding(account: account, id: parts[1], vin: parts[2], name: record.title)
             let recorder = TripRecorder.shared
             let state = try recorder.state(car)
             if state.active && state.vehicle.key != car.key {

@@ -133,7 +133,7 @@ function VehicleLocation({ active }: { active: boolean }) {
   }
   useEffect(() => {
     if (!active || !route.state?.walkToCar || walked.current === route.key || !m.simulated && !ready) return;
-    if (permitted && !point && m.mode === 'cloud' && !m.controlStateReady && m.scenario !== 'offline') return;
+    if (permitted && !point && m.live && !m.controlStateReady && m.scenario !== 'offline') return;
     walked.current = route.key;
     navigate('/location', { replace: true, state: null });
     if (permitted) walkToCar();
@@ -158,7 +158,9 @@ function VehicleLocation({ active }: { active: boolean }) {
             <h2>{demoAddress ? '世纪公园' : addressLabel ? '车辆位置' : raw ? '坐标位置' : '暂无定位'}</h2>
             {m.current.driving && m.current.speedKmh != null ? <span>{Math.round(m.current.speedKmh)} km/h</span> : updated && <span>{updated}</span>}
           </div>
-          <p className="parking-description">{addressLabel || (raw ? formatted : '等待车辆位置更新，可检查定位实体映射。')}</p>
+          <p className="parking-description">{addressLabel || (raw ? formatted : m.mode === 'ha' ?
+            '等待车辆位置更新，可检查定位实体映射。' : m.mode === 'backend' ?
+              '等待车辆上报位置，可在后端检查定位授权。' : '等待车辆上报位置。')}</p>
           <div className="loc-actions">
             <button type="button" className="btn ink-button" disabled={!point || !m.simulated && !ready} onClick={walkToCar}><Icon name="route" size={19} />步行到车</button>
             <button type="button" className="btn secondary" disabled={!!reason('find')} onClick={find}><Icon name="carHorn" size={19} />鸣笛寻车</button>

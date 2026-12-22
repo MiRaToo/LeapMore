@@ -73,6 +73,7 @@ const server = createServer(async (req, res) => {
     if (fail === 'normal') { bearer.add('local-manual-fixture'); bearer.add('mock-access-' + refreshed); }
     json(totals); return;
   }
+  if (url.pathname === '/fixture-clock') { json({ at, tripAt: at - 55 * minute, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone }); return; }
   if (url.pathname === '/fixture-stats') { json(totals); return; }
   if (url.pathname === '/fixture-overlap' && req.method === 'POST') {
     const [tripStart, tripEnd, chargeStart, chargeEnd] = ['tripStart', 'tripEnd', 'chargeStart', 'chargeEnd']

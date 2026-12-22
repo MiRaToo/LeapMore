@@ -5,7 +5,7 @@ import { energyWindow, previousEnergyWeek, sumEnergyComposition } from '../src/d
 import { CloudRateLimited, readDuringVehicleStateRecovery, retryVehicleStateRead,
   VehiclePolling, vehicleRateLimited, vehicleStateRetryDelay } from '../src/data/cloud/polling.ts';
 import { ServiceFailure } from '../src/data/serviceFailure.ts';
-import { cloudTripTimeout, deriveTrips, framesOf, withChargePositions } from '../src/data/ha/measurements.ts';
+import { cloudTripTimeout, deriveTrips, framesOf, vehicleCoordinates, withChargePositions } from '../src/data/ha/measurements.ts';
 import type { Frame, Reading } from '../src/data/ha/measurements.ts';
 import type { CarState } from '../src/data/types.ts';
 import { reconcileCharges, sampledCharges } from '../src/data/cloud/charges.ts';
@@ -17,6 +17,19 @@ import type { Tariff } from '../src/data/types.ts';
 
 const start = Date.UTC(2026, 10, 22, 16);
 const frame = (second: number, data: Reading): Frame => ({ at: start + second * 1000, data, changed: ['power', 'speed', 'odometer'] });
+
+test('vehicle positions use complete pairs and never turn a signed partial fix into an unsigned one', () => {
+  const backup = { 3725: '31', 3724: '119' }, legacy = { 2190: -32, 2191: -120 };
+  const missing = { latitude: null, longitude: null };
+  assert.deepEqual(vehicleCoordinates({ 3: -30, 2: -118, ...backup }), { latitude: -30, longitude: -118 });
+  assert.deepEqual(vehicleCoordinates({ 3: 30, ...backup, ...legacy }), { latitude: 31, longitude: 119 });
+  assert.deepEqual(vehicleCoordinates({ 2: -118, ...backup, ...legacy }), { latitude: -32, longitude: -120 });
+  assert.deepEqual(vehicleCoordinates({ 3: -30, ...backup }), missing);
+  assert.deepEqual(vehicleCoordinates({ 3: 30, 3724: 119, 2190: -32 }), missing);
+  assert.deepEqual(vehicleCoordinates({ 3: 91, 2: 118, ...backup }), missing);
+  assert.deepEqual(vehicleCoordinates({ 3725: 31, 3724: 181, ...legacy }), missing);
+  assert.deepEqual(vehicleCoordinates({ 3: 0, 2: 0, ...backup }), { latitude: 0, longitude: 0 });
+});
 
 test('repeated timestamps cannot confirm parking by elapsed wall time; a fresh plug change can end the drive', () => {
   const tracker = new RepeatedReportParking();
@@ -44,6 +57,8 @@ test('Vehicle reports drive the HA polling tiers and rate-limit cooldown', () =>
   const parked = { isDriving: false, parked: true, locked: true, charging: 'unplugged' } as const;
   policy.observe({ ...parked, reportedAt: start }, start);
   assert.equal(policy.delay(start), 60_000);
+  assert.equal(policy.delay(start + 200, true), 6_000);
+  assert.equal(policy.delay(start + 300), 60_000, 'viewing never changes the parked policy');
   policy.observe({ ...parked, locked: false, reportedAt: start + 1000 }, start + 1000);
   assert.equal(policy.delay(start + 1000), 6000);
   policy.observe({ ...parked, locked: false, reportedAt: start + 600_000 }, start + 600_000);
@@ -54,6 +69,8 @@ test('Vehicle reports drive the HA polling tiers and rate-limit cooldown', () =>
   assert.equal(policy.delay(start + 608_000), 6000);
   policy.observe({ ...parked, charging: 'charging', reportedAt: start + 614_000 }, start + 614_000);
   assert.equal(policy.delay(start + 614_000), 60_000);
+  assert.equal(policy.delay(start + 614_001, true), 6_000);
+  assert.equal(policy.delay(start + 614_002), 60_000);
 
   assert.ok(vehicleRateLimited({ _status: 429, code: 0 }));
   assert.ok(vehicleRateLimited({ code: 1023 }));
@@ -61,6 +78,7 @@ test('Vehicle reports drive the HA polling tiers and rate-limit cooldown', () =>
   assert.ok(!vehicleRateLimited({ code: 0, message: '请求成功' }));
   policy.rateLimit(start + 620_000);
   assert.equal(policy.delay(start + 620_000), 120_000);
+  assert.equal(policy.delay(start + 620_000, true), 120_000, 'a foreground app must still obey rate limits');
   assert.throws(() => policy.beforeRequest(start + 621_000), CloudRateLimited);
   policy.beforeRequest(start + 740_000);
   assert.throws(() => policy.beforeRequest(start + 741_000), CloudRateLimited);

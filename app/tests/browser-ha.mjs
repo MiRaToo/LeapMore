@@ -1,11 +1,14 @@
 import { browser,wait } from './cdp.mjs';
+import { checked, phoneSwitch, syncSwitch } from './record-sources.mjs';
 import assert from 'node:assert/strict';
 const app=process.env.LEAPMORE_HA_TEST_APP ?? 'http://127.0.0.1:5176/', ha=process.env.LEAPMORE_HA_TEST_ORIGIN ?? 'http://127.0.0.1:8139';
 const b=await browser('about:blank');
 const mode=name=>fetch(ha+'/fixture-mode?mode='+name,{method:'POST'});
 const stats=()=>fetch(ha+'/fixture-stats').then(r=>r.json());
 const find=(s)=>`Array.from(document.querySelectorAll('button,a')).find(e=>e.textContent.trim()===${JSON.stringify(s)})`;
-async function click(s){await b.run(`(() => { const e=${find(s)}; if(!e) throw new Error('missing '+${JSON.stringify(s)}); e.click(); })()`);await wait(125);}
+async function click(s){
+ if (s === '立即同步') await text(/立即同步/);
+ await b.run(`(() => { const e=${find(s)}; if(!e) throw new Error('missing '+${JSON.stringify(s)}); e.click(); })()`);await wait(125);}
 async function fill(sel,value,select=false){
  if(select){await b.click(sel); await b.click('dialog[open] [data-value="'+value+'"]'); return;}
  await b.run(`(() => {const e=document.querySelector(${JSON.stringify(sel)}); if(!e)throw new Error(${JSON.stringify(sel)}); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(e,${JSON.stringify(value)}); e.dispatchEvent(new Event('input',{bubbles:true}));})()`);
@@ -53,6 +56,15 @@ async function tap(point) {
   await b.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
 }
 try{
+ const { at, tripAt, timeZone } = await fetch(ha + '/fixture-clock').then(r => r.json());
+ assert.ok(Number.isSafeInteger(at) && Number.isSafeInteger(tripAt) && timeZone);
+ await b.send('Emulation.setTimezoneOverride', { timezoneId: timeZone });
+ const localDate = ms => new Intl.DateTimeFormat('sv-SE', { timeZone }).format(ms);
+ const today = localDate(at), tripDay = localDate(tripAt);
+ // Today's official reading replaces same-day estimates. Before 00:55 the
+ // fixture trip belongs to yesterday and adds 10 km to this month's total.
+ const separateTrip = tripDay !== today && tripDay.slice(0, 7) === today.slice(0, 7);
+ const monthKm = separateTrip ? /本月行驶\s*27\.5\s*km/ : /本月行驶\s*17\.5\s*km/;
  await b.send('Storage.clearDataForOrigin', { origin: new URL(app).origin, storageTypes: 'local_storage,indexeddb' });
  await b.navigate(app+'#/ha');
  await text(/登录 Home Assistant/); await mode('state'); await fill('[aria-label="HA 地址"]',ha); await click('登录 Home Assistant');
@@ -212,7 +224,10 @@ try{
  assert.match(await b.run("document.querySelector('.period-summary').innerText"), /36\.2\s*kWh[\s\S]*2 次/);
  await route('/charges/ha-charge-older-dc'); await text(/20\.0\s*kWh/); assert.equal(await b.run("!!document.querySelector('.sample-timeline')"), false);
  await route('/records-source');
- await b.run("[...document.querySelectorAll('.source-opt')].find(el=>el.querySelector('b').textContent==='关闭记录').click()");
+ assert.equal(await b.run(`!!document.querySelector(${JSON.stringify(phoneSwitch)})`), false);
+ assert.ok(await b.run(checked(syncSwitch, true)));
+ await b.click(syncSwitch);
+ assert.ok(await b.run(checked(syncSwitch, false)));
  await mode('offline');
  await route('/records?tab=charges'); await b.reload();
  await text(/36\.2\s*kWh[\s\S]*2 次/);
@@ -220,7 +235,9 @@ try{
  await route('/trips/ha-trip-ledger-test'); await text(/10\.0\s*km/);
  assert.ok(await b.run('!!document.querySelector(".amap-route circle")'), '关闭同步后可离线读取已经查看过的轨迹');
  await mode('normal'); await route('/records-source');
- await b.run("[...document.querySelectorAll('.source-opt')].find(el=>el.querySelector('b').textContent==='HA 同步').click()");
+ assert.ok(await b.run(checked(syncSwitch, false)));
+ await b.click(syncSwitch);
+ assert.ok(await b.run(checked(syncSwitch, true)));
  await route('/records?tab=charges');
  await choosePeriod('本月');
  await route('/records');
@@ -322,9 +339,10 @@ try{
  await text(/行驶能耗构成\s*4\.2/);
  assert.equal(await b.run("document.querySelector('.composition-card input[type=date]')"),null);
  assert.equal(await b.run('document.querySelectorAll(".expense-plot rect").length'),2);
- await text(/耗电/); await text(/17.5/); assert.match(await b.run('document.querySelector("#energy-day-reading").textContent'),/\d|—/);
+ await text(/耗电/); await text(monthKm); assert.match(await b.run('document.querySelector("#energy-day-reading").textContent'),/\d|—/);
  await b.click('[aria-label="时间范围"] button:nth-child(2)');
- await text(/17.5/);
+ await text(monthKm);
+ console.log('PASS monthly mileage', separateTrip ? 'cross-date 27.5 km' : 'same-date 17.5 km');
  const beforeStatsReturn = await stats();
  assert.ok(beforeStatsReturn.energy >= 1);
  await route('/mine'); await route('/energy');
@@ -420,7 +438,8 @@ try{
  assert.equal(await b.run("document.querySelectorAll('dialog[open]').length"), 0);
  await mode('normal'); await click('手动输入长期访问令牌'); await fill('[aria-label="访问令牌"]','local-manual-fixture'); await click('连接并测试'); await text(/已连接/); await text(/立即同步/);
  await route('/records-source'); await text(/清理本地记录/); await b.run("Array.from(document.querySelectorAll('button.row')).find(e=>e.innerText.includes('清理本地记录')).click()");await text(/输入「清除本地记录」/);
- await fill('[aria-label="输入清除本地记录"]','清除本地记录');await click('清除记录');await text(/关闭记录/); assert.equal(await b.run("document.querySelector('.source-opt.on b')?.textContent"), '关闭记录');
+ await fill('[aria-label="输入清除本地记录"]','清除本地记录');await click('清除记录');await text(/本车本地记录已清理/);
+ assert.ok(await b.run(checked(syncSwitch, false)));
  await route('/records'); await b.reload(); await text(/暂无行程记录/);
  await route('/records?tab=charges'); await text(/暂无充电记录/);
  assert.equal(await b.run('document.querySelectorAll(".trip-row").length'), 0);
@@ -439,6 +458,8 @@ try{
  await route('/home'); assert.doesNotMatch(await text(/登录零跑查看实时车况/),/19%/);
  await route('/records'); await checkLatestDay(); await text(/77.0 km/); assert.doesNotMatch(await b.run('document.body.innerText'),/10.0 km/);
  await route('/ha'); await fill('[aria-label="HA 车辆"]','LFB1A2B3C4D000001',true); await text(/已读取 1 条行程 · 1 条充电记录/);
+ // A cached history count can render before the new vehicle's state and ledger finish refreshing.
+ await text(/立即同步/);
  await mode('offline'); await click('立即同步'); await text(/网络不可用|服务暂不可用|连接中断/);
  await route('/records'); await checkLatestDay();
  await b.run(`document.querySelector('.trip-row').dispatchEvent(new KeyboardEvent('keydown', {key:'Delete', bubbles:true}))`);

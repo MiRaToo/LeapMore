@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { CSSProperties } from 'react';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { focusManager, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Capacitor } from '@capacitor/core';
 import widgetPalette from '../../data/widgetPalette.json';
 import { useMatch, useNavigate, useSearchParams } from 'react-router-dom';
@@ -42,9 +42,9 @@ function useWidgetData() {
   const power = current.charging === 'charging' && current.power !== null ? value(current.power, 1) + ' kW' : '';
   return { model, current, commands, controls, range, state, rangeLabel, power };
 }
-const widgetVehicle = (model: ReturnType<typeof useModelContext>) => model.mode === 'cloud' ? model.cloudKey : model.mode + ':' + model.vehicleId;
+const widgetVehicle = (model: ReturnType<typeof useModelContext>) => model.live ? model.cloudKey : model.mode + ':' + model.vehicleId;
 const widgetDirectScope = (model: ReturnType<typeof useModelContext>) =>
-  model.mode === 'cloud' && !model.expired ? model.operationScope : '';
+  model.live && !model.expired && (model.mode !== 'backend' || model.grants.control) ? model.operationScope : '';
 
 function useSurfacePin(surface: ControlSurface, scope: string) {
   return useQuery({ queryKey: surfacePinQueryKey(surface, scope), queryFn: () => hasSurfacePin(surface, scope), enabled: !!scope });
@@ -72,7 +72,11 @@ export function PublishWidget() {
   });
   const summary = model.vehicle && !model.expired ? {
     vehicle: widgetVehicle(model),
-    vehicleName: model.name,
+    vehicleName: model.name.trim() || '我的车辆',
+    // An unchanged report must not refresh the direct-control time limit.
+    ...(Capacitor.getPlatform() === 'ios' && current.reportedAt && {
+      reportPeriod: Math.floor(current.reportedAt / 300_000),
+    }),
     ...(direct && { directTarget: JSON.stringify([model.profileScope, model.vehicleId, model.vehicle.vin]),
       directActions: {
         lock: controls[0].enabled && commands.locked !== null ? commands.locked ? 'widget-unlock' : 'widget-lock' : '',
@@ -94,13 +98,77 @@ export function PublishWidget() {
     canTrunk: controls[2].enabled, canFind: controls[3].enabled,
   } : null;
   const serialized = JSON.stringify(summary);
-  const ready = model.booted && commands.demoControlsReady && (!summary || model.simulated || model.mode === 'ha' || model.controlStateReady || model.scenario === 'offline');
+  // During an iOS Keychain retry the shell is ready before the account is.
+  // Only a confirmed sign-out, access loss or deselection should clear the car.
+  const restoring = model.live && !model.expired && !model.client;
+  const ready = model.booted && !restoring && commands.demoControlsReady &&
+    (!summary || model.simulated || model.mode === 'ha' || model.controlStateReady || model.scenario === 'offline');
   useEffect(() => {
     if (!ready) return;
     const next = JSON.parse(serialized) as typeof summary;
-    if (next) void widgetBridge.update(next); else void widgetBridge.clear();
+    const ios = Capacitor.getPlatform() === 'ios';
+    let generation = 0;
+    let timer: number | undefined;
+    async function publish(attempt = 0) {
+      window.clearTimeout(timer);
+      const ticket = ++generation;
+      const ok = await (next ? widgetBridge.update(next) : widgetBridge.clear());
+      if (ticket !== generation || !ios) return;
+      window.dispatchEvent(new CustomEvent('leapmore-widget-written', { detail: ok }));
+      if (!ok && attempt < 2) timer = window.setTimeout(() => void publish(attempt + 1), attempt ? 5000 : 1000);
+    }
+    void publish();
+    if (!ios) return;
+    const retry = () => void publish();
+    const stop = focusManager.subscribe(active => { if (active) retry(); });
+    window.addEventListener('leapmore-widget-resync', retry);
+    return () => {
+      ++generation;
+      window.clearTimeout(timer);
+      stop();
+      window.removeEventListener('leapmore-widget-resync', retry);
+    };
   }, [ready, serialized]);
   return null;
+}
+
+function WidgetSyncStatus() {
+  const { vehicle, expired } = useModelContext();
+  const [failed, setFailed] = useState(false);
+  const query = useQuery({
+    queryKey: ['ios-widget-status'], queryFn: widgetBridge.status,
+    retry: false, gcTime: 0, refetchOnWindowFocus: 'always',
+  });
+  const { refetch, data } = query;
+  useEffect(() => {
+    let timer: number | undefined;
+    function written(event: Event) {
+      setFailed(!(event as CustomEvent<boolean>).detail);
+      window.clearTimeout(timer);
+      void refetch();
+      // Allow the extension to acknowledge the new timeline asynchronously.
+      timer = window.setTimeout(() => void refetch(), 3500);
+    }
+    window.addEventListener('leapmore-widget-written', written);
+    return () => { window.clearTimeout(timer); window.removeEventListener('leapmore-widget-written', written); };
+  }, [refetch]);
+  const note = query.isError ? '无法读取小组件状态，请检查应用与扩展是否为同一版本。' :
+    !data ? '正在检查小组件…' :
+    !data.extensionPresent ? '此安装包缺少小组件扩展。重新签名时请保留扩展。' :
+    !data.shared ? '共享存储不可用。请先解锁手机。如仍无效，检查应用与扩展的 App Group 签名权限。' :
+    failed ? '车况写入失败，请检查可用空间后重试。' :
+    !vehicle || expired ? '恢复连接并选择车辆后即可同步。' :
+    data.issue === 'empty' ? '等待应用同步本车车况。' :
+    data.issue ? '共享数据不完整，请重新同步。' :
+    data.configurationKnown && !data.configured ? '车况已写入，请将 LeapMore 车辆添加到桌面。' :
+    data.read ? '小组件已读取最近一次车况。' :
+    '车况已写入，等待系统刷新卡片。若长时间未更新，请检查应用和扩展的 App Group 是否一致。';
+  return <Section title="小组件同步">
+    <Row icon="clock" title="上次写入" right={stamp(data?.updatedAt)} />
+    <p className="tiny muted" role="status">{note}</p>
+    <button type="button" className="btn secondary sm" disabled={query.isFetching}
+      onClick={() => { window.dispatchEvent(new Event('leapmore-widget-resync')); void refetch(); }}>重新同步小组件</button>
+  </Section>;
 }
 
 function SurfaceControlSettings({ scope, surface, shortcutsTo }: { scope: string; surface: ControlSurface; shortcutsTo?: string }) {
@@ -152,7 +220,8 @@ function SurfaceControlSettings({ scope, surface, shortcutsTo }: { scope: string
       setBusy(false);
     }
   }
-  const detail = !scope ? '登录零跑账号并选择车辆后可开启。' :
+  const detail = !scope && model.mode === 'backend' ? '需要后端授权这部手机控制当前车辆。' :
+    !scope ? '登录零跑账号并选择车辆后可开启。' :
     isError || widget && support.isError ? '无法读取控车设置。' :
     widget && support.data === false ? '当前系统版本的桌面卡片会打开 App。' :
     widget ? '仅对本车的桌面小、中、大卡片生效。' :
@@ -188,7 +257,7 @@ export function WidgetAction() {
   const intent = controls.find(c => c.id === kind);
   useEffect(() => {
     if (handled.current || !model.booted || !model.vehicle || !commands.demoControlsReady) return;
-    if (model.mode === 'cloud' && !model.expired && !model.controlStateReady && model.scenario !== 'offline') return;
+    if (model.backendAccessPending || model.live && !model.expired && !model.controlStateReady && model.scenario !== 'offline') return;
     handled.current = true;
     navigate('/home', { replace: true });
     if (commands.command || commands.step) return;
@@ -210,7 +279,7 @@ export function WidgetAction() {
 export function WidgetControl({ request }: { request: WidgetControlRequest }) {
   const { controls, model, commands } = useWidgetData();
   const intent = controls.find(control => control.id === request.action);
-  const waiting = !model.booted || !commands.demoControlsReady || model.mode === 'cloud' && !!model.vehicle && !model.expired &&
+  const waiting = !model.booted || !commands.demoControlsReady || model.backendAccessPending || model.live && !!model.vehicle && !model.expired &&
     !model.controlStateReady && model.scenario !== 'offline';
   const [showProgress, setShowProgress] = useState(false);
   useEffect(() => {
@@ -341,6 +410,7 @@ export function WidgetPreview() {
     {platform === 'android' && <button type="button" className="btn accent widget-pin" onClick={pin}>
       添加 {size === 'small' ? '2×2' : columns + (large ? '×4' : '×2')} 到桌面
     </button>}
+    {platform === 'ios' && <WidgetSyncStatus />}
     <SurfaceControlSettings key={'widget:' + scope} surface="widget" scope={scope} />
     {(platform === 'ios' || platform === 'android') &&
       <SurfaceControlSettings key={'shortcut:' + scope} surface="shortcut" scope={scope} shortcutsTo={'/quick-controls?from=widgets' + (fromMine ? '&entry=mine' : '')} />}

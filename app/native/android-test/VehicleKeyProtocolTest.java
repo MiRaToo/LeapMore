@@ -39,7 +39,7 @@ public class VehicleKeyProtocolTest {
         };
         try {
             var key = new VehicleKeyConnection.Credential(VIN, "driver", "phone", "12:34:56:78:9A:BC", PEER,
-                CARD, "a;driver;phone;b;c;d", "AQID", true, 9, false, false, 0L, true, VehicleKeyProtocol.ECC, Zone.FAR, Zone.DEFAULT);
+                CARD, "a;driver;phone;b;c;d", "AQID", true, 9, false, false, 0L, true, VehicleKeyProtocol.ECC, Zone.FAR, Zone.DEFAULT, false);
             key.validate();
             VehicleKeyConnection.Credential.save(isolated, key);
             String stored = base.getSharedPreferences(testStore, Context.MODE_PRIVATE)
@@ -58,6 +58,18 @@ public class VehicleKeyProtocolTest {
             assertFalse(restored.status().toString().contains(CARD));
             assertEquals(Zone.FAR, restored.zone());
             assertTrue(restored.status().getBoolean("zonePending"));
+            VehicleKeyConnection.Credential.save(isolated, restored.pause());
+            var paused = VehicleKeyConnection.Credential.read(isolated);
+            assertNotNull(paused);
+            assertTrue(paused.paused());
+            assertFalse(paused.waitForVehicle());
+            assertFalse(paused.status().getBoolean("enabled"));
+            assertFalse(paused.status().getBoolean("pending"));
+            assertFalse(paused.status().getBoolean("zonePending"));
+            assertFalse(paused.withMinor(8).confirmed(Zone.NEAR).waitForVehicle());
+            assertFalse(paused.status().toString().contains(CARD));
+            assertThrows(org.json.JSONException.class,
+                () -> VehicleKeyConnection.Credential.decode(paused.encode().put("paused", "false")));
             var confirmed = restored.withMinor(8).confirmed(Zone.FAR);
             assertFalse(confirmed.status().getBoolean("zonePending"));
             var newerSelection = restored.confirmed(Zone.NEAR);
@@ -67,12 +79,14 @@ public class VehicleKeyProtocolTest {
             assertFalse(confirmed.pending());
             assertFalse(confirmed.waitForVehicle());
             var legacy = confirmed.encode();
+            legacy.remove("paused");
             legacy.remove("pending");
             legacy.remove("sharedUntil");
             legacy.remove("keyType");
             legacy.remove("zone");
             legacy.remove("appliedZone");
             var owner = VehicleKeyConnection.Credential.decode(legacy);
+            assertFalse(owner.paused());
             assertFalse(owner.pending());
             assertNull(owner.sharedUntil());
             assertEquals(VehicleKeyProtocol.ECC, owner.keyType());
@@ -86,7 +100,7 @@ public class VehicleKeyProtocolTest {
     @Test public void remoteEnrollmentPreservesAutomaticModeAndRejectsInvalidMaterial() throws Exception {
         var key = new VehicleKeyConnection.Credential(VIN, "driver", "phone", "12:34:56:78:9A:BC", PEER,
             CARD, "a;driver;phone;b;c;d", "AQID", true, 9, true, false, 2_000_000_000_000L, true,
-            VehicleKeyProtocol.ECC, Zone.DEFAULT, Zone.DEFAULT);
+            VehicleKeyProtocol.ECC, Zone.DEFAULT, Zone.DEFAULT, false);
         var saved = VehicleKeyConnection.Credential.decode(key.encode());
         assertTrue(saved.autoUnlock());
         assertFalse(saved.autoLock());

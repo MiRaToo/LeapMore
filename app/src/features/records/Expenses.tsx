@@ -4,6 +4,7 @@ import { localDay } from '../../data/ha/measurements';
 import { haChargeSessions, haOlderChargeSessions } from '../../data/ha/ledger';
 import { chargeCostTotals, chargeWindowStart } from '../../data/tariff';
 import { combineCharges } from '../../data/combinedRecords';
+import { chargeEnergy } from '../../data/recordEnergy';
 import { StatIcon } from './PeriodMetric';
 import { Seg } from '../../ui/components';
 import { useModelContext } from '../context';
@@ -14,25 +15,26 @@ import { useChartReveal } from './useChartReveal';
 export const costText = (cost: number | null) => cost === null ? '—' : '¥' + cost.toFixed(2);
 
 export function useExpenseCharges(m: ReturnType<typeof useModelContext>, days: number, visible = true) {
-  const { config, vin } = m.ha;
-  const useHA = visible && m.usesHA && m.canSee('mileage') && m.ha.connected && !!vin;
+  const { config, vin, querySource } = m.ha;
+  const useHA = visible && m.usesHA && m.ha.autoSync && m.canSee('mileage') && m.ha.connected && !!vin;
   const recent = useQuery({
-    queryKey: ['ha', 'cost-charges', config?.url, vin],
+    queryKey: ['ha', 'cost-charges', querySource, vin, config?.localScope],
     queryFn: ({ signal }) => haChargeSessions(config!, vin, 31, signal),
-    enabled: useHA, retry: false, staleTime: 120_000,
+    enabled: useHA, meta: m.ha.syncMeta, retry: false, staleTime: 120_000,
   });
   const older = useQuery({
-    queryKey: ['ha', 'cost-archive', config?.url, vin],
+    queryKey: ['ha', 'cost-archive', querySource, vin, config?.localScope],
     queryFn: ({ signal }) => haOlderChargeSessions(config!, vin, signal),
-    enabled: useHA && days === 90, retry: false, staleTime: 120_000,
+    enabled: useHA && days === 90, meta: m.ha.syncMeta, retry: false, staleTime: 120_000,
   });
   const charges = useMemo(() => {
     if (!useHA || m.simulated) return m.records.charges;
     const rows = [...new Map([...(days === 90 && older.data ? older.data.charges : []),
       ...m.ha.records.charges, ...(recent.data ?? [])].map(charge => [charge.id, charge])).values()];
     const combined = combineCharges(m.cloudRecords.charges, rows);
-    return m.visibleCharges(combined.charges, combined.aliases);
-  }, [days, useHA, m.simulated, m.records.charges, m.ha.records.charges, m.cloudRecords.charges, m.visibleCharges, recent.data, older.data]);
+    const visible = m.visibleCharges(combined.charges, combined.aliases);
+    return m.live ? visible.map(row => chargeEnergy(row, m.energySettings)) : visible;
+  }, [days, useHA, m.live, m.simulated, m.records.charges, m.ha.records.charges, m.cloudRecords.charges, m.visibleCharges, m.energySettings, recent.data, older.data]);
   const partial = m.usesHA && useHA && (recent.isError ||
     (days === 90 && !older.isFetching && (older.isError || older.data?.coverage !== 'complete')));
   return { charges, partial, loading: useHA && (recent.isLoading || days === 90 && older.isLoading) };

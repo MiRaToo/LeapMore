@@ -123,7 +123,7 @@ function ControlPanel({ scope, bluetooth, close }: { scope: string; bluetooth: V
     const count = plans?.filter(p => p.enable && !planExpired(p)).length;
     const enabled = bluetooth.demo ? readSetting<{ enabled?: boolean }>('demo-bluetooth-key:' + scope, {}).enabled ?? true
       : bluetooth.keyConfig?.enabled;
-    const keyStatus = enabled == null ? bluetooth.keyLive ? '读取中' : '不可用' :
+    const keyStatus = bluetooth.backend && !bluetooth.delegated ? '查看状态' : bluetooth.keyConfig?.paused ? '已暂停' : enabled == null ? bluetooth.keyLive ? '读取中' : '不可用' :
       !enabled ? '已关闭' : bluetooth.keySession ? '已连接' : bluetooth.keyConfig?.pending ? '已开启 · 待连接' : '已开启';
     return <Sheet key="menu" title="车辆控制" showClose close={close} className="control-menu">
       <ControlNotice />

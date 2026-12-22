@@ -69,8 +69,7 @@ final class LeapRecordingStore extends SQLiteOpenHelper {
             String outcome = s.at == 0 || now - s.at > 1_800_000L ? "invalidTime" : "repeat";
             boolean connected = !s.moving() && s.plugged();
             if (s.at > last && now - s.at <= 1_800_000L) {
-                insert(db, scope, s.at, "report",
-                    RecorderCloud.json("payload", s.payload, "t03", s.t03, "received", now, "delay", delay));
+                insert(db, scope, s.at, "report", s.report(delay, now, true));
                 last = s.at;
                 plugged = connected;
                 written = System.currentTimeMillis();

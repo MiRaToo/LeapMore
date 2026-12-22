@@ -209,6 +209,7 @@ html.widget-control-window, .widget-control-window body, .widget-control-window 
 .home-entries .entry-ic { width: 24px; height: 24px; color: var(--icon-outline); background: none; }
 .home-entries .entry-title { font-size: 12px; }
 .home-entries .entry[data-pressure-alert] .entry-ic { position: relative; }
+.home-entries .entry[data-pressure-alert] :is(.entry-title, .entry-ic) { color: var(--error); }
 .home-entries .entry[data-pressure-alert] .entry-ic::after { content: ''; position: absolute; top: -1px; right: -4px; width: 6px; height: 6px; border-radius: 50%; background: var(--error); }
 .home-entries .entry[data-scheduled]::after { content: ''; position: absolute; inset-block-start: 8px; inset-inline-end: 8px; width: 7px; height: 7px; border-radius: 50%; background: var(--success); }
 .vehicle-surfaces { position: relative; }
@@ -309,13 +310,23 @@ button.vcard { appearance: none; font: inherit; text-align: left; color: inherit
 .ha-connected dl, .ha-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 .ha-connected dl { padding-top: 14px; border-top: 1px solid var(--line); margin: 16px 0 12px; }
 .ha-connected dt { font-size: 12px; color: var(--text2); }
+.backend-recording { padding-block: 12px; margin-top: 10px; border-top: 1px solid var(--line); }
+.backend-recording p { font-size: 13px; color: var(--text2); line-height: 1.55; margin: 4px 0 0; }
+.backend-recording p:first-child { display: flex; align-items: baseline; flex-wrap: wrap; justify-content: space-between; gap: 3px 8px; margin: 0; }
+.backend-recording strong { color: var(--text); font-size: 14px; font-weight: 550; }
+.backend-recording[data-attention=true] strong { color: var(--warning); }
+.backend-recording p span { font-size: 12px; }
 .ha-connected dd { font-size: 14px; margin: 5px 0 0; font-weight: 550; }
 .ha-actions .btn.ghost { color: var(--error); }
 .ha-settings .mapping-row { font-size: 14px; }
 .ha-settings .ha-login-form { margin-top: 12px; }
-.records-source .source-opt { min-height: 50px; padding: 10px 12px; box-shadow: none; background: var(--card-2); }
-.records-source .source-opt.on { background: rgba(var(--accent-rgb), .1); }
-.records-source .source-opt b { font-size: 14px; font-weight: 500; }
+.records-source .switch::before { content: ""; position: absolute; inset: -9px -4px; }
+.records-source .switch:disabled { opacity: .5; }
+.records-source .btn { min-height: 44px; }
+.records-source .row .t { white-space: normal; }
+.records-source .row .v { flex: none; }
+.records-source .row .t small { line-height: 1.45; }
+.records-source .row + .btn { margin-top: 8px; }
 .records-source .tiny { margin: 12px 0 0; line-height: 1.5; }
 .records-source .row { padding-inline: 0; min-height: 48px; }
 .ha-range > span { display: block; margin-bottom: 8px; }
@@ -440,6 +451,8 @@ html[data-theme=dark] .sample-card { --sample-temp: #f4ae7b; }
 .record-detail-content .amap-view, .trip-thumbnail { background: #e6edf3; color-scheme: only light; }
 html[data-theme='dark'] :is(.record-detail-content .amap-view, .trip-thumbnail) { background: var(--card-2); color-scheme: only dark; }
 .trip-map-placeholder { display: flex; align-items: center; justify-content: center; gap: 8px; color: var(--text2); font-size: 13px; }
+.trip-track-once { display: grid; justify-items: center; gap: 6px; }
+.trip-track-once .link { min-height: var(--tap-size); }
 .trip-thumbnail { position: relative; display: grid; place-items: center; min-width: 0; overflow: hidden; border-radius: 8px; aspect-ratio: 16 / 9; }
 .trip-thumbnail-map { position: absolute; inset: 0; }
 .trip-thumbnail-empty { display: flex; flex-direction: column; align-items: center; gap: 2px; color: var(--text2); text-align: center; font-size: 9px; line-height: 1.2; }
@@ -494,12 +507,34 @@ html[data-theme='dark'] :is(.record-detail-content .amap-view, .trip-thumbnail) 
 .appearance-preview { position: relative; min-height: 0; overflow: hidden; background: #dbe7f2; color: #253443; }
 .appearance-preview[data-scene='night'] { background: var(--night-floor); color: #ecf2fa; }
 .appearance-preview[data-scene='aurora'] { background: #101a2b; color: #ecf2fa; }
+.appearance-preview:not([data-scene='night']):not([data-scene='aurora']) .hud .iconbtn.glass {
+  color: #22344b; background-color: rgba(250, 253, 255, .85);
+}
 .appearance-preview[data-scene='night'] .hud .glass, .appearance-preview[data-scene='aurora'] .hud .glass { background: rgba(13, 24, 41, .72); color: #ecf2fa; }
 .appearance-preview .hud { top: max(10px, calc(var(--safe-top) + 4px)); }
 .vehicle-scene .c3d-stage::after { display: none; }
 .appearance-preview .c3d-tip { bottom: 8px; color: inherit; pointer-events: none; }
 .appearance-preview[data-scene='night'] .c3d-tip { text-shadow: 0 1px 3px var(--night-floor); }
 .appearance-preview[data-scene='aurora'] .c3d-tip { text-shadow: 0 1px 3px #101a2b; }
+.appearance-preview[data-scene]:not([data-scene='night']):not([data-scene='aurora']) .c3d-tip {
+  text-shadow: 0 1px 3px #fffd, 0 0 6px #fffa;
+}
+/* The packaged panoramas contain two half turns stacked vertically. Crop
+   the first one without sampling the second sky behind the front wheels. */
+.imported-backdrop {
+  position: absolute; inset: 0; pointer-events: none;
+  background: linear-gradient(#bdd7ef, #f1f6f9 61%, #cedce6 76%, #dce8f0);
+}
+.bg-night .imported-backdrop {
+  background: radial-gradient(circle at 72% 24%, #eef5ff 0 2%, #d4e4ff33 2.3%, transparent 10%),
+    linear-gradient(#0a1323, #172d49 45%, #385570 63%, #243749 65%, var(--night-floor));
+}
+.imported-backdrop[data-scene] {
+  background-size: auto 410%; background-position: 19% 33.8%; background-repeat: repeat-x;
+}
+.home-model .imported-backdrop[data-scene] { background-size: auto 310%; background-position-y: 26%; }
+.imported-backdrop[data-scene='autumn'] { background-position-x: 38%; }
+.imported-backdrop[data-scene='summer'], .imported-backdrop[data-scene='winter'] { background-position-x: 63%; }
 .appearance-controls { min-width: 0; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 10px 12px 14px; background: var(--bg); }
 .appearance-panel-heading { display: flex; align-items: center; gap: 8px; }
 .appearance-panel-heading > div { min-width: 0; margin-inline-end: auto; }
@@ -594,6 +629,17 @@ html[data-theme='dark'] :is(.record-detail-content .amap-view, .trip-thumbnail) 
   .screen .tab-indicator, .app-dialog .sheet, .app-dialog.scrim, .cmd-spin, .c3d-loader::before { transition: none; animation: none; }
 }
 .car-image-missing { width: 100%; height: 100%; display: flex; flex-direction: column; justify-content: center; align-items: center; gap: 8px; color: var(--text2); }
+.model-fallback {
+  position: absolute; inset: auto 0 4px; display: flex; align-items: center; justify-content: center;
+  gap: 10px; color: var(--text2); font-size: 12px;
+}
+.model-fallback .link { min-height: var(--tap-size); font-weight: 600; }
+.home-model .model-fallback { bottom: 11%; color: #384b5e; }
+[data-night-sky] .home-model .model-fallback { color: #e1ecf7; }
+.home-model[data-model-fallback] img.static3d:not([data-landscape]) { height: calc(47% - var(--tap-size)); }
+.c3d-stage[data-model-fallback] img.static3d.contain { padding-bottom: calc(var(--tap-size) + 14px); }
+.c3d-stage .model-fallback { bottom: 14px; color: #384d5c; }
+.c3d-stage .model-fallback .link { color: #135991; }
 .vcard-icon { display: grid; place-items: center; flex: 0 0 72px; color: var(--text2); }
 html[data-theme="light"] { color-scheme: only light; }
 html[data-theme="dark"] { color-scheme: dark; }
@@ -638,8 +684,17 @@ html[data-theme="dark"] { color-scheme: dark; }
 .control-help { margin: 0; font-size: 12px; line-height: 1.5; color: var(--text2); }
 .ble-status { margin-left: auto; gap: 4px; color: var(--text2); font-size: 11px; font-weight: 500; }
 .ble-status svg { flex: none; }
-.bluetooth-key-card .secH .switch { margin-inline-start: auto; }
+.bluetooth-key-card .secH :is(.switch, .pill) { margin-inline-start: auto; }
 .bluetooth-key-card .row { padding-inline: 0; }
+.key-authorization > .hint { margin-block: 6px 14px; line-height: 1.55; }
+.key-authorization > .control-help { margin-block: 10px; }
+.backend-key-record { margin: 0 0 12px; font-size: 14px; line-height: 1.55; }
+.key-radio-open { min-height: 44px; padding-inline: 0; }
+.key-radio-report .row { padding-inline: 0; }
+.key-radio-report .control-help { margin: 10px 0 16px; }
+.official-key-shortcut { margin-top: 14px; }
+.key-radio-open + .official-key-shortcut { margin-top: 4px; }
+.official-key-shortcut [role="alert"] { color: var(--error); }
 .bluetooth-key-warning .hint > svg { margin-top: 2px; color: currentColor; }
 .bluetooth-key-warning ul { display: grid; gap: 3px; margin: 0; padding: 0; list-style: none; line-height: 1.5; }
 .bluetooth-key-warning-actions { display: flex; flex-wrap: wrap; gap: 0 12px; }

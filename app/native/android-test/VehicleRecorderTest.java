@@ -49,6 +49,9 @@ public class VehicleRecorderTest {
     private static volatile long reported;
     private static volatile int listReads;
     private static int routeReads;
+    private static boolean backendMileage, backendLocation, reportMileage, reportLocation;
+    private static String backendError;
+    private static int backendReads;
 
     @BeforeClass
     public static void interceptCloud() {
@@ -56,6 +59,7 @@ public class VehicleRecorderTest {
             @Override
             protected URLConnection openConnection(URL url) {
                 return new HttpsURLConnection(url) {
+                    private final ByteArrayOutputStream sent = new ByteArrayOutputStream();
                     @Override
                     public int getResponseCode() {
                         if (checkTimeouts) {
@@ -72,11 +76,14 @@ public class VehicleRecorderTest {
                     }
                     @Override
                     public OutputStream getOutputStream() {
-                        return new ByteArrayOutputStream();
+                        return sent;
                     }
                     @Override
                     public InputStream getInputStream() {
                         try {
+                            if ("recorder.invalid".equals(url.getHost()))
+                                return new ByteArrayInputStream(RecorderCloud.bytes(pairedResponse(url,
+                                    getRequestProperty("Authorization"), sent.toString("UTF-8")).toString()));
                             return new ByteArrayInputStream(RecorderCloud.bytes(
                                 response(url, getRequestProperty("token")).toString()));
                         } catch (Exception e) {
@@ -106,6 +113,106 @@ public class VehicleRecorderTest {
                 };
             }
         });
+    }
+    private static JSONArray pairedCars(boolean mileage, boolean location) throws Exception {
+        return new JSONArray().put(RecorderCloud.json("id", "car", "vin", vin,
+            "grants", RecorderCloud.json("mileage", mileage, "location", location)));
+    }
+    private static JSONObject pairedResponse(URL url, String authorization, String body) throws Exception {
+        boolean ha = url.getPath().startsWith("/api/leapmotor/app/v1/");
+        String prefix = ha ? "/api/leapmotor/app/v1/" : "/api/v1/";
+        assertEquals(ha ? "Bearer fixture-ha" : "Bearer fixture-device-token-for-records", authorization);
+        JSONObject params = new JSONObject(body);
+        if (ha) {
+            assertEquals("fixture-device-token-for-records", params.getString("device_token"));
+            params = params.getJSONObject("params");
+        }
+        if (url.getPath().equals(prefix + "vehicles")) {
+            assertEquals(0, params.length());
+            return RecorderCloud.json("result", pairedCars(backendMileage, backendLocation));
+        }
+        assertEquals(prefix + "state", url.getPath());
+        assertEquals("car", params.getString("vehicle_ref"));
+        assertEquals(Boolean.TRUE, params.opt("refresh"));
+        backendReads++;
+        if (backendError != null) return RecorderCloud.json("error", RecorderCloud.json("code", backendError));
+        long at = System.currentTimeMillis();
+        return RecorderCloud.json("result", RecorderCloud.json("vehicleId", "car", "reportedAt", at,
+            "mileageAllowed", reportMileage, "locationAllowed", reportLocation, "controlAllowed", false,
+            "updatedAt", at, "freshness", "fresh", "tirePressureKpa", new JSONArray(), "speedKmh", 40,
+            "charging", "unplugged", "latitude", 31, "longitude", 121, "ignored", "private"));
+    }
+    @Test
+    public void pairedRecordingRechecksDeviceVehicleAndGrantsOnEveryPoll() throws Exception {
+        Context c = testContext();
+        JSONObject binding = binding().put("account", "backend:fixture:device")
+            .put("scope", "0467cc116b09eff37bf96d14383df4d2").put("queue", "8ea0c9501512c9718090debc82eff1d7");
+        String origin = "https://recorder.invalid";
+        JSONObject connection = RecorderCloud.json("accountScope", binding.getString("account"),
+            "deviceId", "device", "instanceId", "fixture", "url", origin, "vehicles", pairedCars(true, true),
+            "token", "fixture-device-token-for-records");
+        try {
+            for (String kind : new String[] {"server", "ha"}) {
+                backendReads = 0;
+                reportLocation = reportMileage = backendLocation = backendMileage = true;
+                backendError = null;
+                LeapVaultPlugin.store(c, "leapmore-backend", connection.put("kind", kind).toString());
+                if ("ha".equals(kind)) LeapVaultPlugin.store(c, "ha-credential",
+                    RecorderCloud.json("origin", origin, "access", "fixture-ha").toString());
+                VehicleRecorderClient paired = new VehicleRecorderClient(c, binding);
+                assertTrue(paired.authorized());
+                assertFalse(new VehicleRecorderClient(c, binding()).authorized());
+                for (String key : new String[] {"vin", "device", "vehicle", "account", "scope", "queue"}) {
+                    JSONObject other = new JSONObject(binding.toString()).put(key, "backend:other:device");
+                    assertFalse(new VehicleRecorderClient(c, other).authorized());
+                }
+                RecordingSample s = paired.poll();
+                assertTrue(s.moving());
+                assertEquals(31, s.state.getDouble("latitude"), 0);
+                assertFalse(s.state.has("ignored"));
+                assertEquals(6000, paired.delay(s, s.at));
+                String queue = VehicleRecorderClient.journalScope(paired.account, paired.id, paired.vin);
+                assertEquals("8ea0c9501512c9718090debc82eff1d7", queue); // recordingJournalScope fixture in the web client
+                JSONObject batch = RecorderCloud.json("rows", new JSONArray().put(s.report(6000, s.at, true)));
+                VehicleRecorderClient.checkBatch(c, queue, batch);
+                try { VehicleRecorderClient.checkBatch(c, scope, batch); fail("different device or vehicle"); }
+                catch (RecorderCloud.Failure e) { assertEquals("binding", e.kind); }
+                JSONObject reduced = new JSONObject(connection.toString()).put("vehicles", pairedCars(true, false));
+                LeapVaultPlugin.store(c, "leapmore-backend", reduced.toString());
+                VehicleRecorderClient.checkBatch(c, queue, batch);
+                assertTrue(batch.getJSONArray("rows").getJSONObject(0).getJSONObject("state").isNull("longitude"));
+                LeapVaultPlugin.store(c, "leapmore-backend", reduced.put("vehicles", pairedCars(false, false)).toString());
+                try { VehicleRecorderClient.checkBatch(c, queue, batch); fail("revoked queue"); }
+                catch (RecorderCloud.Failure e) { assertEquals("revoked", e.kind); }
+                LeapVaultPlugin.store(c, "leapmore-backend", connection.toString());
+                backendLocation = false;
+                assertTrue(paired.poll().state.isNull("latitude"));
+                backendMileage = false;
+                try { paired.poll(); fail("missing grant"); }
+                catch (RecorderCloud.Failure e) { assertEquals("revoked", e.kind); }
+                assertEquals(2, backendReads);
+                backendMileage = true;
+                backendLocation = true;
+                reportLocation = false;
+                assertTrue(paired.poll().state.isNull("latitude"));
+                reportMileage = false;
+                try { paired.poll(); fail("state grant revoked during poll"); }
+                catch (RecorderCloud.Failure e) { assertEquals("revoked", e.kind); }
+                reportMileage = true;
+                for (String code : new String[] {"unauthorized", "upstream_auth", "rate_limited", "vehicle_unavailable"}) {
+                    backendError = code;
+                    try { paired.poll(); fail("rejected report"); }
+                    catch (RecorderCloud.Failure e) {
+                        assertEquals("rate_limited".equals(code) ? "rate" :
+                            "vehicle_unavailable".equals(code) ? "revoked" : code, e.kind);
+                    }
+                }
+            }
+        } finally {
+            c.getSharedPreferences("leapmore.vault", Context.MODE_PRIVATE).edit()
+                .remove("leapmore-backend").remove("ha-credential").commit();
+            backendError = null;
+        }
     }
     private static JSONObject response(URL url, String token) throws Exception {
         String path = url.getPath();

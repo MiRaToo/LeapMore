@@ -60,9 +60,9 @@ export function Experiments({ liquidGlass, setLiquidGlass }: { liquidGlass: bool
     : !autoCheckIn.available ? '请在手机 App 中使用自动签到。' : mode === 'demo' ? '演示账号模拟每日签到。'
     : '每天打开或返回 App 时，通过零跑官方页面为当前账号签到。';
   return <SettingsPage title="实验功能" className="experiment-page">
-    <div className="list-card"><Row list icon="calendar" title="自动签到" right={<Switch label="自动签到" checked={autoCheckIn.enabled}
+    {mode !== 'backend' && <><div className="list-card"><Row list icon="calendar" title="自动签到" right={<Switch label="自动签到" checked={autoCheckIn.enabled}
       disabled={!autoCheckIn.enabled && (!autoCheckIn.available || expired)} action={autoCheckIn.toggle} />} /></div>
-    <p className="tiny muted" role="status">{autoCheckIn.status ? (mode === 'demo' ? '演示 · ' : '') + autoCheckIn.status : note}</p>
+    <p className="tiny muted" role="status">{autoCheckIn.status ? (mode === 'demo' ? '演示 · ' : '') + autoCheckIn.status : note}</p></>}
     {Capacitor.getPlatform() === 'web' && <>
       <div className="list-card"><Row list icon="spark" title="液态玻璃底栏" right={<Switch label="液态玻璃底栏" checked={liquidGlass}
         action={() => setLiquidGlass(!liquidGlass)} />} /></div>
@@ -162,6 +162,11 @@ export function Mine({ showBack = true }: { showBack?: boolean }) {
   return <><AppBar title="我的" className="root-heading" back={showBack ? '/home' : undefined} />
     <div className="page settings-page mine-page">
     <AccountProfile key={m.profileScope} />
+    <Section title="账号与连接">
+      <Row list icon="server" title={m.mode === 'backend' ? '管理个人后端' : '连接个人后端'} to="/backend" keepOrigin
+        right={m.backendInfo?.kind === 'ha' ? 'Home Assistant' : m.backendInfo ? '已配对' : m.mode === 'cloud' ? '手机直连' : undefined} />
+      {m.vehicle && !m.expired && <Row list icon="route" title={m.mode === 'backend' ? '记录同步' : '记录与数据源'} to="/records-source" keepOrigin />}
+    </Section>
     <Section title="车辆">
       {m.vehicle && !m.expired ? <>
         <Row list icon="car" title="车辆管理" right={m.vehicles.length + ' 辆'} to="/vehicle-manage" keepOrigin />
@@ -170,7 +175,7 @@ export function Mine({ showBack = true }: { showBack?: boolean }) {
     </Section>
     <Section title="应用设置">
       <Row list icon="sun" title="应用外观" right={themeModes[m.theme]} to="/mine/appearance" keepOrigin />
-      <Row list icon="spark" title="实验功能" to="/mine/experiments" keepOrigin />
+      {(m.mode !== 'backend' || Capacitor.getPlatform() === 'web') && <Row list icon="spark" title="实验功能" to="/mine/experiments" keepOrigin />}
       <Row list icon="layout" title={Capacitor.getPlatform() === 'ios' ? '桌面卡片与控制中心' : '桌面卡片与快捷方式'} to="/widgets?from=mine" keepOrigin />
       {Capacitor.getPlatform() === 'ios' && <Row list icon="layout" title="控制中心" to="/quick-controls" keepOrigin />}
       {Capacitor.getPlatform() === 'android' && <Row list icon="gear" title="快捷方式" to="/quick-controls" keepOrigin />}
@@ -187,7 +192,7 @@ export function Mine({ showBack = true }: { showBack?: boolean }) {
     <button type="button" className="logout-action" onClick={() => setSheet('logout')}>退出登录</button>
     <p className="tiny muted settings-footer">LeapMore 是免费提供的非官方项目</p>
     {sheet === 'demo' && m.demo && <DemoSettings close={close} />}
-    {sheet === 'logout' && <Sheet title="退出登录？" close={close}><p className="confirm-desc">退出后需重新登录。本机的记录与设置会保留。</p>
+    {sheet === 'logout' && <Sheet title="退出登录？" close={close}><p className="confirm-desc">{m.mode === 'backend' ? '退出将撤销这部手机的配对。重新配对有独立的记录空间，若要保留本机历史，请先在「记录同步」生成迁移码。个人后端继续采集，其他设备不受影响。' : '退出后需重新登录。'}本机的记录与设置会保留。</p>
       <SheetButtons cancel={close} label="退出登录" action={() => { void m.logout().then(() => navigate('/login', { replace: true })).catch(() => setNote('退出失败，请重试。')); }} />{note && <p role="status">{note}</p>}</Sheet>}
   </div></>;
 }
@@ -199,6 +204,7 @@ export function PrivacyPage() {
     </Section>
     <Section title="隐私说明">
       <p>应用经你授权读取车况，行程和充电记录保存在本机。使用位置服务时，相关服务商会收到必要的位置或查询信息。</p>
+      <p>选择个人后端后，由后端管理零跑账号会话，按授权处理车况、位置、操作密码和控制请求。后台记录保存在你配置的服务中。退出配对或清除手机记录不删除后端数据。</p>
     </Section>
   </SettingsPage>;
 }
@@ -210,8 +216,8 @@ export function AmapSettings() {
 }
 
 export function OperationPin() {
-  const { mode, operationScope } = useModelContext();
-  if (mode === 'cloud' && operationScope) return <CloudOperationPin key={operationScope} scope={operationScope} />;
+  const { live, mode, operationScope } = useModelContext();
+  if (live && operationScope) return <CloudOperationPin key={operationScope} scope={operationScope} />;
   if (mode === 'demo') return <DemoOperationPin />;
   return <><SettingsHeader title="车辆操作密码" back="/vehicle-manage" parent="车辆管理" /><div className="page no-nav settings-detail operation-page"><Hint>登录零跑账号并选择车辆后可设置。</Hint></div></>;
 }
@@ -321,10 +327,10 @@ function CheckPill({ positive, labels }: { positive: boolean | null | undefined;
 }
 
 export function BackgroundGuide() {
-  const { phoneRecordingAvailable } = useModelContext();
+  const { phoneRecordingAvailable, mode } = useModelContext();
   if (!phoneRecordingAvailable) return <><AppBar title="后台记录设置" back="/records-source" returnToOrigin /><div className="page no-nav">
     <Hint>{harmonyPhoneRecordingIssue}</Hint>
-    <ChildPageLink className="btn secondary" to="/ha">连接 Home Assistant</ChildPageLink>
+    <ChildPageLink className="btn secondary" to={mode === 'backend' ? '/backend' : '/records-source'}>管理记录来源</ChildPageLink>
   </div></>;
   return Capacitor.getPlatform() === 'ios' ? <IOSBackgroundGuide /> : <BackgroundRecorderGuide />;
 }
@@ -333,15 +339,17 @@ function IOSBackgroundGuide() {
   const m = useModelContext();
   return <><AppBar title="后台记录设置" back="/records-source" returnToOrigin /><div className="page no-nav">
     <Section title="iPhone 记录方式">
-      {supportsManualTrips() ? <><p>选择「App 后台记录」或「App 后台记录 + HA 同步」会向 iOS 申请后台记录。运行时间由系统决定。中断前的采样会保存在本机，可在数据源、行程或充电页点「继续记录」。</p>
+      {supportsManualTrips() ? <><p>单独开启「App 后台记录」或搭配同步使用时，LeapMore 会向 iOS 申请后台记录。运行时间由系统决定。中断前的采样会保存在本机，可在数据源、行程或充电页点「继续记录」。</p>
         <p>后台记录运行时，可在锁定屏幕查看进度，或长按灵动岛展开。停车等候下一次行程或充电时，实时活动也可能继续显示。点「结束记录」会同时停止手机后台采样。</p>
         <Row icon="route" title="前往行程记录" to="/records?tab=trips" /></> : <><p>打开 LeapMore 并保持在前台时，手机可以采集车辆上报。锁屏或切换 App 后，iOS 可能挂起采样。</p>
       <p className="small muted">iOS 没有为车况轮询提供永久常驻开关。</p></>}
     </Section>
     <Section title="锁屏期间持续记录">
-      <p>在持续运行的 Home Assistant 中配置零跑车辆集成，并启用历史记录。然后在 LeapMore 连接 Home Assistant，在「记录与数据源」选择「HA 同步」或「App 后台记录 + HA 同步」。</p>
-      <Row icon="server" title={m.ha.connected && !m.ha.expired ? '管理 Home Assistant 连接' : '连接 Home Assistant'} to="/ha" keepOrigin />
-      <Row icon="route" title="选择记录数据源" to="/records-source" keepOrigin />
+      <p>可用 Home Assistant、魔搭或 Docker 在后端持续采集。先确认本车已开启后端记录。服务停机或休眠期间可能缺少采样。</p>
+      {m.mode === 'cloud' && <p>保留手机登录时，可以在「记录与数据源」选择「仅同步记录」。原有 HA 同步仍可使用。</p>}
+      <Row icon="server" title={m.mode === 'backend' ? '管理个人后端' : '连接个人后端'} to={m.mode === 'cloud' ? '/backend?use=records' : '/backend'} keepOrigin />
+      {!m.recordsViaBackend && <Row icon="server" title={m.ha.connected && !m.ha.expired ? '管理 Home Assistant 连接' : '连接 Home Assistant'} to="/ha" keepOrigin />}
+      <Row icon="route" title={m.mode === 'backend' ? '记录同步' : '选择记录数据源'} to="/records-source" keepOrigin />
     </Section>
   </div></>;
 }
@@ -409,7 +417,7 @@ function BackgroundRecorderGuide() {
       </Section>
     </>}
     {!supported && <Hint>此平台在应用前台时采集车况。需要持续记录时，可使用 HA 同步。</Hint>}
-    {m.mode !== 'cloud' ? <Link className="btn accent" to="/login">登录零跑账号</Link> :
+    {!m.live ? <Link className="btn accent" to="/login">登录零跑账号</Link> :
       supported && <>
         <button className={'btn ' + (m.background.active ? 'ghost' : 'accent')}
           disabled={m.background.busy || !m.usesPhone || !m.canSee('mileage')}
@@ -449,7 +457,9 @@ function DemoSettings({ close }: { close: () => void }) {
 export function StateIdentitySettings() {
   const m = useModelContext();
   return <><AppBar title="车况读取身份" back="/states" /><div className="page no-nav settings-page">
-    {m.mode === 'cloud' && m.vehicle && !m.expired
+    {m.mode === 'backend' ? <Section title="由后端管理">
+      <p>{m.cloudDiagnostics.identity && '当前使用' + stateIdentityLabels[m.cloudDiagnostics.identity] + '。'}此连接的车况读取身份由后端决定。</p>
+    </Section> : m.live && m.vehicle && !m.expired
       ? <StateIdentityChoice key={m.operationScope} />
       : <Hint>登录零跑账号并选择车辆后可设置读取身份。</Hint>}
   </div></>;
@@ -493,7 +503,7 @@ export function States() {
           <div><strong>车况未更新</strong><p>{m.ha.error || '断网时保留上次车况。可查看采集时间，恢复连接后刷新。'}</p>
             <button className="link" disabled={refreshing} onClick={() => void m.refresh(true)}>刷新车况</button></div>
           <div><strong>会话失效</strong><p>自动续期失败时，需要重新授权。</p>
-            <Link className="link" to={m.ha.expired || m.mode === 'ha' ? '/ha' : '/login'}>重新登录</Link></div>
+            <Link className="link" to={m.mode === 'backend' ? '/backend' : m.ha.expired || m.mode === 'ha' ? '/ha' : '/login'}>重新登录</Link></div>
           <div><strong>功能或数据缺失</strong><p>共享权限、车辆状态和车型能力会影响可用功能。缺失字段显示「—」。</p>
             <ChildPageLink className="link" to="/vehicle-access">查看车辆授权</ChildPageLink></div>
           <div><strong>操作结果待确认</strong><p>车端尚未返回回执，可刷新车况核对结果。</p></div>

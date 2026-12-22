@@ -8,6 +8,8 @@ import org.json.JSONObject;
 
 final class VehicleRecorderClient {
     final String account, device, id, vin, queue;
+    final boolean backend;
+    private final boolean matchingQueue;
     private final Context context;
     private final String identityKey;
     private boolean useLoginIdentity = true;
@@ -24,7 +26,78 @@ final class VehicleRecorderClient {
         id = binding.getString("vehicle");
         vin = binding.getString("vin");
         allowLocation = binding.getBoolean("location");
-        identityKey = "state-identity:" + RecorderCloud.digest("SHA-256", account + "\n" + vin.trim().toUpperCase(java.util.Locale.ROOT));
+        backend = account.startsWith("backend:");
+        matchingQueue = !backend || queue.equals(journalScope(account, id, vin))
+            && RecorderCloud.digest("MD5", account + ":" + id).equals(binding.opt("scope"));
+        identityKey = backend ? "" : "state-identity:" + RecorderCloud.digest("SHA-256", account + "\n" + vin.trim().toUpperCase(java.util.Locale.ROOT));
+    }
+    boolean authorized() {
+        return backend ? matchingQueue && BackendTransport.authorized(context, account, device, id, vin)
+            : !context.getSharedPreferences("leapmore.vault", Context.MODE_PRIVATE).contains("leapmore-backend");
+    }
+    boolean mayStoreLocation() {
+        return allowLocation && BackendTransport.locationAllowed(context, account, device, id, vin);
+    }
+    // Reproduce recordingJournalScope's local database label. Authorization always comes from the vault.
+    static String journalScope(String account, String id, String vin) throws Exception {
+        String key = new JSONArray().put(account + ":" + id).put(vin.trim().toUpperCase(java.util.Locale.ROOT)).toString();
+        return RecorderCloud.digest("MD5", key.replace("\\/", "/"));
+    }
+    static void checkBatch(Context context, String queue, JSONObject batch) throws Exception {
+        JSONArray rows = batch.getJSONArray("rows");
+        String selected = null;
+        boolean location = false;
+        for (int i = 0; i < rows.length(); i++) {
+            JSONObject state = rows.getJSONObject(i).optJSONObject("state");
+            if (state == null) continue;
+            if (selected == null) {
+                String raw = LeapVaultPlugin.stored(context, "leapmore-backend");
+                if (raw == null) throw new RecorderCloud.Failure("binding");
+                JSONObject paired = new JSONObject(raw);
+                String account = paired.getString("accountScope"), device = paired.getString("deviceId");
+                JSONArray cars = paired.getJSONArray("vehicles");
+                for (int j = 0; j < cars.length(); j++) {
+                    JSONObject car = cars.getJSONObject(j);
+                    String id = car.getString("id"), vin = car.getString("vin");
+                    if (!queue.equals(journalScope(account, id, vin))) continue;
+                    if (selected != null || !BackendTransport.authorized(context, account, device, id, vin))
+                        throw new RecorderCloud.Failure("revoked");
+                    selected = id;
+                    location = BackendTransport.locationAllowed(context, account, device, id, vin);
+                }
+            }
+            if (selected == null || !selected.equals(state.opt("vehicleId"))
+                || !Boolean.TRUE.equals(state.opt("mileageAllowed"))) throw new RecorderCloud.Failure("binding");
+            if (!location || !Boolean.TRUE.equals(state.opt("locationAllowed"))) RecordingSample.hideLocation(state);
+        }
+        if (selected != null && !location) {
+            for (int i = 0; i < rows.length(); i++) {
+                JSONObject frame = rows.getJSONObject(i).optJSONObject("frame");
+                if (frame != null) frame.getJSONObject("data").remove("position");
+            }
+        }
+    }
+    private boolean supportsViews = true;
+    private RecordingSample pollBackend(String viewId) throws Exception {
+        JSONObject state;
+        try {
+            String view = supportsViews ? viewId : null;
+            try {
+                state = BackendTransport.state(context, account, device, id, vin, view == null, view);
+            } catch (BackendTransport.Failure e) {
+                if (view == null || !("invalid_format".equals(e.getMessage()) || "unsupported".equals(e.getMessage()))) throw e;
+                supportsViews = false;
+                state = BackendTransport.state(context, account, device, id, vin, true);
+            }
+        } catch (Exception e) {
+            String code = e.getMessage();
+            if ("unauthorized".equals(code) || "ha_auth".equals(code) || "upstream_auth".equals(code) || "studio_auth".equals(code))
+                throw new RecorderCloud.Failure(code);
+            if ("forbidden".equals(code) || "history_only".equals(code) || "vehicle_unavailable".equals(code))
+                throw new RecorderCloud.Failure("revoked");
+            throw new RecorderCloud.Failure("rate_limited".equals(code) ? "rate" : "network");
+        }
+        return RecordingSample.fromBackend(state, id, allowLocation, System.currentTimeMillis());
     }
     private static boolean allows(JSONObject v, String key, String code) {
         Object raw = v.opt(key);
@@ -186,7 +259,10 @@ final class VehicleRecorderClient {
             throw e;
         }
     }
-    RecordingSample poll() throws Exception {
+    RecordingSample poll() throws Exception { return poll(null); }
+    RecordingSample poll(String viewId) throws Exception {
+        if (backend && matchingQueue) return pollBackend(viewId);
+        if (!authorized()) throw new RecorderCloud.Failure("binding");
         boolean selected = !"false".equals(LeapVaultPlugin.stored(context, identityKey));
         if (useLoginIdentity != selected) {
             useLoginIdentity = selected;
@@ -212,19 +288,14 @@ final class VehicleRecorderClient {
         if (sample.at > reportAt && now - sample.at <= 90_000) {
             reportAt = sample.at;
             boolean moving = sample.moving();
-            double gear = sample.value("1010", "gearStatus");
-            boolean launch = !moving
-                && (sample.value("1298", "driverDoorLockStatus") == 0 || sample.value("1258", "") == 1
-                    || !Double.isNaN(gear) && gear != 0 && gear != 2);
+            boolean launch = !moving && sample.launchHint();
             if (launch && !launchHint)
                 launchUntil = now + 600_000;
-            if (driving && !moving && (gear == 0 || gear == 2 || sample.value("1319", "speed") == 0))
+            if (driving && !moving && sample.parked())
                 shortStopUntil = now + 300_000;
             driving = moving;
             launchHint = launch;
-            charging = sample.value("1149", "chargeState") == 1
-                || sample.plugged() && sample.value("1177", "batteryVoltage") > 0
-                    && Math.abs(sample.value("1178", "batteryCurrent")) > 0;
+            charging = sample.charging();
         }
         return driving && now - reportAt <= 90_000 || launchHint && now < launchUntil
                 || !charging && now < shortStopUntil
