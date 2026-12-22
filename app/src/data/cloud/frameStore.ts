@@ -20,7 +20,10 @@ function saveChanges(store: IDBObjectStore, key: string, prior: Snapshot, frames
   const oldEnd = old ? old.first + old.count : 0;
   const header = { revision: crypto.getRandomValues(new Uint32Array(4)).join('.'), first, count: frames.length };
   if (old && block(old.first) < block(first)) store.delete(range(key, block(old.first), block(first) - 1));
-  if (old && block(end - 1) < block(oldEnd - 1)) store.delete(range(key, block(end - 1), block(oldEnd - 1)));
+  // Only remove blocks strictly beyond the retained window. A shortened
+  // window may end on an unchanged full block that will not be put again.
+  const unused = frames.length ? block(end - 1) + 1 : block(first);
+  if (old && unused <= block(oldEnd - 1)) store.delete(range(key, unused, block(oldEnd - 1)));
   // Identity compares only immutable JS references. Both late replacements and
   // compaction of idle observations can dirty a block without changing its length.
   for (let start = first; start < end;) {

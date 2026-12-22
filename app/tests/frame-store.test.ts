@@ -71,6 +71,33 @@ test('an interrupted multi-block migration retains v1 and cannot acknowledge nat
   assert.deepEqual(await frames.read(), [...initial, frame(360)]);
 });
 
+test('compacting an empty marker never deletes the last unchanged full block', async () => {
+  for (const n of [127, 128, 129, 256]) {
+    const key = 'cloud-frames:full-block:' + n;
+    const store = new CloudFrameStore(key);
+    const expected = Array.from({ length: n }, (_, i) => frame(i));
+    await saveDataset(key, expected);
+    await store.append([{ at: frame(n).at, data: {}, changed: [] }]);
+    assert.deepEqual(await store.append([{ ...frame(0), chargeOnly: true }]), expected);
+    assert.deepEqual(await readCloudFrames(key), expected);
+    assert.deepEqual(await new CloudFrameStore(key).restoreLegacy(), expected);
+  }
+});
+
+test('an empty compacted window drops the partial first block even with a nonzero offset', async () => {
+  const key = 'cloud-frames:empty:car';
+  const store = new CloudFrameStore(key);
+  const marker = { at: at + 10_000, data: {}, changed: [] };
+  await store.append([frame(0)]);
+  await store.append([marker]);
+  await store.append([{ ...marker, at: at + 90 * 86_400_000 + 5_000 }]);
+  assert.equal((await readCloudFrames(key)).length, 2);
+  assert.deepEqual(await store.append([]), []);
+  assert.deepEqual(await readCloudFrames(key), []);
+  await store.append([frame(1)]);
+  assert.deepEqual(await readCloudFrames(key), [frame(1)]);
+});
+
 test('trimming and replay preserve the chronological window across a block boundary', async () => {
   const key = 'cloud-frames:window:car';
   const store = new CloudFrameStore(key);
