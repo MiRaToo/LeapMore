@@ -19,6 +19,7 @@ export function VehicleSurfaces({ view, nightSky }: { view: 'home' | 'appearance
     scene.current?.querySelector('iframe')?.contentWindow?.postMessage({ t: 'wrap-face', face }, visual.cloud.data?.webId ? '*' : location.origin);
   }
   const atHome = view === 'home';
+  const basicState = atHome && visual.mediaDenied && !visual.picture && !visual.files.usesModel;
   useEffect(() => { if (atHome) setPaused(false); }, [atHome]);
   useLayoutEffect(() => {
     const container = root.current, target = scene.current;
@@ -38,15 +39,15 @@ export function VehicleSurfaces({ view, nightSky }: { view: 'home' | 'appearance
     if (slot.parentElement) observer.observe(slot.parentElement, { box: 'border-box' });
     observer.observe(container);
     return () => observer.disconnect();
-  }, [view]);
+  }, [view, basicState]);
 
   return <div className="vehicle-surfaces" data-view={view} data-night-sky={nightSky || undefined}
     data-icons={iconsOnly || undefined} ref={root} hidden={!view}>
-    <div hidden={!atHome}><Home active={atHome} modelSlot={homeSlot} /></div>
+    <div hidden={!atHome}><Home active={atHome} modelSlot={homeSlot} basicState={basicState} /></div>
     <div className="appearance-route" hidden={view !== 'appearance'}>
       {view === 'appearance' && <AppearancePage active show={panel} setShow={setPanel} visual={visual} setPaused={setPaused} modelStatus={status} modelSlot={appearanceSlot} focusFace={focusFace} />}
     </div>
-    <div className="vehicle-scene" ref={scene}>
+    <div className="vehicle-scene" ref={scene} hidden={basicState}>
       <VehicleModel visual={visual} home={atHome} editingWrap={view === 'appearance' && panel === 'wrap'} onStatus={setStatus} />
     </div>
   </div>;

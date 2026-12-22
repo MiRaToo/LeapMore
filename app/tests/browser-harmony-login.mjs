@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { browser, wait } from './cdp.mjs';
+import { harmonySwitches, sourceIs, syncSwitch } from './record-sources.mjs';
 
 const base = process.env.LEAPMORE_DEMO_ORIGIN ?? 'http://127.0.0.1:5175/';
 function fixture() {
@@ -87,12 +88,12 @@ try {
   for (const [stored, expected] of [['phone','off'],['hybrid','ha']]) {
     await tab.run(`localStorage.setItem('leapmore.source', ${JSON.stringify(JSON.stringify(stored))})`);
     await tab.reload();
-    await until(`JSON.parse(localStorage.getItem('leapmore.source')) === ${JSON.stringify(expected)} && document.querySelectorAll('.source-opt').length === 4`);
-    assert.deepEqual(await tab.run("[...document.querySelectorAll('.source-opt')].map(row=>[row.querySelector('b').textContent,row.disabled,row.getAttribute('aria-pressed')])"),
-      [['App 后台记录',true,'false'],['HA 同步',false,String(expected==='ha')],['App 后台记录 + HA 同步',true,'false'],['关闭记录',false,String(expected==='off')]]);
-    assert.equal(await tab.run("[...document.querySelectorAll('.source-opt:disabled')].every(row=>row.innerText.includes('无法使用')&&row.getAttribute('aria-description')?.includes('后台持续采集车况'))"), true);
+    await until(`JSON.parse(localStorage.getItem('leapmore.source')) === ${JSON.stringify(expected)} && ${sourceIs(false, expected === 'ha')}`);
+    assert.deepEqual(await tab.run(harmonySwitches), [[true, 'false'], [false, String(expected === 'ha')]]);
+    assert.match(await tab.run('document.querySelector(".records-source").innerText'), /鸿蒙版无法在后台持续采集车况/);
   }
-  await tab.click('.source-opt:last-of-type');
+  await tab.click(syncSwitch);
+  await until(sourceIs(false, false));
   await until("JSON.parse(localStorage.getItem('leapmore.source')) === 'off'");
   await tab.run('location.hash="/background-guide"');
   await until("document.body.innerText.includes('鸿蒙版无法在后台持续采集车况')");

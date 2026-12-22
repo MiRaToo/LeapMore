@@ -45,6 +45,12 @@ public class Peer {
         var settings = cipher.doFinal(Base64.getDecoder().decode(Arrays.copyOfRange(config, 6, config.length)));
         if (settings.length != 19 || settings[9] != 3 || settings[13] != 7) throw new AssertionError("Incorrect zone");
         cipher.init(Cipher.ENCRYPT_MODE, key, iv);
-        System.out.print(Base64.getEncoder().encodeToString(cipher.doFinal("0;fixture;".getBytes(StandardCharsets.US_ASCII))));
+        for (String reply : new String[]{"0;fixture;", "2;3;0"}) {
+            var payload = Base64.getEncoder().encode(cipher.doFinal(reply.getBytes(StandardCharsets.US_ASCII)));
+            System.out.write(ByteBuffer.allocate(6).order(ByteOrder.LITTLE_ENDIAN)
+                .put((byte)0xaa).put((byte)0xab).putInt(payload.length).array());
+            System.out.write(payload);
+        }
+        System.out.flush();
     }
 }

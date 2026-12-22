@@ -2,7 +2,7 @@ import { failureFacts, failureLabels, type FailureKind } from '../data/serviceFa
 import { Capacitor, CapacitorHttp, registerPlugin } from '@capacitor/core';
 
 const arkNet = registerPlugin<{ request(options: {
-  url: string; method: string; headers: Record<string, string>; body?: string; binary?: boolean; probe?: boolean; timeoutMs?: number;
+  url: string; method: string; headers: Record<string, string>; body?: string; binary?: boolean; probe?: boolean; timeoutMs?: number; noRedirect?: boolean;
 }): Promise<{ status: number; data: string }> }>('LeapNet');
 
 export const harmonyRequest = arkNet.request;
@@ -30,7 +30,7 @@ export async function request<T>(url: string, options: {
   options.signal?.throwIfAborted();
   try {
     if (Capacitor.getPlatform() === 'openharmony') {
-      const response = await arkNet.request({ url, method, headers, body: options.body?.toString() });
+      const response = await arkNet.request({ url, method, headers, body: options.body?.toString(), noRedirect: true });
       options.signal?.throwIfAborted();
       if (response.status < 200 || response.status >= 300) throw new NetworkError(response.status);
       return JSON.parse(response.data) as T;
@@ -50,7 +50,7 @@ export async function request<T>(url: string, options: {
     const timer = setTimeout(() => controller.abort(new DOMException('Timed out', 'TimeoutError')), 20_000);
     try {
       const response = await fetch(url, {
-        method, headers, body: options.body, redirect: 'error', cache: 'no-store',
+        method, headers, body: options.body, redirect: 'error', credentials: 'omit', cache: 'no-store',
         referrerPolicy: 'no-referrer', signal: controller.signal,
       });
       if (!response.ok) throw new NetworkError(response.status);

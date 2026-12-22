@@ -84,8 +84,8 @@ export function AccountProfile({ edit = false }: { edit?: boolean }) {
   const qc = useQueryClient();
   const { data, isPending } = useQuery({ queryKey, queryFn: async () => await readDataset<Profile>(key) ?? {}, staleTime: Infinity });
   const profile = data ?? {};
-  const defaultName = m.demo ? '演示账号' : m.mode === 'ha' ? 'Home Assistant' : '零跑账号';
-  const phone = m.demo ? '138****8821' : m.accountMaskedPhone || profile.maskedPhone;
+  const defaultName = m.demo ? '演示账号' : m.mode === 'ha' ? 'Home Assistant' : m.mode === 'backend' ? '个人后端' : '零跑账号';
+  const phone = m.demo ? '138****8821' : m.mode === 'cloud' ? m.accountMaskedPhone || profile.maskedPhone : undefined;
   if (edit) return isPending ? <SettingsPage title="个人资料"><p>正在读取个人资料…</p></SettingsPage> :
     <ProfileEditor key={key} profile={profile} account={defaultName} phoneText={phone}
       canEnterPhone={m.mode === 'cloud' && !m.accountMaskedPhone}
@@ -98,9 +98,10 @@ export function AccountProfile({ edit = false }: { edit?: boolean }) {
     <ChildPageLink className="profile-edit" aria-label="编辑个人资料" to="/mine/profile">
       <Avatar image={profile.avatar} />
       <span className="profile-name"><b>{profile.name || defaultName}</b>
-        <small className="muted">{m.mode === 'ha' ? '只读连接' : '车辆账号' + (phone ? ' · ' + phone.replace(/\*+/g, '••••') : '')}</small>
+        <small className="muted">{m.mode === 'ha' ? '只读连接' : m.backendInfo ? new URL(m.backendInfo.url).host : '车辆账号' + (phone ? ' · ' + phone.replace(/\*+/g, '••••') : '')}</small>
       </span><Icon name="chevron" size={16} />
     </ChildPageLink>
-    {m.expired && <Link className="link" to="/login">重新登录</Link>}
+    {m.expired && (m.mode === 'backend' ? <Link className="link" to="/backend">管理后端连接</Link> :
+      <Link className="link" to="/login">重新登录</Link>)}
   </div>;
 }

@@ -1,6 +1,6 @@
-const cdp = process.env.LEAPMORE_CDP_ORIGIN ?? 'http://127.0.0.1:9337';
+const defaultCdp = process.env.LEAPMORE_CDP_ORIGIN ?? 'http://127.0.0.1:9337';
 export const wait = ms => new Promise(r=>setTimeout(r,ms));
-export async function browser(url, width=320, height=700) {
+export async function browser(url, width=320, height=700, cdp=defaultCdp) {
  const response=await fetch(cdp + '/json/new?about:blank',{method:'PUT'});
  const target=await response.json();
  const ws=new WebSocket(target.webSocketDebuggerUrl);
@@ -22,6 +22,12 @@ export async function browser(url, width=320, height=700) {
  };
  const click=async(selector)=>{await run(`(() => { const node=document.querySelector(${JSON.stringify(selector)}); if (!node) throw Error(${JSON.stringify(selector)}); node.click(); })()`);};
  await send('Page.enable');
+ // Signed archives may use a fixed old timestamp. Verify the currently
+ // served bundle even when reusing a loopback origin for consecutive builds.
+ if (process.env.LEAPMORE_FRESH_BUNDLE === '1') {
+   await send('Network.enable');
+   await send('Network.setCacheDisabled',{cacheDisabled:true});
+ }
  await send('Emulation.setAutoDarkModeOverride',{enabled:false}).catch(()=>{});
  await send('Runtime.enable');
  await send('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:true});

@@ -45,13 +45,15 @@ function useQuickTargets() {
     window.addEventListener('storage', invalidate);
     return () => { window.removeEventListener(changed, invalidate); window.removeEventListener('storage', invalidate); };
   }, []);
-  const cars = m.booted && !m.expired && (m.mode === 'demo' || m.mode === 'cloud') ? m.vehicles : [];
+  const cars = m.booted && !m.expired && (m.mode === 'demo' || m.live) ? m.vehicles : [];
   return cars.map(car => {
     const key = [m.profileScope, car.id, car.vin];
     const title = m.localVehicleName(car) || car.nickname || car.model;
     const id = JSON.stringify(key);
-    const presets = loadPreparationPresets(readSetting('preparation-presets:' + m.profileScope + ':' + car.id, null), car).presets;
-    return { id, title, car, presets: presets.map(preset => ({ id: JSON.stringify([...key, preset.id]), title: preset.name, preset })) };
+    // The iOS recording shortcut still needs the car even if this device cannot control it.
+    const writable = m.mode !== 'backend' || car.grants?.control === true;
+    const presets = writable ? loadPreparationPresets(readSetting('preparation-presets:' + m.profileScope + ':' + car.id, null), car).presets : [];
+    return { id, title, car, writable, presets: presets.map(preset => ({ id: JSON.stringify([...key, preset.id]), title: preset.name, preset })) };
   });
 }
 
@@ -69,7 +71,7 @@ export function PublishQuickControls() {
   ]);
   const tiles = Object.fromEntries(slotNames.flatMap(slot => {
     const target = targets.find(t => t.id === bindings[slot] && t.preset === prepareSlot(slot));
-    if (slot.startsWith('window-') && !cars.some(car => car.id === target?.id && supportsSlot(slot, car.car))) return [];
+    if (!prepareSlot(slot) && !cars.some(car => car.writable && car.id === target?.id && supportsSlot(slot, car.car))) return [];
     return target ? [[slot, target]] : [];
   }));
   const payload = JSON.stringify({ targets, tiles });
@@ -83,7 +85,8 @@ export function PublishQuickControls() {
     let issue: string | undefined;
     if (!car) issue = '绑定的车辆已不可用，请重新选择车辆';
     else if (car.car.id !== m.vehicleId) { m.setVehicleId(car.car.id); return; }
-    else if (!m.usesPhone) issue = '请先在记录数据源中启用 App 后台记录';
+    else if (!m.usesPhone) issue = m.mode === 'backend' ? '行程和充电由后端记录，手机快捷指令无法更改后端采集' :
+      '请先在「记录方式」中启用手机后台记录';
     else if (!m.grants.mileage || !recorder.available) issue = '当前账号没有这辆车的记录权限';
     else if (recorder.busy || !recorder.state && !recorder.issue) return;
     else if (!recorder.state) issue = recorder.issue;
@@ -139,7 +142,7 @@ export function QuickControlSettings() {
   const [notice, setNotice] = useState('');
   const ios = Capacitor.getPlatform() === 'ios';
   const back = params.get('from') === 'widgets' ? '/widgets' + (params.get('entry') === 'mine' ? '?from=mine' : '') : '/mine';
-  const availableCars = validSlot(editing) ? cars.filter(car => supportsSlot(editing, car.car)) : cars;
+  const availableCars = validSlot(editing) ? cars.filter(car => car.writable && supportsSlot(editing, car.car)) : cars;
   function editSlot(slot?: Slot) {
     const next = new URLSearchParams(params);
     if (slot) next.set('slot', slot); else next.delete('slot');
@@ -154,7 +157,7 @@ export function QuickControlSettings() {
   if (ios) return <ControlCenterGuide back={back} />;
   return <><AppBar title="快捷方式" back={back} /><div className="page no-nav">
     {groups.map(group => <Section key={group.title} title={group.title}>{group.slots.map(slot => {
-      const car = cars.find(car => supportsSlot(slot, car.car) &&
+      const car = cars.find(car => car.writable && supportsSlot(slot, car.car) &&
         (prepareSlot(slot) ? car.presets.some(p => p.id === bindings[slot]) : car.id === bindings[slot]));
       const preset = car?.presets.find(p => p.id === bindings[slot]);
       return <Row key={slot} title={slots[slot]} sub={car ? [car.title, preset?.title].filter(Boolean).join(' · ') : '选择绑定车辆'}
@@ -163,12 +166,13 @@ export function QuickControlSettings() {
     <p className="tiny muted">系统快捷设置磁贴使用绑定车辆的密码设置。可在「桌面卡片与快捷方式」为车辆开启「快捷方式免密码控车」。</p>
     {notice && <p role="status">{notice}</p>}
     {validSlot(editing) && <Sheet title={slots[editing]} close={() => editSlot()} showClose>
-      {availableCars.length === 0 && <p>{cars.length ? '当前车辆没有车窗控制权限。' : '请先登录并添加车辆。'}</p>}
+      {availableCars.length === 0 && <p>{!cars.length ? '请先登录并添加车辆。' :
+        cars.some(car => car.writable) ? '当前车辆没有车窗控制权限。' : '后端未授权这部手机控制车辆。'}</p>}
       {availableCars.map(car => prepareSlot(editing) ? <Section key={car.id} title={car.title}>
         {car.presets.length === 0 && <p>请先为这辆车创建备车预设。</p>}
         {car.presets.map(p => <Row key={p.id} icon="spark" title={p.title} right={bindings[editing] === p.id ? '已绑定' : undefined} onClick={() => bind(editing, p.id)} />)}
       </Section> : <Row key={car.id} icon="car" title={car.title} right={bindings[editing] === car.id ? '已绑定' : undefined} onClick={() => bind(editing, car.id)} />)}
-      {(editing.startsWith('window-') ? availableCars.some(car => car.id === bindings[editing]) : bindings[editing]) && <button className="btn secondary" onClick={async () => {
+      {availableCars.some(car => prepareSlot(editing) ? car.presets.some(p => p.id === bindings[editing]) : car.id === bindings[editing]) && <button className="btn secondary" onClick={async () => {
         try { setNotice(await widgetBridge.addTile(editing)); } catch { setNotice('可在系统快捷设置的编辑面板添加磁贴。'); }
         editSlot();
       }}>添加到快捷设置</button>}
@@ -184,10 +188,10 @@ export function QuickAction() {
   const navigate = useNavigate();
   const handled = useRef(false);
   const slot = params.get('action'), id = params.get('target');
-  const car = validSlot(slot) && cars.find(car => prepareSlot(slot) ? car.presets.some(p => p.id === id) : car.id === id);
+  const car = validSlot(slot) && cars.find(car => car.writable && (prepareSlot(slot) ? car.presets.some(p => p.id === id) : car.id === id));
   const preset = car && car.presets.find(p => p.id === id)?.preset;
   const launch = useLocation().key;
-  const checkPower = m.mode === 'cloud' && !!car && car.car.id === m.vehicleId &&
+  const checkPower = m.live && !!car && car.car.id === m.vehicleId &&
     (slot === 'lock-only' || slot === 'climate-on' || slot === 'climate-off');
   const report = useQuery({
     queryKey: ['quick-control-state', launch, id], enabled: checkPower,
@@ -195,7 +199,7 @@ export function QuickAction() {
     staleTime: Infinity, gcTime: 0, retry: false, refetchOnWindowFocus: false, networkMode: 'always',
   });
   useEffect(() => {
-    if (handled.current || !m.booted) return;
+    if (handled.current || !m.booted || m.backendAccessPending) return;
     function finish(note?: string) {
       handled.current = true;
       if (note) m.setToast(note);
@@ -204,7 +208,7 @@ export function QuickAction() {
     if (!validSlot(slot) || !car) { finish('绑定的车辆或预设已不可用，请重新配置快捷方式。'); return; }
     if (c.command || c.step) { finish('请先完成当前控车操作。'); return; }
     if (m.vehicleId !== car.car.id) { m.setVehicleId(car.car.id); return; }
-    if (m.mode === 'cloud' && !m.controlStateReady && m.scenario !== 'offline') return;
+    if (m.live && !m.controlStateReady && m.scenario !== 'offline') return;
     if (checkPower && report.isPending) return;
     if (checkPower && !report.data) { finish('无法读取绑定车辆的车况，请稍后重试。'); return; }
     const recent = m.simulated || (report.data?.vehicleId === m.vehicleId &&

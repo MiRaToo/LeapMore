@@ -14,6 +14,13 @@ let renewal: Promise<LiveVehicles | null> | undefined;
 
 export const hasCloudSession = async () => !!await secureGet<LiveVehicles>(key);
 
+// A saved direct session can be inactive while the user is in demo or HA mode.
+// Migration only needs its local PIN scopes and must not renew upstream credentials.
+export async function savedCloudBinding() {
+  const session = await secureGet<LiveVehicles>(key);
+  return session && { owner: session.account.userId, deviceId: session.deviceId, vehicles: session.vehicles };
+}
+
 function writeSession(change: () => Promise<void>) {
   const result = writes.then(change);
   writes = result.catch(() => {});
@@ -136,8 +143,15 @@ export async function authorizeCloud(phone: string, code: string, deviceId: stri
   await writeSession(() => secureSet(key, session));
   return session;
 }
-export function clearCloud() {
+export function clearCloud(expected?: { owner: string; deviceId: string }) {
   generation++;
   renewal = undefined;
-  return writeSession(() => secureRemove(key));
+  return writeSession(async () => {
+    if (expected) {
+      const current = await savedCloudBinding();
+      if (!current) return;
+      if (current.owner !== expected.owner || current.deviceId !== expected.deviceId) throw new Error('手机账号已变更。');
+    }
+    await secureRemove(key);
+  });
 }

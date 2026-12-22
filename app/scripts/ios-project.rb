@@ -32,8 +32,8 @@ end
 license = gm_group.files.find { |file| file.path == 'GmSSL-LICENSE.txt' } || gm_group.new_file('GmSSL-LICENSE.txt')
 main.resources_build_phase.add_file_reference(license, true)
 
-shared_widget_sources = %w[VehicleActionIntent.swift LeapWidgetStorage.swift QuickVehicleIntent.swift DirectQuickRuntime.swift]
-(%w[LeapPlugins.swift LeapMapPlugin.swift LeapGlassNavigationPlugin.swift LeapCheckInPlugin.swift LeapTripPlugin.swift TripRecorder.swift TripRecordingStore.swift VehicleShortcuts.swift RecordingShortcuts.swift LauncherShortcuts.swift VehicleKeyProtocol.swift VehicleBluetoothPlugin.swift] + shared_widget_sources).each do |name|
+shared_widget_sources = %w[VehicleActionIntent.swift LeapWidgetStorage.swift WidgetSnapshot.swift QuickVehicleIntent.swift DirectQuickRuntime.swift BackendTransport.swift]
+(%w[LeapPlugins.swift LeapLanPlugin.swift LeapMapPlugin.swift LeapGlassNavigationPlugin.swift LeapCheckInPlugin.swift LeapTripPlugin.swift TripRecorder.swift RecordingCadence.swift TripRecordingStore.swift VehicleShortcuts.swift RecordingShortcuts.swift LauncherShortcuts.swift VehicleKeyGrant.swift VehicleKeyProtocol.swift VehicleKeyDiagnostics.swift VehicleBluetoothPlugin.swift PairedVehicleGrant.swift PairedVehicleEnvelope.swift PairedVehicleDevice.swift] + shared_widget_sources).each do |name|
   FileUtils.cp(File.join(native, name), File.join(project_root, 'App'))
   add_source(app_group, main, name)
 end
@@ -105,6 +105,8 @@ widget_sources.each { |name| FileUtils.cp(File.join(native, name), widget_folder
 Xcodeproj::Plist.write_to_path(groups, File.join(widget_folder, 'LeapWidget.entitlements'))
 Xcodeproj::Plist.write_to_path({
   'CFBundleDisplayName' => 'LeapMore 车辆',
+  'NSLocalNetworkUsageDescription' => info['NSLocalNetworkUsageDescription'],
+  'NSAppTransportSecurity' => { 'NSAllowsLocalNetworking' => true },
   'CFBundleName' => '$(PRODUCT_NAME)',
   'CFBundleIdentifier' => '$(PRODUCT_BUNDLE_IDENTIFIER)',
   'CFBundleExecutable' => '$(EXECUTABLE_NAME)',

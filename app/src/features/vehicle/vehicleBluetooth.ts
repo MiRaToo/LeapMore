@@ -9,7 +9,11 @@ import { BluetoothKeyDenied, type LiveVehicleClient } from '../../data/cloud/Liv
 import type { Vehicle } from '../../data/types';
 import { RemoteCommandError } from '../../data/cloud/remote';
 import { diagnosticFamily } from '../../data/modelDiagnostics';
+import { appKeyRuns, nativeKeyRuns, startKeyTrace } from '../../data/keyDiagnostics';
+import { secureUUID } from '../../platform/secureUUID';
 import { nativeSettings } from '../../platform/settings';
+import { authorizePhoneKey, checkKeyLease, confirmedKeyLease, currentLease, eligibleForDelegation, waitForKeyStep, type KeyAuthorizationDriver, type KeyLease, type KeyOffer } from './keyAuthorization';
+import { directBluetoothAccount } from './backendBluetooth';
 
 export const proximityFeatures = [
   ['remote', '中控手机遥控器', 'phone'], ['straight', '直进直出', 'straight'], ['parking', '泊车辅助', 'parking'],
@@ -20,15 +24,19 @@ type VehicleSession = Identity & { connected: boolean; authenticated: boolean; f
   sessionId?: string; locked?: boolean | null; passiveKey?: KeyRuntime };
 type KeyReadback = Identity & { sessionId: string; locked: boolean | null };
 type KeyCandidate = { id: string; name: string };
+type KeyOperation = { id: string; abort: AbortController; authorizing?: boolean; rejectSelection?: (error: Error) => void };
+type KeyPairing = { candidates: KeyCandidate[]; selected?: KeyCandidate };
+type KeyDiagnosticRun = { at: number; automatic: boolean; events: { step: string; ms: number; value?: number; code?: number }[] };
 export type KeyMode = { autoUnlock: boolean; autoLock: boolean };
 export type KeySettings = KeyMode & { zone: 'default' | 'near' | 'far' };
 type KeyZone = KeySettings['zone'];
-type KeyRuntime = { enabled: boolean; running?: boolean; pending?: boolean; firstDiscovery?: boolean; zonePending?: boolean } & Partial<KeySettings>;
+type KeyRuntime = { enabled: boolean; paused?: boolean; running?: boolean; pending?: boolean; resumePending?: boolean; firstDiscovery?: boolean; zonePending?: boolean } & Partial<KeySettings & KeyLease>;
 type KeyTicket = Awaited<ReturnType<LiveVehicleClient['getBluetoothKey']>>;
 
 // The native driver checks the stored account, device, vehicle and role independently.
-const driver = registerPlugin<{
+type VehicleDriver = {
   getSession(identity: Identity): Promise<VehicleSession>;
+  getKeyDiagnostics(identity: Identity): Promise<{ runs: KeyDiagnosticRun[] }>;
   connect(options: Identity & { feature: 'remote' }): Promise<void>;
   getPassiveKey(identity: Identity): Promise<KeyRuntime>;
   disableKey(identity: Identity): Promise<KeyRuntime>;
@@ -41,7 +49,33 @@ const driver = registerPlugin<{
   openControl(options: Identity & { feature: 'remote' }): Promise<void>;
   addListener(event: 'sessionChanged' | 'lockStateChanged', listener: () => void): Promise<PluginListenerHandle>;
   addListener(event: 'keyCandidates', listener: (result: { sessionId: string; candidates: KeyCandidate[] }) => void): Promise<PluginListenerHandle>;
-}>('VehicleBluetooth');
+};
+const directDriver = registerPlugin<VehicleDriver>('VehicleBluetooth');
+// The delegated driver uses the same local BLE controls. Its accountId field
+// is the pairing scope, never the login identity of a direct vehicle session.
+// Native enrollment binds this installation to the approved pairing.
+type IssuerDriver = Omit<VehicleDriver, 'enrollKey' | 'connect' | 'openControl'> & KeyAuthorizationDriver;
+const issuerDriver = registerPlugin<IssuerDriver>('DelegatedVehicleBluetooth');
+
+export function keyDiagnosticsReader(accountId: string, vin?: string) {
+  const paired = accountId.startsWith('backend:');
+  if (!accountId || !vin || !['ios', 'android'].includes(Capacitor.getPlatform()) ||
+      !Capacitor.isPluginAvailable(paired ? 'DelegatedVehicleBluetooth' : 'VehicleBluetooth')) return;
+  return async () => {
+    const operations = appKeyRuns(accountId, vin);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const { runs } = await Promise.race([
+        (paired ? issuerDriver : directDriver).getKeyDiagnostics({ accountId, vin }),
+        new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error()), 1500); }),
+      ]);
+      return { connections: nativeKeyRuns(runs), operations };
+    } catch {
+      return { connections: undefined, operations };
+    } finally { clearTimeout(timer); }
+  };
+}
+
 function matches(session: VehicleSession | null, vehicle: Identity) {
   return session?.connected === true && session.authenticated === true && session.vin === vehicle.vin &&
     session.accountId === vehicle.accountId && Array.isArray(session.features);
@@ -53,24 +87,31 @@ export function useVehicleBluetooth() {
   const m = useModelContext();
   const queries = useQueryClient();
   const vin = m.vehicle?.vin ?? '';
-  const accountId = m.profileScope.replace(/^cloud:/, '');
+  const backend = m.mode === 'backend';
   const allowed = !!vin && !m.expired && m.canSee('control');
   const shared = m.vehicle?.shared === true;
   const keyIssue = bluetoothKeyIssue(m.vehicle);
   const demo = allowed && m.simulated;
   const hasDriver = Capacitor.isNativePlatform() && Capacitor.isPluginAvailable('VehicleBluetooth');
-  const native = !!vin && !m.expired && !m.simulated && !!m.client && !!accountId && hasDriver;
   const android = Capacitor.getPlatform() === 'android';
   const ios = Capacitor.getPlatform() === 'ios';
-  const live = native && allowed && !android && !ios;
+  const delegated = backend && (android || ios) && Capacitor.isNativePlatform() && !m.expired &&
+    !!m.backendClient && m.profileScope.startsWith('backend:') && eligibleForDelegation(m.vehicle, m.vehicleId) &&
+    Capacitor.isPluginAvailable('DelegatedVehicleBluetooth');
+  const accountId = delegated ? m.profileScope : directBluetoothAccount(m.mode, m.profileScope);
+  const driver = delegated ? issuerDriver : directDriver;
+  const native = delegated || (m.mode === 'cloud' && !!vin && !m.expired && !!m.client && !!accountId && hasDriver);
+  const live = !backend && native && allowed && !android && !ios;
   const keyLive = native && (android || ios) && !keyIssue;
   const [session, setSession] = useState<VehicleSession | null>(null);
   const [key, setKey] = useState<(Identity & KeyRuntime) | null>(null);
-  const [candidates, setCandidates] = useState<KeyCandidate[]>([]);
+  const [withdrawn, setWithdrawn] = useState<string>();
+  const [pairing, setPairing] = useState<KeyPairing>({ candidates: [] });
   const mounted = useRef(false);
   const revision = useRef(0);
-  const connecting = useRef<{ id: string; abort: AbortController }>();
+  const connecting = useRef<KeyOperation>();
   const keyLink = useRef('');
+  const binding = delegated ? JSON.stringify([m.vehicleId, m.vehicle?.shareExpiresAt]) : '';
   useEffect(() => {
     mounted.current = true;
     return () => { mounted.current = false; };
@@ -79,11 +120,16 @@ export function useVehicleBluetooth() {
     let active = true;
     setSession(null);
     setKey(null);
-    setCandidates([]);
+    setPairing({ candidates: [] });
     const refresh = () => {
       if (!active) return;
       const current = ++revision.current;
-      if (!native || document.hidden) { setSession(null); return; }
+      if (!native || document.hidden) {
+        if (delegated) connecting.current?.abort.abort();
+        setSession(null);
+        return;
+      }
+      if (delegated && connecting.current?.authorizing) return;
       if (keyLive) void driver.getPassiveKey({ vin, accountId }).then(status => {
         if (current === revision.current) setKey({ ...status, vin, accountId });
       }).catch(() => {});
@@ -93,7 +139,10 @@ export function useVehicleBluetooth() {
     };
     const listeners = native ? [driver.addListener('sessionChanged', refresh), driver.addListener('lockStateChanged', refresh)] : [];
     if (keyLive && ios) listeners.push(driver.addListener('keyCandidates', result => {
-      if (active && connecting.current?.id === result.sessionId && !connecting.current.abort.signal.aborted) setCandidates(result.candidates);
+      const operation = connecting.current;
+      if (active && operation?.id === result.sessionId && operation.rejectSelection && !operation.abort.signal.aborted) {
+        setPairing({ candidates: result.candidates });
+      }
     }));
     for (const listener of listeners) void listener.catch(() => {});
     refresh();
@@ -108,45 +157,96 @@ export function useVehicleBluetooth() {
       operation?.abort.abort();
       const sessionId = operation?.id || keyLink.current;
       keyLink.current = '';
-      if (sessionId) void driver.disconnectKey({ sessionId }).catch(() => {});
+      if (sessionId && !operation?.authorizing) void driver.disconnectKey({ sessionId }).catch(() => {});
     };
-  }, [vin, accountId, native, keyLive, shared, ios]);
-  const verified = native && matches(session, { vin, accountId }) ? session : null;
+  }, [vin, accountId, native, keyLive, shared, ios, delegated, driver, binding]);
+  const keyConfig = keyLive && key?.vin === vin && key.accountId === accountId ? key : null;
+  const grant = delegated && keyConfig?.enabled ? keyConfig.grantId : undefined;
+  const until = delegated && keyConfig?.enabled ? keyConfig.validUntil : undefined;
+  const shareUntil = shared && m.vehicle?.shareExpiresAt || Number.MAX_SAFE_INTEGER;
+  const leaseLost = delegated && !!keyConfig?.enabled && (!currentLease(keyConfig, shareUntil) || withdrawn === grant);
+  useEffect(() => {
+    const client = m.backendClient;
+    if (!delegated || !client || !grant || grant === withdrawn) return;
+    const controller = new AbortController();
+    const lease = { grantId: grant, validUntil: until ?? 0 };
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let inFlight = false;
+    const suspend = () => {
+      if (controller.signal.aborted) return;
+      controller.abort();
+      connecting.current?.abort.abort();
+      ++revision.current;
+      setSession(null);
+      setWithdrawn(grant);
+      void issuerDriver.suspendAuthorization({ scope: accountId, vin, vehicleId: m.vehicleId, grantId: grant }).catch(() => {});
+    };
+    function verify() {
+      if (controller.signal.aborted) return;
+      if (!currentLease(lease, shareUntil)) { suspend(); return; }
+      clearTimeout(timer);
+      timer = setTimeout(verify, Math.min(60_000, Math.max(1, lease.validUntil - Date.now())));
+      if (document.hidden || inFlight) return;
+      inFlight = true;
+      void checkKeyLease(client!, m.vehicleId, lease, controller.signal).then(status => {
+        if (status === 'revoked') suspend();
+      }).catch(() => {}).finally(() => { inFlight = false; });
+    }
+    verify();
+    document.addEventListener('visibilitychange', verify);
+    return () => {
+      controller.abort();
+      clearTimeout(timer);
+      document.removeEventListener('visibilitychange', verify);
+    };
+  }, [delegated, grant, until, withdrawn, shareUntil, m.backendClient, m.vehicleId, accountId, vin]);
+  const verified = native && matches(session, { vin, accountId }) &&
+    (!delegated || (!leaseLost && confirmedKeyLease(session?.passiveKey, keyConfig, shareUntil))) ? session : null;
   const keySession = keyLive ? authenticatedKeySession(verified) : '';
-  const supports = (id: Exclude<Feature, 'key'>) => demo || allowed && !!verified?.features.includes(id);
-  const connected = demo || !!keySession || allowed && !!verified?.features.some(feature => feature !== 'key');
-  const identity = useRef({ vin, accountId, live, keyLive, shared });
-  identity.current = { vin, accountId, live, keyLive, shared };
-  const current = (feature: 'key' | 'remote') => mounted.current && !document.hidden &&
+  const supports = (id: Exclude<Feature, 'key'>) => demo || !delegated && allowed && !!verified?.features.includes(id);
+  const connected = demo || !!keySession || !delegated && allowed && !!verified?.features.some(feature => feature !== 'key');
+  const identity = useRef({ vin, accountId, live, keyLive, shared, binding, leaseLost, grant });
+  identity.current = { vin, accountId, live, keyLive, shared, binding, leaseLost, grant };
+  const current = (feature: 'key' | 'remote', approved = grant) => mounted.current && !document.hidden &&
     (feature === 'key' ? identity.current.keyLive : identity.current.live) &&
-    identity.current.vin === vin && identity.current.accountId === accountId && identity.current.shared === shared;
+    identity.current.vin === vin && identity.current.accountId === accountId && identity.current.shared === shared &&
+    identity.current.binding === binding && (!delegated || (
+      !identity.current.leaseLost && (identity.current.grant === grant || identity.current.grant === approved) && eligibleForDelegation(m.vehicle, m.vehicleId) &&
+      (!keyConfig?.enabled || currentLease(keyConfig, shareUntil))));
   async function connect(feature: 'remote') {
     if (!current(feature)) throw new Error('车辆蓝牙不可用');
-    await driver.connect({ vin, accountId, feature });
+    await directDriver.connect({ vin, accountId, feature });
     if (!current(feature)) return;
     const attempt = ++revision.current;
     const fresh = await driver.getSession({ vin, accountId });
     if (!current(feature) || attempt !== revision.current) return;
     setSession(fresh);
   }
-  const keyConfig = keyLive && key?.vin === vin && key.accountId === accountId ? key : null;
-  async function applyKey(mode: KeyMode, zone?: KeyZone) {
+  async function applyKey(mode: KeyMode, zone?: KeyZone, offer?: KeyOffer) {
     const enroll = zone !== undefined;
     if (!current('key') || connecting.current) throw new Error('蓝牙钥匙连接不可用。');
-    const operation = { id: crypto.randomUUID(), abort: new AbortController() };
+    if (delegated && !enroll && (!keyConfig?.enabled || keyConfig.paused !== false || !currentLease(keyConfig, shareUntil)))
+      throw new Error('请先核实本机蓝牙授权。');
+    const operation: KeyOperation = { id: secureUUID(), abort: new AbortController(), authorizing: delegated && enroll };
+    if (delegated) ++revision.current;
     connecting.current = operation;
-    setCandidates([]);
+    setPairing({ candidates: [] });
     const { signal } = operation.abort;
+    const trace = startKeyTrace(accountId, vin, !enroll ? 'connect' : delegated && keyConfig?.paused ? 'continue' : 'enroll');
     try {
       if (android && !enroll) {
-        const radio = await nativeSettings.checkBluetooth({ request: true });
+        trace('radio');
+        const radio = await (delegated ? waitForKeyStep(signal, Math.min(until!, Date.now() + 30_000),
+          () => nativeSettings.checkBluetooth({ request: true })) : nativeSettings.checkBluetooth({ request: true }));
         if (radio.state !== 'ready' || radio.permission !== 'granted' || radio.locationEnabled === false) {
+          trace('permission');
           throw new Error('请开启蓝牙，并检查 LeapMore 的设备权限。');
         }
       }
       if (!current('key')) throw new Error('蓝牙钥匙连接已取消。');
       let ticket: KeyTicket | undefined;
-      if (enroll || shared) {
+      if (!delegated && (enroll || shared)) {
+        trace('cloud');
         try {
           const cloud = await loadCloudSession(false, {});
           if (!cloud || cloud.account.userId !== accountId) throw new RemoteCommandError('蓝牙钥匙会话已失效。');
@@ -165,6 +265,7 @@ export function useVehicleBluetooth() {
             if (vehicle?.shared !== shared) throw new RemoteCommandError('车辆授权已变更，请重新开通蓝牙钥匙。');
           };
           if (enroll) {
+            trace('ticket');
             ticket = await requestBluetoothKey(cloud, m.vehicleId, vin, signal, ios ? 'ios' : 'android', refreshGrant);
           } else {
             // Recheck a shared grant before changing the settings of an enrolled key.
@@ -178,16 +279,33 @@ export function useVehicleBluetooth() {
       }
       signal.throwIfAborted();
       if (!current('key')) throw new Error('蓝牙钥匙连接已取消。');
-      const request = { autoUnlock: mode.autoUnlock, autoLock: mode.autoLock, vin, accountId, sessionId: operation.id };
+      const request = { autoUnlock: mode.autoUnlock, autoLock: mode.autoLock, vin, accountId, sessionId: operation.id,
+        ...(delegated && !enroll && { grantId: grant }) };
       if (enroll) {
-        if (!ticket || ticket.sharedKey !== shared) throw new Error('当前账号的蓝牙钥匙授权已变更。');
-        const family = diagnosticFamily(m.vehicle?.carType) ?? diagnosticFamily(m.vehicle?.model);
-        const saved = await driver.enrollKey({ ...ticket, ...request, zone, modernCar: family === 'C10' || family === 'C16' });
+        let saved: Identity & KeyRuntime;
+        if (delegated) {
+          if (!keyConfig || keyConfig.enabled || keyConfig.pending || !m.vehicle || !m.backendClient || !offer ||
+              (offer.grantId === withdrawn && !(offer.paired && keyConfig.paused)))
+            throw new Error('请先核对本机钥匙记录。');
+          const result = await authorizePhoneKey(issuerDriver, m.backendClient, m.vehicle, {
+            scope: m.profileScope, vehicleId: m.vehicleId, vin, sessionId: operation.id,
+            purpose: keyConfig.paused ? 'continue' : 'enroll',
+          }, { autoUnlock: mode.autoUnlock, autoLock: mode.autoLock, zone }, offer, signal, () => current('key'), trace);
+          // Only a new explicit native approval can reinstate the same grant after local expiry.
+          if (offer.paired) setWithdrawn(undefined);
+          saved = { ...result, vin, accountId };
+        } else {
+          if (!ticket || ticket.sharedKey !== shared) throw new Error('当前账号的蓝牙钥匙授权已变更。');
+          const family = diagnosticFamily(m.vehicle?.carType) ?? diagnosticFamily(m.vehicle?.model);
+          trace('save');
+          saved = await directDriver.enrollKey({ ...ticket, ...request, zone, modernCar: family === 'C10' || family === 'C16' });
+        }
         if (saved.vin !== vin || saved.accountId !== accountId || saved.enabled !== true ||
             saved.autoUnlock !== mode.autoUnlock || saved.autoLock !== mode.autoLock || saved.zone !== zone) {
           throw new Error('无法确认本机已保存蓝牙钥匙。');
         }
-        if (!current('key')) return;
+        if (!current('key')) { trace('cancel'); return; }
+        trace('pending');
         // Enrollment is complete even if Bluetooth is off. Only a live vehicle session can confirm a connection.
         ++revision.current;
         keyLink.current = '';
@@ -195,43 +313,84 @@ export function useVehicleBluetooth() {
         setKey(saved);
         if (android) {
           void nativeSettings.checkBluetooth({ request: true }).then(async () => {
-            if (!current('key')) return;
+            if (!current('key', saved.grantId)) return;
             const revisionAtRead = revision.current;
             const status = await driver.getPassiveKey({ vin, accountId });
-            if (current('key') && revisionAtRead === revision.current) setKey({ ...status, vin, accountId });
+            if (current('key', saved.grantId) && revisionAtRead === revision.current) setKey({ ...status, vin, accountId });
           }).catch(() => {});
         }
         return;
       }
-      const result = await driver.connectKey({ ...request, usePairedKey: true });
+      // iOS keeps connectKey pending while selectKeyDevice runs as a separate bridge call.
+      // A rejected selection must end this attempt and disconnect the same session.
+      const selectionFailure = ios && new Promise<never>((_, reject) => {
+        operation.rejectSelection = reject;
+      });
+      const connectPhone = () => {
+        trace('link');
+        const connection = driver.connectKey({ ...request, usePairedKey: true });
+        return selectionFailure ? Promise.race([connection, selectionFailure]) : connection;
+      };
+      const result = await (delegated ? waitForKeyStep(signal, until!, connectPhone) : connectPhone());
+      signal.throwIfAborted();
+      trace('confirm');
       if (!matches(result, { vin, accountId }) || authenticatedKeySession(result) !== operation.id ||
+          (delegated && (!current('key') || !confirmedKeyLease(result.passiveKey, keyConfig, shareUntil, 'connect'))) ||
           !result.passiveKey?.enabled || result.passiveKey.autoUnlock !== mode.autoUnlock || result.passiveKey.autoLock !== mode.autoLock) {
         throw new Error('车辆未确认自动解闭锁设置。');
       }
+      trace('ready');
       if (current('key')) {
         keyLink.current = operation.id;
         setSession(result);
         const request = ++revision.current;
-        const status = await driver.getPassiveKey({ vin, accountId }).catch(() => result.passiveKey!);
+        const status = delegated ? result.passiveKey : await driver.getPassiveKey({ vin, accountId }).catch(() => result.passiveKey!);
         if (current('key') && request === revision.current) setKey({ ...status, vin, accountId });
       }
     } catch (error) {
-      if (!enroll) await driver.disconnectKey({ sessionId: operation.id }).catch(() => {});
+      trace(signal.aborted ? 'cancel' : error instanceof Error && error.message === '蓝牙操作超时，请检查本机状态。'
+        ? 'timeout' : 'failed', error);
+      if (!enroll) {
+        const disconnected = driver.disconnectKey({ sessionId: operation.id }).catch(() => {});
+        if (!delegated) await disconnected;
+      }
       if (signal.aborted) throw new Error('已取消。');
       throw error;
     } finally {
       if (connecting.current === operation) {
         connecting.current = undefined;
-        setCandidates([]);
+        setPairing({ candidates: [] });
       }
     }
   }
-  const enrollKey = (settings: KeySettings) => applyKey(settings, settings.zone);
+  const enrollKey = (settings: KeySettings, offer?: KeyOffer) => applyKey(settings, settings.zone, offer);
   const connectKey = (mode: KeyMode) => applyKey(mode);
+
+  // Bind writes to the specific approval the user saw, even if the native
+  // record changed before the write crossed the bridge.
+  async function writeKeySetting<T>(write: (id: Identity & { grantId?: string }) => Promise<T>) {
+    if (!delegated) return write({ vin, accountId });
+    if (!current('key') || connecting.current || !keyConfig?.enabled || keyConfig.paused !== false ||
+        !currentLease(keyConfig, shareUntil)) throw new Error('请先核实本机蓝牙授权。');
+    const operation = { id: secureUUID(), abort: new AbortController() };
+    connecting.current = operation;
+    try {
+      const status = await waitForKeyStep(operation.abort.signal, Math.min(keyConfig.validUntil, Date.now() + 15_000),
+        () => write({ vin, accountId, grantId: grant }));
+      if (!current('key')) throw new Error();
+      return status;
+    } catch {
+      throw new Error('未能确认本机设置，请重新检查蓝牙钥匙。');
+    } finally {
+      if (connecting.current === operation) connecting.current = undefined;
+    }
+  }
 
   async function setKeyZone(zone: KeyZone) {
     if (!current('key') || connecting.current) throw new Error('暂时无法保存感应区设置。');
-    const status = await driver.setKeyZone({ vin, accountId, zone });
+    const status = await writeKeySetting(id => driver.setKeyZone({ ...id, zone }));
+    if (delegated && (status.enabled !== true || status.paused !== false || status.grantId !== grant || status.validUntil !== until))
+      throw new Error('无法核实本机钥匙的感应区设置。');
     if (status.enabled && (status.zone !== zone || !current('key'))) throw new Error('无法确认已保存感应区。');
     if (current('key')) {
       ++revision.current;
@@ -246,46 +405,55 @@ export function useVehicleBluetooth() {
 
   async function disableKey() {
     if (!current('key')) throw new Error('蓝牙钥匙不可用。');
-    const status = await driver.disableKey({ vin, accountId });
+    const status = await writeKeySetting(id => driver.disableKey(id));
+    if (delegated && status.enabled !== false) throw new Error('未能确认本机蓝牙钥匙已停用。');
     if (current('key')) {
       ++revision.current;
       setSession(null);
       setKey({ ...status, vin, accountId });
+      if (delegated) {
+        void queries.invalidateQueries({ queryKey: ['backend', 'key-record', accountId, m.vehicleId] });
+        void queries.invalidateQueries({ queryKey: ['backend', 'bluetooth', accountId, m.vehicleId] });
+      }
     }
   }
-  async function selectKeyDevice(candidateId: string) {
+  function selectKeyDevice(candidate: KeyCandidate) {
     const operation = connecting.current;
-    if (!operation || operation.abort.signal.aborted || !current('key')) return;
-    await driver.selectKeyDevice({ sessionId: operation.id, candidateId });
-    if (connecting.current === operation) setCandidates([]);
+    if (!operation?.rejectSelection || operation.abort.signal.aborted) return;
+    const reject = operation.rejectSelection;
+    operation.rejectSelection = undefined;
+    if (!current('key')) return reject(new Error('蓝牙设备列表已失效，请重新扫描。'));
+    setPairing({ candidates: [], selected: candidate });
+    void driver.selectKeyDevice({ sessionId: operation.id, candidateId: candidate.id }).catch(error => {
+      reject(error instanceof Error ? error : new Error('蓝牙设备列表已失效，请重新扫描。'));
+    });
   }
   function cancelKeyConnection() {
     if (!connecting.current) return;
     connecting.current.abort.abort();
-    setCandidates([]);
-    void driver.disconnectKey({ sessionId: connecting.current.id }).catch(() => {});
+    setPairing({ candidates: [] });
+    if (!delegated) void driver.disconnectKey({ sessionId: connecting.current.id }).catch(() => {});
   }
   async function openRemote() {
     if (!current('remote')) throw new Error('车辆蓝牙不可用');
     const id = { vin, accountId };
     const fresh = await driver.getSession(id);
     if (!current('remote') || !matches(fresh, id) || !fresh.features.includes('remote')) throw new Error('车辆蓝牙未连接');
-    return driver.openControl({ ...id, feature: 'remote' });
+    return directDriver.openControl({ ...id, feature: 'remote' });
   }
   async function setLock(locked: boolean) {
     if (!current('key') || !keySession) throw new Error('蓝牙钥匙未认证');
-    const id = { vin, accountId };
-    const result = await driver.setLock({ ...id, sessionId: keySession, locked });
+    const result = await writeKeySetting(id => driver.setLock({ ...id, sessionId: keySession, locked }));
     if (!current('key') || result.sessionId !== keySession || result.vin !== vin || result.accountId !== accountId || result.locked !== locked) {
       throw new Error('车辆未确认蓝牙操作。');
     }
     setSession(previous => previous?.sessionId === keySession ? { ...previous, locked } : previous);
     return locked;
   }
-  return { allowed, demo, live, shared, keyIssue, keyLive, keySession, connected, supports, connect, openRemote,
-    enrollKey, connectKey, disableKey, setKeyZone, keyConfig, selectKeyDevice, cancelKeyConnection, candidates, setLock,
+  return { allowed, demo, live, shared, backend, delegated, leaseLost, keyIssue, keyLive, keySession, connected, supports, connect, openRemote,
+    enrollKey, connectKey, disableKey, setKeyZone, keyConfig, selectKeyDevice, cancelKeyConnection, pairing, setLock,
     locked: keySession ? verified?.locked ?? null : null,
-    label: demo ? '演示模式' : connected ? '蓝牙已连接' :
+    label: demo ? '演示模式' : leaseLost ? '蓝牙授权已失效' : backend && !delegated ? '蓝牙钥匙不可用' : keyConfig?.paused ? '蓝牙钥匙已暂停' : connected ? '蓝牙已连接' :
       keyConfig?.pending ? keyConfig.running === false ? '等待蓝牙就绪' : '等待靠近车辆' : '蓝牙未连接',
   };
 }

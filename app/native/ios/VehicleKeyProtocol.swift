@@ -8,19 +8,7 @@ enum VehicleKeyError: Error {
     case invalidCertificate, invalidFrame, encryption
 }
 
-enum VehicleKeyType: Int, Codable {
-    case ecc = 0, sm = 1
-}
-
-struct VehicleKeyMaterial: Codable {
-    // Keychain records saved before SM support contained only P-256 keys.
-    let keyType: VehicleKeyType?
-    let publicKey: String
-    let passwordCard: String
-    let template: String
-    let signature: String
-    var address: String?
-
+extension VehicleKeyMaterial {
     func certificate() throws -> VehicleKeyCertificate {
         try VehicleKeyCertificate(publicKey: publicKey, passwordCard: passwordCard, template: template,
                                   signature: signature, keyType: keyType ?? .ecc)
@@ -32,6 +20,14 @@ struct VehicleKeyMaterial: Codable {
 struct VehicleKeyDiscovery {
     private let vin: Data
     private let address: Data?
+
+    // CoreBluetooth preserves short service UUIDs as well as the Bluetooth base form.
+    static func protocolMinor(_ uuid: String) -> Int? {
+        let value = uuid.uppercased()
+        guard value.range(of: #"^(?:01[0-9A-F]{2}|000001[0-9A-F]{2}(?:-0000-1000-8000-00805F9B34FB)?)$"#,
+                          options: .regularExpression) != nil else { return nil }
+        return Int(value.prefix(8).suffix(2), radix: 16)
+    }
 
     init(vin: String, address: String?) {
         self.vin = Data(vin.utf8)
@@ -106,26 +102,6 @@ enum VehicleLockAction: UInt8 {
 
     init(locked: Bool) { self = locked ? .lock : .unlock }
     var locked: Bool { self == .lock }
-}
-
-struct VehicleKeyMode: Codable, Equatable {
-    let autoUnlock: Bool
-    let autoLock: Bool
-    var automatic: Bool { autoUnlock || autoLock }
-}
-
-enum VehicleKeyZone: String, Codable {
-    case standard = "default"
-    case near
-    case far
-
-    func distance(modernCar: Bool) -> UInt8 {
-        switch self {
-        case .standard: return modernCar ? 4 : 8
-        case .near: return 4
-        case .far: return 7
-        }
-    }
 }
 
 final class VehicleKeyProtocol {

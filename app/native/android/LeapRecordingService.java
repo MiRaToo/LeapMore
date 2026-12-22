@@ -14,6 +14,7 @@ import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
 import android.os.PowerManager;
+import android.os.SystemClock;
 import androidx.annotation.RequiresApi;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.PluginCall;
@@ -32,6 +33,7 @@ public class LeapRecordingService extends Service {
     private static volatile LeapRecordingService running;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Runnable tick = this::poll;
+    private final RecordingCadence cadence = new RecordingCadence();
     private int delay = 60_000;
     private PowerManager.WakeLock wakeLock;
     private String reason = "service-destroyed";
@@ -67,8 +69,8 @@ public class LeapRecordingService extends Service {
         return null;
     }
 
-    private void promote() {
-        Notification status = notification();
+    private void promote(boolean backend) {
+        Notification status = notification(backend);
         if (Build.VERSION.SDK_INT < 29) {
             startForeground(207, status);
             return;
@@ -97,22 +99,65 @@ public class LeapRecordingService extends Service {
     }
     static void attach(LeapRecorderPlugin p) {
         owner = new WeakReference<>(p);
+        visibilityChanged(p);
+    }
+    static void visibilityChanged(LeapRecorderPlugin p) {
+        LeapRecordingService s = running;
+        if (p != owner.get() || s == null || s.stopped) return;
+        s.cadence.visible(p.visible);
+        s.adjustTimer();
+    }
+    static boolean setView(LeapRecorderPlugin p, String scope, String queue, String id, boolean active) {
+        LeapRecordingService s = running;
+        if (p != owner.get() || !runningFor(scope) || !s.client.queue.equals(queue)) return false;
+        s.cadence.view(id, active);
+        s.cadence.visible(p.visible);
+        s.adjustTimer();
+        return true;
+    }
+    private void adjustTimer() {
+        int remaining = cadence.remaining(SystemClock.elapsedRealtime());
+        if (!stopped && !busy && remaining >= 0) schedule(remaining);
     }
     static void detach(LeapRecorderPlugin plugin) {
         if (owner.get() == plugin) {
             owner.clear();
-            if (running != null) running.waiting.clear();
+            if (running != null) {
+                running.waiting.clear();
+                running.cadence.clear();
+                running.adjustTimer();
+            }
         }
     }
-    static void read(String scope, String queue, boolean refresh, PluginCall call) {
+    // Invoked on the main thread after a pairing change, outside the vault monitor.
+    static void pairingChanged(Context ctx, boolean removed) {
+        String raw = config(ctx).getString("binding", null);
+        if (raw == null) return;
+        try {
+            VehicleRecorderClient target = new VehicleRecorderClient(ctx, new JSONObject(raw));
+            if (removed ? target.backend : !target.backend || !target.authorized()) {
+                stop(ctx, "scope-change");
+            } else if (target.backend && running != null && !target.mayStoreLocation()) {
+                running.latest = null;
+            }
+        } catch (Exception invalid) {
+            stop(ctx, "scope-change");
+        }
+    }
+    static void read(String scope, String queue, boolean refresh, boolean manual, PluginCall call) {
         LeapRecordingService service = running;
         if (!runningFor(scope) || !queue.equals(service.client.queue)) {
             call.resolve(new JSObject().put("owned", false));
             return;
         }
         try {
+            if (!service.client.authorized()) {
+                stop(service, "scope-change");
+                call.resolve(new JSObject().put("owned", false));
+                return;
+            }
             long now = System.currentTimeMillis();
-            if (!refresh || service.latest != null && now - service.latest.getLong("received") < 3000) {
+            if (!refresh || !manual && service.latest != null && now - service.latest.getLong("received") < 3000) {
                 call.resolve(new JSObject().put("owned", true).put("report", service.latest));
                 return;
             }
@@ -178,16 +223,20 @@ public class LeapRecordingService extends Service {
                     stopSelf(startId);
                 return START_NOT_STICKY;
             }
-            promote();
+            JSONObject params = new JSONObject(next);
+            promote(params.optString("account").startsWith("backend:"));
             if (next.equals(binding) && !stopped)
                 return START_STICKY;
             if (diagnostics != null && !stopped)
                 diagnostics.stop("scope-change");
-            JSONObject params = new JSONObject(next);
             scope = params.getString("scope");
             if (!RecordingDiagnostics.valid(scope))
                 throw new IllegalArgumentException();
             client = new VehicleRecorderClient(this, params);
+            if (!client.authorized()) {
+                stop(this, "scope-change");
+                return START_NOT_STICKY;
+            }
             settle("scope-change");
             latest = null;
             binding = next;
@@ -195,6 +244,8 @@ public class LeapRecordingService extends Service {
             busy = false;
             failures = 0;
             delay = 60_000;
+            cadence.clear();
+            cadence.started();
             cooldownUntil = config(this).getLong("rate." + scope, 0);
             diagnostics = new RecordingDiagnostics(this, scope, delay);
             reason = "service-destroyed";
@@ -226,7 +277,9 @@ public class LeapRecordingService extends Service {
     private void poll() {
         if (busy || stopped)
             return;
-        diagnostics.tick(delay);
+        cadence.started();
+        String viewId = cadence.view();
+        diagnostics.tick(failures == 0 && System.currentTimeMillis() >= cooldownUntil ? cadence.interval(delay) : delay);
         VehicleRecorderClient target = client;
         busy = true;
         network.execute(() -> {
@@ -234,7 +287,7 @@ public class LeapRecordingService extends Service {
             String issue = "";
             JSObject details = null;
             try {
-                sample = target.poll();
+                sample = target.poll(viewId);
             } catch (RecorderCloud.Failure e) {
                 issue = e.kind;
                 details = e.details();
@@ -260,12 +313,14 @@ public class LeapRecordingService extends Service {
             delay = target.delay(sample, now);
             if (now < cooldownUntil)
                 delay = 120_000;
-            persist(target, sample, scope, binding, delay, now);
+            int interval = now < cooldownUntil ? delay : cadence.interval(delay);
+            persist(target, sample, scope, binding, interval, now);
             return;
         } else {
             diagnostics.result(error, now);
             settle(error, details);
-            if (error.equals("revoked") || error.equals("binding") || error.equals("auth")) {
+            if (error.equals("revoked") || error.equals("binding") || error.equals("auth")
+                || error.equals("unauthorized") || error.equals("ha_auth") || error.equals("upstream_auth") || error.equals("studio_auth")) {
                 stop(this, error);
                 return;
             }
@@ -290,26 +345,36 @@ public class LeapRecordingService extends Service {
                         || !expected.equals(config(this).getString("binding", null)))
                         return;
                     synchronized (LeapVaultPlugin.class) {
-                        String stored = LeapVaultPlugin.stored(this, "leapmotor-session");
-                        JSONObject session = stored == null ? null : new JSONObject(stored);
-                        if (session == null || !target.device.equals(session.optString("deviceId"))
-                            || !target.account.equals(session.getJSONObject("account").optString("userId"))) {
+                        boolean valid = target.authorized();
+                        if (valid && !target.backend) {
+                            String stored = LeapVaultPlugin.stored(this, "leapmotor-session");
+                            JSONObject session = stored == null ? null : new JSONObject(stored);
+                            valid = session != null && target.device.equals(session.optString("deviceId"))
+                                && target.account.equals(session.getJSONObject("account").optString("userId"));
+                        }
+                        if (!valid) {
                             handler.post(() -> {
                                 if (client == target && !stopped)
                                     stop(this, "scope-change");
                             });
                             return;
                         }
+                        if (target.backend && !target.mayStoreLocation())
+                            RecordingSample.hideLocation(sample.state);
                         try (LeapRecordingStore db = new LeapRecordingStore(this)) {
                             outcome = db.sample(target.queue, sample, interval, received);
                         }
                     }
                 }
-                JSONObject report = RecorderCloud.json("queue", target.queue, "payload", sample.payload,
-                    "t03", sample.t03, "received", received, "delay", interval);
+                JSONObject report = sample.report(interval, received, false).put("queue", target.queue);
                 handler.post(() -> {
                     if (client != target || stopped)
                         return;
+                    if (target.backend && (!target.authorized()
+                        || (!sample.state.isNull("latitude") || !sample.state.isNull("longitude")) && !target.mayStoreLocation())) {
+                        stop(this, "scope-change");
+                        return;
+                    }
                     latest = report;
                     failures = 0;
                     busy = false;
@@ -320,7 +385,11 @@ public class LeapRecordingService extends Service {
                         plugin.sample(key, report);
                     if (received < cooldownUntil)
                         config(this).edit().putLong("probe." + key, received + 120_000).apply();
-                    schedule(interval);
+                    if (received < cooldownUntil) schedule(delay);
+                    else {
+                        cadence.completed(SystemClock.elapsedRealtime(), delay);
+                        adjustTimer();
+                    }
                 });
             } catch (Exception error) {
                 handler.post(() -> {
@@ -336,7 +405,7 @@ public class LeapRecordingService extends Service {
             }
         });
     }
-    private Notification notification() {
+    private Notification notification(boolean backend) {
         PendingIntent open = PendingIntent.getActivity(
             this, 207, new Intent(this, MainActivity.class), PendingIntent.FLAG_IMMUTABLE);
         PendingIntent stop = PendingIntent.getService(this, 208,
@@ -354,7 +423,7 @@ public class LeapRecordingService extends Service {
             builder = new Notification.Builder(this);
         return builder.setSmallIcon(android.R.drawable.ic_popup_sync)
             .setContentTitle("LeapMore 正在后台查询车况")
-            .setContentText("使用零跑云车况记录车辆行程")
+            .setContentText(backend ? "使用后端车况在本机记录行程" : "使用零跑云车况记录车辆行程")
             .setContentIntent(open)
             .setOngoing(true)
             .addAction(new Notification.Action.Builder(null, "停止后台记录", stop).build())

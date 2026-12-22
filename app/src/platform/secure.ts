@@ -5,6 +5,7 @@ import type { Vehicle } from '../data/types';
 import type { LiveVehicles } from '../data/cloud/LiveClient';
 
 interface VaultPlugin {
+  pausedKeyStatus(options: { scope: string; vehicleId: string }): Promise<{ status: unknown }>;
   credentials(options: { account: string; device: string; checkAccount: boolean; rejectedAccount?: string; rejectedCar?: string }): Promise<LiveVehicles>;
   rememberVehicles(options: { account: string; device: string; vehicles: Vehicle[] }): Promise<void>;
   get(options: { key: string }): Promise<{ value?: string } | undefined>;
@@ -19,6 +20,21 @@ const memory = new Map<string, string>();
 
 export const isNative = () => Capacitor.isNativePlatform();
 
+export type SavedKeyStatus = 'none' | 'paused' | 'pending' | 'unknown';
+
+// Only read the enum supplied by the vault. Do not fall back to the direct
+// session, the BLE driver or a key export on older native builds.
+export async function pausedKeyStatus(scope: string, vehicleId: string): Promise<SavedKeyStatus> {
+  if (!scope.startsWith('backend:') || !vehicleId || !['android', 'ios'].includes(Capacitor.getPlatform()) ||
+      !Capacitor.isPluginAvailable('LeapVault')) return 'unknown';
+  try {
+    const result = await vault.pausedKeyStatus({scope, vehicleId});
+    if (result && Object.keys(result).length === 1 && (result.status === 'none' || result.status === 'paused' ||
+      result.status === 'pending')) return result.status;
+  } catch { /* An inaccessible vault is not proof that a key was deleted. */ }
+  return 'unknown';
+}
+
 export class LocalSessionStorageError extends Error {
   constructor() { super('无法保存本地会话，请检查浏览器的网站存储设置。'); }
 }
@@ -26,7 +42,8 @@ export class LocalSessionStorageError extends Error {
 export const usesLocalSessionVault = () => import.meta.env?.DEV && typeof location !== 'undefined'
   && ['127.0.0.1', 'localhost', '[::1]'].includes(location.hostname);
 const persistLocally = (key: string) => usesLocalSessionVault()
-  && (['leapmotor-session', 'ha-credential'].includes(key) || key.startsWith('remote-control:'));
+  && (['leapmotor-session', 'ha-credential', 'leapmore-backend', 'leapmore-backend-handoff'].includes(key)
+    || key.startsWith('history-transfer:') || key.startsWith('remote-control:') || key.startsWith('backend-state:') || key.startsWith('backend-records:'));
 
 export async function biometricsAvailable() {
   return isNative() && (await vault.biometricsAvailable().catch(() => ({ available: false }))).available;

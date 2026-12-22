@@ -1,4 +1,5 @@
 import { TariffSheet } from './TariffSheet';
+import { RecordingStatus } from './BackendRecording';
 import { EndTripButton, ManualTripCard } from './ManualTripCard';
 import { supportsManualTrips } from '../../platform/iosTrip';
 import { harmonyPhoneRecordingIssue } from '../../platform/recorder';
@@ -10,13 +11,13 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { ChildPageLink, useOpenChildPage, useSavedPageView } from '../../ui/pageNavigation';
 import { useModelContext } from '../context';
-import { AppBar, Hint, Row, Section, Seg, Sheet, SheetButtons, clock, stamp, value } from '../../ui/components';
+import { AppBar, Hint, Row, Section, Seg, Sheet, SheetButtons, Switch, clock, stamp, value } from '../../ui/components';
 import { SlidingSelector } from '../../ui/SlidingSelector';
 import { Icon } from '../../ui/Icon';
 import { MileageNotice } from './Energy';
 import { localDay } from '../../data/ha/measurements';
 import { haTripTrack } from '../../data/ha/ledger';
-import { defaultRecordSource, sourceUsesPhone } from '../../data/preferences';
+import { recordSource } from '../../data/preferences';
 import { demoActiveCharge } from '../../data/demo';
 import type { Charge, TrackSample, Trip } from '../../data/ha/measurements';
 import { recordPeriods, periodStart, periodTitles, type RecordPeriod } from '../../data/recordPeriod';
@@ -35,6 +36,8 @@ import { DetailMetrics, MoreTripMetrics, ExpandableMetrics, RecordFaces, useReco
 import { useRecordTemperatures } from './useRecordTemperature';
 import { VirtualRecordRows } from './VirtualRecordRows';
 import { RecordRow, recordViews, type RecordView, demoPlace } from './RecordRow';
+import { TransferHistory } from './TransferHistory';
+import { ExportArchive } from './ExportArchive';
 import { ExportRecords } from './ExportRecords';
 
 const types = { ac: '交流 · 慢充', dc: '直流 · 快充', mixed: '多种类型', unknown: '类型未知' };
@@ -42,7 +45,8 @@ const socText = (soc: number | null | undefined) => soc == null ? '—' : value(
 const recordMapHeight = 'var(--record-map-height)';
 
 function Badge({ source }: { source: string }) {
-  return <span className={'src-badge src-' + (source === 'ha' ? 'ha' : 'phone')}>{source === 'ha' ? 'HA' : source === 'live' ? '零跑云' : '手机'}</span>;
+  const backend = useModelContext().recordsViaBackend;
+  return <span className={'src-badge src-' + (source === 'ha' ? 'ha' : 'phone')}>{source === 'replay' ? '已迁入' : source === 'ha' ? backend ? '后端' : 'HA' : source === 'live' ? '零跑云' : '手机'}</span>;
 }
 function RecordRange({ period, select, kind }: { period: RecordPeriod; select: (p: RecordPeriod) => void; kind: string }) {
   const [open, setOpen] = useState(false);
@@ -95,8 +99,58 @@ function RecordingCard({ title, metrics, tripId }: { title: string; metrics: [la
   </section>;
 }
 
+function EnergySource({ record }: { record: Trip | Charge }) {
+  const { energySettings, live } = useModelContext();
+  if (!record.energyBasis || !live) return null;
+  const amount = 'energyKwh' in record ? record.energyKwh : record.kwh;
+  const capacity = energySettings.capacityKwh;
+  const usesCapacity = record.energyBasis === 'soc' ||
+    (record.energyBasis === 'mixed' && 'energyComponents' in record && !!record.energyComponents);
+  const note = record.energyBasis === 'official' ? '采用官方记录' :
+    record.energyBasis === 'power' ? '按采样功率和时间估算' :
+    record.energyBasis === 'unknown' ? '原记录未注明电量来源，保留原值' :
+    !usesCapacity ? '后端混合估算，原记录无法拆分' :
+    capacity == null ? '还未设置电池容量，暂无法估算' :
+    amount === null ? '有效电量数据不足，暂无法估算' :
+    (record.energyBasis === 'mixed' ? '按采样功率及电量变化混合估算' : '按电量变化估算') + ' · 本机容量 ' + capacity + ' kWh';
+  return <p className="tiny muted energy-source">{note}{usesCapacity && <>
+    {' '}<ChildPageLink className="link" to="/vehicle-manage/energy">{capacity == null ? '设置容量' : '修改容量'}</ChildPageLink>
+  </>}</p>;
+}
+
 function tripTrackKey(m: ReturnType<typeof useModelContext>, id: string, active: boolean) {
-  return ['ha', 'trip-track', m.ha.config?.localScope, m.ha.config?.url, m.ha.vin, id, active, m.usesHA] as const;
+  return ['ha', 'trip-track', m.ha.config?.localScope, m.ha.config?.url, m.ha.vin, id, active, m.usesHA && m.ha.autoSync] as const;
+}
+
+function RecordConnectionNotice() {
+  const m = useModelContext();
+  const [manualCheck, setChecking] = useState(false);
+  const checking = manualCheck || m.ha.historyChecking;
+  const [failed, setFailed] = useState(false);
+  const full = m.mode === 'backend';
+  const settings = full ? '/backend' : m.recordsViaBackend ? '/backend?use=records' : '/ha';
+  const canCheck = m.ha.historyIssue && !m.expired && (full || m.recordService.info);
+  async function recheck() {
+    if (!canCheck || checking) return;
+    setChecking(true);
+    setFailed(false);
+    try {
+      if (full) await m.restoreBackend();
+      else await m.recordService.refresh();
+    } catch {
+      setFailed(true);
+    } finally {
+      setChecking(false);
+    }
+  }
+  return <Hint kind="warn">
+    {m.recordService.issue || m.ha.error}{' '}
+    {canCheck && <button type="button" className="link" disabled={checking} aria-busy={checking}
+      onClick={() => void recheck()}>{checking ? '正在核验…' : '重新核验'}</button>}{' '}
+    <Link to={settings} className="link">查看连接</Link>
+    {failed && !checking && <div role="status">{m.ha.autoRecovery ? '本次核验未通过，稍后会自动重试。' :
+      '核验未通过，后端记录仍暂停显示。请检查连接和车辆权限。'}</div>}
+  </Hint>;
 }
 
 export function RecordsPage({ tab, active, view, changeView, readings }: {
@@ -121,7 +175,7 @@ export function RecordsPage({ tab, active, view, changeView, readings }: {
   const cachedAddress = useCachedAddressLookup(!m.simulated && m.canSee('location') && !tab &&
     tripView !== 'simple' && m.recordPeriod !== 'recent');
   function tripPlaces(row: Trip) {
-    if (tripView === 'simple' || !m.canSee('location') || !row.endedAt) return;
+    if (tripView === 'simple' || !m.canSeeTripLocation(row) || !row.endedAt) return;
     if (m.simulated && row.route.length) return [demoPlace(row), demoPlace(row, true)] as const;
     if (!cachedAddress || m.simulated) return;
     const track = row.id.startsWith('ha-trip-')
@@ -175,7 +229,7 @@ export function RecordsPage({ tab, active, view, changeView, readings }: {
   const latestTrip = recent && (activeTripRecord ?? trips[0]);
   const currentCharge = recent && activeCharge ? demoCharge ?? m.findCharge(activeCharge.id) : undefined;
   const latestCharge = recent && (currentCharge?.active ? currentCharge : charges[0]);
-  const cloudRecords = m.mode === 'cloud' && m.usesPhone;
+  const cloudRecords = m.live && m.usesPhone;
   const permitted = m.canSee('mileage');
   const canExport = active && permitted && m.canSee('location') && !tab;
   const exporting = canExport && exportId ? m.findTrip(exportId) : undefined;
@@ -206,7 +260,7 @@ export function RecordsPage({ tab, active, view, changeView, readings }: {
     setRefreshing(true);
     setMotionRefresh(n => n + 1);
     try {
-      const ha = m.usesHA && m.ha.connected;
+      const ha = m.usesHA && m.ha.connected && m.ha.autoSync;
       const [results, cloud] = await Promise.all([
         ha ? m.ha.refresh() : undefined,
         cloudRecords && tab ? m.cloudRecords.refreshCharges({ cancelRefetch: false }) : undefined,
@@ -215,7 +269,7 @@ export function RecordsPage({ tab, active, view, changeView, readings }: {
       if (cloud?.isError || results?.some(r => r && 'isError' in r && r.isError)) m.setToast('部分记录暂时无法刷新');
       else if (m.simulated) m.setToast('当前为本机演示记录');
       else if (ha || cloud) m.setToast('已刷新' + label + '记录');
-      else if (!cloudRecords) m.setToast('当前仅显示本机记录');
+      else if (!cloudRecords) m.setToast(m.recordsViaBackend ? '自动同步已关，可在「记录同步」中点立即同步' : '当前仅显示本机记录');
     } catch { m.setToast('刷新失败，请稍后重试'); }
     finally { setRefreshing(false); }
   }
@@ -230,7 +284,7 @@ export function RecordsPage({ tab, active, view, changeView, readings }: {
       </>}
       <ChildPageLink className="appbar-action icon-action" to="/records-source" aria-label="记录设置" title="记录设置"><Icon name="gear" size={21} /></ChildPageLink>
     </div>} />
-    {exporting && <ExportTrack key={exporting.id} trip={exporting} close={() => setExportId(undefined)} />}
+    {exporting && m.canSeeTripLocation(exporting) && <ExportTrack key={exporting.id} trip={exporting} close={() => setExportId(undefined)} />}
     {exportingCharge && <ExportRecords key={exportingCharge.id} trips={[]} charges={[exportingCharge]} singleCharge
       close={() => setExportId(undefined)} saved={() => { setExportId(undefined); m.setToast('已导出充电记录'); }} />}
     {selected && <Sheet title={'删除' + label} dismissOnBackdrop={false} swipeToClose={!deleting} close={() => { if (!deleting) setPendingDelete(undefined); }}>
@@ -242,8 +296,8 @@ export function RecordsPage({ tab, active, view, changeView, readings }: {
     </Sheet>}
     <div className="page records-page" data-platform={Capacitor.getPlatform()}>
     {!permitted ? <MileageNotice /> : <>
-      {m.source === 'ha' && m.ha.error && <Hint kind="warn">{m.ha.error} <Link to="/ha" className="link">查看连接</Link></Hint>}
-      {m.source === 'ha' && !m.ha.vin && <Hint>{m.ha.identifying ? '正在识别 HA 车辆…' : '需要连接 HA 并识别到车辆。'} <Link className="link" to="/ha">设置 HA</Link></Hint>}
+      {m.usesHA && (m.recordService.issue || m.ha.error) && <RecordConnectionNotice key={m.tripScope} />}
+      {!m.recordsViaBackend && m.source === 'ha' && !m.ha.vin && <Hint>{m.ha.identifying ? '正在识别 HA 车辆…' : '需要连接 HA 并识别到车辆。'} <Link className="link" to="/ha">设置 HA</Link></Hint>}
       {cloudRecords && m.background.supported && !m.background.active && !m.background.busy &&
         <Hint kind="warn">{m.background.notice || '手机后台记录未运行，锁屏后可能漏记。'} <button className="link" onClick={() => void m.background.setActive(true)}>开启后台记录</button></Hint>}
       {/* In list mode the summary button is the first tab stop. Focusing both
@@ -263,12 +317,12 @@ export function RecordsPage({ tab, active, view, changeView, readings }: {
             </div>
           </div>
         </>}
-        {m.mode === 'cloud' && tab === 0 && m.cloudRecords.issue && <Hint>{m.cloudRecords.issue}</Hint>}
+        {m.live && tab === 0 && m.cloudRecords.issue && <Hint>{m.cloudRecords.issue}</Hint>}
         {recent ? <>
             <ManualTripCard charging={tab === 1} />
             {tab === 0 ? latestTrip ? <>
               <RecordMeta status={activeTrip ? '正在记录行程' : undefined} tripId={activeTrip && !showTripInRecorder ? latestTrip.id : undefined} row={latestTrip}
-                onExport={canExport && !activeTrip ? () => setExportId(latestTrip.id) : undefined} />
+                onExport={canExport && !activeTrip && m.canSeeTripLocation(latestTrip) ? () => setExportId(latestTrip.id) : undefined} />
               <TripDetailContent key={latestTrip.id} trip={latestTrip} active={!!activeTrip} speed={activeTrip ? activeTrip.speedKmh : undefined} />
             </> : m.tripsLoading || m.ha.rangeLoading ? <p className="muted" role="status">正在读取行程…</p> : <EmptyRecords kind="行程" /> :
               latestCharge ? <>
@@ -288,7 +342,7 @@ export function RecordsPage({ tab, active, view, changeView, readings }: {
             {!m.records.trips.length && <EmptyRecords kind="行程" />}
             <RecordDays active={active} key={JSON.stringify([m.tripScope, kind, period])} rows={trips} unit="段" byMonth={period === 'all'} view={tripView} folds={folds}
               render={row => <RecordRow key={row.id} row={row} view={tripView} mapStyle={mapStyle} places={tripPlaces(row)}
-                onExport={canExport ? () => setExportId(row.id) : undefined}
+                onExport={canExport && m.canSeeTripLocation(row) ? () => setExportId(row.id) : undefined}
                 onDelete={m.canDeleteTrip(row.id) ? () => requestDelete(row) : undefined} />} />
           </> : <>
             <ManualTripCard charging metrics={showChargeInRecorder ? chargeMetrics : undefined} />
@@ -429,18 +483,26 @@ function RecordDays<T extends Trip | Charge>({ rows, unit, render, byMonth, view
 
 function EmptyRecords({ kind }: { kind: string }) {
   const m = useModelContext();
-  const cloud = m.mode === 'cloud' && m.usesPhone;
+  const cloud = m.live && m.usesPhone;
   const ha = m.source === 'ha';
   const loading = ha && (m.ha.identifying || m.ha.recordSyncing);
   const unavailable = ha && (kind === '行程' ? m.ha.tripUnavailable : m.ha.chargeUnavailable);
+  if (ha && m.recordsViaBackend && (m.ha.historyIssue || m.recordService.issue)) {
+    return <div className="card empty" role="status"><b>{kind}记录暂停显示</b>
+      <p className="tiny muted">{m.ha.historyChecking ? '正在核验车辆和记录权限…' :
+        m.ha.autoRecovery ? '可继续使用其他功能，匹配成功后会自动同步。' : '请检查后端连接，已保存的记录不会被删除。'}</p></div>;
+  }
   const title = loading ? `正在同步${kind}记录…` : unavailable ? `${kind}记录暂不可用` : `暂无${kind}记录`;
   if (m.source === 'off' && (kind === '行程' ? m.tripsLoading : m.chargesLoading)) return <p className="muted" role="status">正在读取{kind}记录…</p>;
-  if (m.source === 'off') return <div className="card empty"><b>{title}</b><p className="tiny muted">当前已关闭采样，可选择数据源开始记录。</p>
-    <ChildPageLink className="btn secondary sm" to="/records-source">选择数据来源</ChildPageLink></div>;
+  if (m.mode === 'backend' && !m.usesPhone && (!m.usesHA || !m.ha.autoSync)) return <div className="card empty"><b>{title}</b>
+    <p className="tiny muted">本机自动同步已关闭。可以手动同步后端已保存的{kind}记录。</p>
+    <ChildPageLink className="btn secondary sm" to="/records-source">记录同步</ChildPageLink></div>;
+  if (m.source === 'off') return <div className="card empty"><b>{title}</b><p className="tiny muted">本机已暂停新增和同步记录，已有记录保留。</p>
+    <ChildPageLink className="btn secondary sm" to="/records-source">选择记录方式</ChildPageLink></div>;
   return <div className="card empty"><div className="confirm-ic"><Icon name={kind === '行程' ? 'route' : 'plug'} /></div><b>{title}</b>
-    {!loading && <p className="tiny muted">{ha ? unavailable ? '可在 HA 同步设置中重试并查看同步状态。' : '当前同步范围内没有可用记录。' :
-      cloud ? '行程来自零跑云车况采样，车辆行驶后会生成记录。' : 'App 后台记录需要登录零跑账号。'}</p>}
-    <ChildPageLink className="btn secondary sm" to={m.source === 'ha' ? '/ha' : cloud ? '/records-source' : '/background-guide'}>{m.source === 'ha' ? '同步设置' : cloud ? '记录设置' : 'App 后台记录设置'}</ChildPageLink></div>;
+    {!loading && <p className="tiny muted">{ha ? unavailable ? m.recordsViaBackend ? (m.mode === 'backend' ? '请在「记录同步」中检查后端连接。' : '请在记录与数据源中检查后端同步。') : '可在 HA 同步设置中重试并查看同步状态。' : '当前同步范围内没有可用记录。' :
+      cloud ? m.mode === 'backend' ? '手机通过后端读取车况，车辆行驶后会生成记录。' : '行程来自零跑云车况采样，车辆行驶后会生成记录。' : 'App 后台记录需要登录零跑账号。'}</p>}
+    <ChildPageLink className="btn secondary sm" to={ha && !m.recordsViaBackend ? '/ha' : ha || cloud ? '/records-source' : '/background-guide'}>{ha ? '同步设置' : cloud ? '记录设置' : 'App 后台记录设置'}</ChildPageLink></div>;
 }
 
 function DetailHeader({ row, charging = false, loading, active, onExport }: {
@@ -475,7 +537,7 @@ export function TripDetail({ restoringSession = false }: { restoringSession?: bo
   const [exporting, setExporting] = useState<string>();
   const swipe = useRef<{ x: number; y: number }>();
   const key = JSON.stringify([m.profileScope, m.tripScope, id]);
-  const open = !loading && !live && trip && m.canSee('mileage') && m.canSee('location') ? () => setExporting(key) : undefined;
+  const open = !loading && !live && trip && m.canSee('mileage') && m.canSeeTripLocation(trip) ? () => setExporting(key) : undefined;
   return <><DetailHeader row={trip} loading={loading} active={!!live} onExport={open} />
     {open && exporting === key && trip && <ExportTrack key={key} trip={trip} close={() => setExporting(undefined)} />}
     <div className="page no-nav record-detail" onTouchStart={event => {
@@ -498,12 +560,31 @@ function TripDetailContent({ trip, loading = false, restoringSession = false, ac
   const m = useModelContext();
   const [selectedAt, selectSample] = useState<number | null>(null);
   const face = useRecordFace();
-  const showRoute = m.canSee('location');
+  const showRoute = m.canSeeTripLocation(trip);
   const haId = trip?.id.startsWith('ha-trip-') ? trip.id.slice(8) : '';
-  const track = useQuery({ queryKey: tripTrackKey(m, haId, active),
-    queryFn: ({ signal }) => haTripTrack(m.ha.config!, m.ha.vin, haId, signal, 20_000, m.usesHA ? 'refresh' : 'saved-first'),
+  const client = useQueryClient();
+  const trackKey = tripTrackKey(m, haId, active);
+  const canRead = !active && trip?.endedAt != null && m.canSee('mileage') && showRoute &&
+    !!haId && m.ha.connected && !!m.ha.vin && !!m.ha.config;
+  const track = useQuery({ queryKey: trackKey,
+    queryFn: ({ signal }) => haTripTrack(m.ha.config!, m.ha.vin, haId, signal, 20_000, m.usesHA && m.ha.autoSync ? 'refresh' : 'saved-only'),
     networkMode: 'offlineFirst',
-    enabled: !active && trip?.endedAt != null && m.canSee('mileage') && showRoute && !!haId && m.ha.connected && !!m.ha.vin, staleTime: 5 * 60_000 });
+    enabled: canRead, staleTime: 5 * 60_000 });
+  const manual = canRead && m.recordsViaBackend && !m.ha.autoSync && m.ha.canSync && trip?.pointCount !== 0;
+  // A separate disabled query makes this button a one-shot read. Mount, focus,
+  // reconnect and range changes can still only read saved samples in manual mode.
+  const singleTrack = useQuery({
+    queryKey: [...trackKey, 'manual', manual], enabled: false, gcTime: 0, retry: false, networkMode: 'always',
+    queryFn: async ({ signal }) => {
+      if (!manual || !m.ha.config) throw new Error('请先核对本车的记录授权。');
+      const points = await haTripTrack(m.ha.config, m.ha.vin, haId, signal, 20_000, 'refresh', false);
+      signal.throwIfAborted();
+      m.ha.config.checkHistoryAccess?.();
+      client.setQueryData(trackKey, points);
+      client.setQueryData(['ha', 'export-track', m.ha.config.localScope, m.ha.config.url, m.ha.vin, haId, false], points);
+      return points.length;
+    },
+  });
   const temperatures = useRecordTemperatures(trip, active);
   const samples = useMemo(() => tripTimeline(trip, showRoute ? track.data : undefined), [trip, showRoute, track.data]);
   const speedSamples = showRoute && track.data?.length ? track.data : trip?.speeds;
@@ -520,7 +601,7 @@ function TripDetailContent({ trip, loading = false, restoringSession = false, ac
   const resolveEndpoints = showRoute && !m.simulated && !active && trip?.endedAt != null;
   const firstAddress = useAmapAddress(resolveEndpoints ? first : null).data;
   const lastAddress = useAmapAddress(resolveEndpoints ? last : null).data;
-  const routePending = !first && (loading || track.isFetching || !!haId && m.ha.identifying);
+  const routePending = !first && (loading || track.isFetching || singleTrack.isFetching || !!haId && m.ha.identifying);
   const displayMap = restoringSession || showRoute;
   const liveTrip = trip?.source === 'live';
   const showSamples = samples.some(row => row.value != null || row.soc != null) || temperatures.some(row => row.value != null);
@@ -534,14 +615,18 @@ function TripDetailContent({ trip, loading = false, restoringSession = false, ac
     })}
   </div>;
   return <div className="record-detail-content">
-      {trip?.reconstructed && <Hint>{trip.mileageRemainder ? '本段为 App 后台记录中尚未被 HA 行程覆盖的里程。' : '本段里程来自两次总里程表读数之差。'}起止时间为观测范围，实际驾驶时间未知。</Hint>}
+      {trip?.reconstructed && <Hint>{trip.mileageRemainder ? '本段为 App 后台记录中尚未被同步行程覆盖的里程。' : '本段里程来自两次总里程表读数之差。'}起止时间为观测范围，实际驾驶时间未知。</Hint>}
       {displayMap && (first ? <AmapView lat={active && last ? last.lat : first.lat} lon={active && last ? last.lon : first.lon} height={recordMapHeight} route={route} live={active} illustrated={m.simulated}
         animateRoute={animateRoute && !active} selectedAt={selectedAt} onRouteSelect={at => {
           selectSample(at);
           if (at !== null && showSamples) face.showChart();
         }} /> :
         <div className="amap-view trip-map-placeholder" style={{ height: recordMapHeight }} role="status"><Icon name="map" size={22} />
-          {loading ? '正在读取行程…' : routePending ? '正在读取 HA 轨迹…' : '暂无可用轨迹'}
+          {loading ? '正在读取行程…' : routePending ? m.recordsViaBackend ? '正在读取后端轨迹…' : '正在读取 HA 轨迹…' :
+            manual && !singleTrack.isSuccess ? <div className="trip-track-once">
+              <span>{singleTrack.isError ? '读取失败，请检查连接和授权。' : '本机还没有这段轨迹'}</span>
+              <button type="button" className="link" onClick={() => void singleTrack.refetch({ cancelRefetch: false })}>读取本次轨迹</button>
+            </div> : '暂无可用轨迹'}
         </div>)}
       {!displayMap && <Hint icon="shield">车辆定位未授权。</Hint>}
       {routeDetails}
@@ -550,7 +635,7 @@ function TripDetailContent({ trip, loading = false, restoringSession = false, ac
       <div className="trip-info trip-info-expandable" aria-busy={loading}><DetailMetrics items={[
         { icon: 'route', label: '里程', reading: value(trip?.distanceKm, 1), unit: 'km' },
         { icon: 'clock', label: '耗时', reading: value(trip?.durationMin), unit: '分钟' },
-        { icon: 'battery', label: liveTrip ? '估算耗电' : '耗电', reading: value(trip?.energyKwh, 1), unit: 'kWh' },
+        { icon: 'battery', label: liveTrip || trip?.energyBasis === 'soc' ? '估算耗电' : '耗电', reading: value(trip?.energyKwh, 1), unit: 'kWh' },
         { icon: 'bolt', label: '百公里电耗', reading: value(trip?.efficiency, 1), unit: 'kWh/100km' },
         { icon: 'gauge', label: active ? '实时车速' : '平均速度', reading: value(active ? speed : trip?.avgSpeedKmh), unit: 'km/h' },
         { icon: 'locate', label: '轨迹点', reading: value(showRoute ? trip?.pointCount : null), unit: '个' },
@@ -559,7 +644,8 @@ function TripDetailContent({ trip, loading = false, restoringSession = false, ac
         footer={trip.gap && <div className="detail-source">采样存在缺口</div>} />}
       </div>
       </RecordFaces>
-      {trip?.source === 'live' && trip.energyKwh === null && (m.energySettings.capacityKwh === null ?
+      {trip && <EnergySource record={trip} />}
+      {trip?.source === 'live' && !trip.energyBasis && trip.energyKwh === null && (m.energySettings.capacityKwh === null ?
         <Hint>设置电池可用容量后，可按行程起止电量估算耗电。 <ChildPageLink className="link" to="/vehicle-manage/energy">设置容量</ChildPageLink></Hint> :
         <Hint>需要记录到行程起止电量下降才能估算耗电。</Hint>)}
     </div>;
@@ -598,7 +684,7 @@ function ChargeDetailContent({ charge, loading = false }: { charge?: Charge; loa
   const editable = charge && !charge.active;
   const breakdown = <div className="charge-breakdown">
     <div className="charge-cost-actions"><h3>费用明细</h3>
-      {charge?.source === 'live' && <ChildPageLink className="link" to="/vehicle-manage/energy">修改充电效率<Icon name="chevron" size={14} /></ChildPageLink>}
+      {charge && m.live && <ChildPageLink className="link" to="/vehicle-manage/energy">修改充电效率<Icon name="chevron" size={14} /></ChildPageLink>}
     </div>
     <DetailMetrics items={[
       { icon: 'plug', label: '估算取电', reading: value(fee?.gridKwh, 1), unit: 'kWh' },
@@ -606,6 +692,7 @@ function ChargeDetailContent({ charge, loading = false }: { charge?: Charge; loa
       { icon: 'wallet', label: rate !== undefined ? '本次电价' : '平均电价', reading: value(fee?.estimate?.averagePrice, 3), unit: '元/kWh',
         action: editable && <EditChargeFee key={editorKey} charge={charge} rate /> },
     ]} />
+    {charge && <EnergySource record={charge} />}
     {charge && fee?.amount === null && <p className="tiny muted">估算电费需要充电量、充电类型和完整时段。</p>}
     {manual !== undefined && fee?.unitPrice != null && <p className="tiny muted">实付折合电价 {value(fee.unitPrice, 3)} 元/kWh</p>}
     {charge && (hasPowerSamples || charge.active || temperature != null) && <><h3>充电采样</h3>
@@ -641,10 +728,96 @@ function ChargeDetailContent({ charge, loading = false }: { charge?: Charge; loa
   </div>;
 }
 
-const sources = [
-  ['phone', 'App 后台记录'], ['ha', 'HA 同步'],
-  ['hybrid', 'App 后台记录 + HA 同步'], ['off', '关闭记录'],
-] as const;
+function RecordMethods() {
+  const m = useModelContext();
+  const openChild = useOpenChildPage();
+  const standalone = m.mode === 'ha';
+  const direct = m.mode === 'cloud';
+  const { configured, loading, issue } = m.recordService;
+  const legacy = !m.recordsViaBackend && !!m.ha.settings;
+  function toggleHistory() {
+    if (!m.usesHA && !configured && !legacy && m.mode !== 'demo') {
+      openChild(direct ? '/backend?use=records' : '/ha');
+      return;
+    }
+    m.selectRecordSource(recordSource(m.usesPhone, !m.usesHA));
+    if (!m.usesHA && !m.recordsViaBackend && !m.ha.connected) openChild('/ha');
+  }
+  const effect = m.usesPhone
+    ? m.usesHA ? '手机记录和同步记录合并显示，重复行程只算一次。' : '仅用手机记录，后台运行会增加耗电。'
+    : m.usesHA ? '只从后端获取记录，手机无需在后台采集。' : '本机暂停新增和同步记录，已有记录保留。';
+  return <Section title={standalone ? 'Home Assistant' : '记录方式'}>
+    {!standalone && <Row icon="phone" title="手机后台记录"
+      sub={!m.phoneRecordingAvailable ? harmonyPhoneRecordingIssue : undefined}
+      right={<Switch label="手机后台记录" checked={m.usesPhone}
+        disabled={!m.phoneRecordingAvailable || m.background.busy || m.manualTrip.busy}
+        action={() => m.selectRecordSource(recordSource(!m.usesPhone, m.usesHA))} />} />}
+    <Row icon="server" title="从后端同步记录" right={<Switch label="从后端同步记录" checked={m.usesHA}
+      disabled={loading} action={toggleHistory} />} />
+    <p role="status" className="tiny muted">{effect}</p>
+    {direct && <Row icon="server" title={configured ? '管理记录后端' : '仅同步记录'} to="/backend?use=records" keepOrigin
+      sub={configured ? '实时车况和控车仍用手机账号' : '连接魔搭、Docker 或 HA，保留手机登录'}
+      right={loading ? '读取中' : issue ? '需检查' : configured ? m.usesHA ? '同步已开' : '同步暂停' : null} />}
+    {!m.recordsViaBackend && <Row icon="home" title={legacy ? '管理 HA 同步' : 'HA 同步'} label="HA 同步"
+      sub={direct ? '使用原有 Home Assistant 连接' : undefined} to="/ha" keepOrigin
+      right={m.ha.expired ? '需授权' : m.ha.connected ? m.ha.error ? '连接中断' : '已连接' : '未连接'} />}
+    {issue && !m.usesHA && <Hint kind="warn">{issue}</Hint>}
+  </Section>;
+}
+
+function BackendHistorySettings({ chooseRange }: { chooseRange: () => void }) {
+  const m = useModelContext();
+  const { ha } = m;
+  const full = m.mode === 'backend';
+  const [syncing, setSyncing] = useState(false);
+  const { config } = ha;
+  const automatic = m.usesHA && !!config?.auto;
+  function toggleAuto() {
+    if (!config) return;
+    // A previous version could stop all syncing, even after a local cleanup.
+    // Only explicit opt-in can resume it. Preserve any existing phone recorder.
+    if (!m.usesHA) m.selectRecordSource(recordSource(m.usesPhone, true));
+    ha.setConfig({ ...config, auto: !automatic });
+  }
+  async function sync() {
+    if (syncing || !ha.canSync || ha.syncing) return;
+    setSyncing(true);
+    try {
+      const ok = await ha.syncNow();
+      m.setToast(ok ? '已同步行程和充电记录' : '记录未能全部同步，请检查连接和授权');
+    } catch {
+      m.setToast('记录同步失败，请稍后重试');
+    } finally { setSyncing(false); }
+  }
+  const needsCheck = ha.historyIssue || m.recordService.issue;
+  return <>
+    <Section title="后端采集">
+      {full && <Row icon="server" title="管理个人后端" to="/backend" keepOrigin
+        right={m.expired ? '需授权' : ha.historyIssue ? '记录暂停' : m.scenario === 'offline' ? '离线' : '已配对'} />}
+      {!m.canSee('mileage') ? <Hint kind="warn">当前车辆未授权里程，无法同步行程和充电记录。</Hint> :
+        m.recorderCheck ? <RecordingStatus check={m.recorderCheck} compact /> :
+        <p className="tiny muted">暂未获取后端采集状态。</p>}
+      {needsCheck && <RecordConnectionNotice key={m.tripScope} />}
+      {ha.privacyUnavailable && <Hint kind="warn">未授权定位，当前后端无法移除历史中的位置。同步已暂停，请升级后端后重试。</Hint>}
+    </Section>
+    {config && m.canSee('mileage') && <Section title="同步到这部手机">
+      <Row icon="clock" title="上次同步" right={ha.lastRecordSync ? stamp(ha.lastRecordSync) : '暂无成功记录'} />
+      <Row icon="refresh" title="自动同步到本机" right={<Switch label="自动同步到本机"
+        checked={automatic} action={toggleAuto} />} />
+      <Row icon="route" title="同步范围" right={config.days + ' 天'} onClick={chooseRange} />
+      {ha.partialRecordSync && <Hint kind="warn">已同步后端现有记录，较早的充电记录可能不完整。</Hint>}
+      <button className="btn secondary sm" type="button" disabled={syncing || ha.syncing || !ha.canSync}
+        onClick={() => void sync()}>{syncing || ha.syncing ? '正在同步…' : '立即同步'}</button>
+      <p className="tiny muted">{automatic ? '关闭自动同步' : '可点「立即同步」更新记录，也可以单独读取一段行程的轨迹'}，不影响后端采集、实时车况和控车。</p>
+    </Section>}
+    {m.hadPhoneSupplement && m.phoneRecordingAvailable && <Section title="原有手机补记">
+      <Row icon="phone" title="保留手机补记" right={<Switch label="保留手机补记" checked={m.usesPhone}
+        disabled={m.background.busy || m.manualTrip.busy}
+        action={() => m.selectRecordSource(recordSource(!m.usesPhone, m.usesHA))} />} />
+      <p className="tiny muted">沿用升级前的功能。开启后手机会额外向同一后端获取车况，增加耗电。关闭不影响后端采集。</p>
+    </Section>}
+  </>;
+}
 export function RecordsSource() {
   const m = useModelContext();
   const [settings, setSettings] = useSearchParams();
@@ -656,53 +829,55 @@ export function RecordsSource() {
   const [busy, setBusy] = useState(false);
   const [selection, setSelection] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
+  const [archiveKey, setArchiveKey] = useState('');
+  const [transfer, setTransfer] = useState('');
+  const ownerKey = m.historyOwner ? JSON.stringify(m.historyOwner) : '';
+  useEffect(() => { setTransfer(''); }, [ownerKey]);
+  useEffect(() => { setArchiveKey(''); }, [m.ha.archiveExport?.key]);
   const ios = Capacitor.getPlatform() === 'ios';
   const iosRecording = supportsManualTrips();
-  const haConnected = m.ha.connected && !m.ha.expired;
   const background = m.background;
-  const status = m.mode !== 'cloud' ? m.simulated ? '演示模式' : '未登录' :
+  const viaBackend = m.recordsViaBackend;
+  const status = !m.live ? m.simulated ? '演示模式' : '未登录' :
     m.expired ? '登录已过期' : !m.canSee('mileage') ? '未授权里程' : background.busy ? '切换中' :
     background.active ? '记录中' : iosRecording || background.supported ? '未运行' : '仅前台';
   function closeTariff() {
     if (state?.tariffFromSettings) navigate(-1);
     else setSettings({}, { replace: true, state });
   }
-  return <><AppBar title="记录与数据源" back="/records" returnToOrigin /><div className="page no-nav records-source">
-    <Section title="选择数据源">{sources.filter(([key]) => key !== 'hybrid' || m.mode !== 'ha').map(([key, label]) => {
-      const disabled = !m.phoneRecordingAvailable && sourceUsesPhone(key);
-      const badge = disabled ? '无法使用' : key === defaultRecordSource ? '默认' : key === 'ha' ? '推荐' : '';
-      return <button type="button" key={key} className={'source-opt' + (key === m.source ? ' on' : '')} aria-pressed={key === m.source}
-        disabled={disabled} aria-description={disabled ? harmonyPhoneRecordingIssue : undefined}
-        onClick={() => { m.selectRecordSource(key); if (key === 'ha' || key === 'hybrid' && m.mode === 'cloud' && !haConnected) openChild('/ha'); }}>
-        <span className="radio" /><span className="so-body"><b>{label}</b></span>{badge && <span className="pill">{badge}</span>}</button>;
-    })}{m.phoneRecordingAvailable && <p className="tiny muted">App 后台记录会持续同步车况，可能加快手机耗电。</p>}</Section>
+  const full = m.mode === 'backend';
+  return <><AppBar title={full ? '记录同步' : '记录方式'} back="/records" returnToOrigin /><div className="page no-nav records-source">
+    {!full && <RecordMethods />}
+    {viaBackend && (full || m.usesHA) && <BackendHistorySettings key={m.tripScope} chooseRange={() => setSelection(true)} />}
     {m.usesPhone && (m.manualTrip.available ? <ManualTripCard settings /> : <Section>
       <Row icon="phone" title={ios ? '查看 iPhone 后台记录指南' : '打开后台常驻设置'} right={status} to="/background-guide" keepOrigin />
       {background.notice && <div role="status">{background.notice}</div>}
-      {background.supported && !background.active && m.mode === 'cloud' && !m.expired && m.canSee('mileage') &&
+      {background.supported && !background.active && m.live && !m.expired && m.canSee('mileage') &&
         <button className="btn accent sm" disabled={background.busy} onClick={() => void background.setActive(true)}>继续记录</button>}
     </Section>)}
-    {m.usesHA && <Section>
-      <Row icon="server" title={haConnected ? '管理 HA 连接' : '登录 Home Assistant'} to="/ha" keepOrigin
-        right={haConnected ? m.ha.error ? '连接中断' : '已连接' : '未连接'} />
-    </Section>}
     <Section>
       <Row icon="bolt" title="电价设置" onClick={() => setSettings({ setting: 'tariff' }, { state: { ...state, tariffFromSettings: true } })} />
     </Section>
     <Section title="数据管理">
-      <Row icon="clock" title="同步范围" right={(m.ha.config?.days ?? 30) + ' 天'}
-        onClick={() => m.ha.config ? setSelection(true) : openChild('/ha')} />
+      {!viaBackend && m.usesHA && <Row icon="clock" title="同步范围" right={(m.ha.config?.days ?? 30) + ' 天'}
+        onClick={() => m.ha.config ? setSelection(true) : openChild('/ha')} />}
       <Row icon="file" title="导出记录" label="导出记录" onClick={() => setExportOpen(true)} disabled={!m.canSee('mileage')} />
+      {m.ha.archiveExport && m.canSee('mileage') && <Row icon="download" title="导出历史档案" right="全部时间"
+        onClick={() => setArchiveKey(m.ha.archiveExport!.key)} />}
+      {m.historyOwner && <Row icon="refresh" title="本机历史迁移" right="切换连接" onClick={() => setTransfer(ownerKey)} />}
       <Row icon="trash" title="清理本地记录" onClick={() => { setConfirm(''); setCleanup(true); }} />
     </Section>
       {settings.get('setting') === 'tariff' && <TariffSheet close={closeTariff} />}
+      {transfer && transfer === ownerKey && <TransferHistory key={transfer} close={() => setTransfer('')} />}
+      {archiveKey && m.ha.archiveExport?.key === archiveKey && m.canSee('mileage') &&
+        <ExportArchive key={archiveKey} close={() => setArchiveKey('')} />}
       {exportOpen && m.canSee('mileage') && <ExportRecords {...m.records} key={m.tripScope}
         close={() => setExportOpen(false)} saved={() => { setExportOpen(false); m.setToast('已导出记录'); }} />}
-      {selection && m.ha.config && <Sheet title="Recorder 同步范围" close={() => setSelection(false)} className="ha-range">
+      {selection && m.ha.config && <Sheet title={viaBackend ? "后端同步范围" : "Recorder 同步范围"} close={() => setSelection(false)} className="ha-range">
         <Seg options={[[7, '7 天'], [30, '30 天'], [90, '90 天']]} current={m.ha.config.days} label="同步范围"
           choose={days => { m.ha.setConfig({ ...m.ha.config!, days }); setSelection(false); }} /></Sheet>}
       {cleanup && <Sheet title="清理本地记录？" close={busy ? undefined : () => setCleanup(false)}>
-        <p className="confirm-desc">本车的本地记录将永久删除。HA 服务器中的原始数据保留。输入「清除本地记录」确认。</p>
+          <p className="confirm-desc">本车的本地记录将永久删除，{full ? '本机自动同步和手机补记将关闭' : '本机记录和同步将暂停'}。后端原始数据保留。输入「清除本地记录」确认。</p>
         <div className="field"><input aria-label="输入清除本地记录" value={confirm} onChange={e => setConfirm(e.target.value)} /></div>
         <SheetButtons cancel={() => { if (!busy) setCleanup(false); }} label="清除记录" danger disabled={confirm.trim() !== '清除本地记录' || busy} action={() => {
           setBusy(true);

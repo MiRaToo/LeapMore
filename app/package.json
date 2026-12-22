@@ -1,7 +1,7 @@
 {
   "name": "leapmore",
-  "version": "0.1.13",
-  "buildNumber": 36,
+  "version": "0.2.0",
+  "buildNumber": 37,
   "private": true,
   "license": "GPL-3.0-only",
   "type": "module",
@@ -36,7 +36,8 @@
     "jsencrypt": "^3.3.2",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
-    "react-router-dom": "^6.30.0"
+    "react-router-dom": "^6.30.0",
+    "three": "0.188.0"
   },
   "devDependencies": {
     "@capacitor-ohos/filesystem": "8.0.2",
@@ -50,7 +51,8 @@
     "hionic": "2.1.16",
     "typescript": "^5.9.0",
     "vite": "^6.4.0",
-    "ws": "^8.18.0"
+    "ws": "^8.18.0",
+    "@types/three": "0.188.0"
   },
   "engines": {
     "node": ">=22"

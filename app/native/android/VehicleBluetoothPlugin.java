@@ -18,6 +18,7 @@ public final class VehicleBluetoothPlugin extends Plugin {
     @PluginMethod public void enrollKey(PluginCall call) { connection.enrollKey(call); }
     @PluginMethod public void connectKey(PluginCall call) { connection.connectKey(call); }
     @PluginMethod public void getSession(PluginCall call) { connection.getSession(call); }
+    @PluginMethod public void getKeyDiagnostics(PluginCall call) { connection.getKeyDiagnostics(call, false); }
     @PluginMethod public void getPassiveKey(PluginCall call) { connection.getPassiveKey(call); }
     @PluginMethod public void setKeyZone(PluginCall call) { connection.setKeyZone(call); }
     @PluginMethod public void disableKey(PluginCall call) { connection.disableKey(call); }

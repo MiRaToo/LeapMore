@@ -53,8 +53,24 @@ public class LeapVaultPlugin extends Plugin {
     public synchronized void set(PluginCall call) {
         String id = call.getString("key"), value = call.getString("value");
         if (id == null || value == null || NATIVE_BLUETOOTH_KEY.equals(id)) { call.reject("参数不完整"); return; }
+        if ("leapmore-backend".equals(id)) {
+            // Recheck on the BLE queue before switching or refreshing a pairing.
+            getActivity().runOnUiThread(() -> {
+                if (!VehicleKeyConnection.shared(getContext()).beforeBackendWrite(value)) {
+                    call.reject("无法安全暂停直连蓝牙钥匙，请解锁手机后重试。");
+                    return;
+                }
+                save(call, id, value);
+            });
+            return;
+        }
+        save(call, id, value);
+    }
+
+    private void save(PluginCall call, String id, String value) {
         try {
             store(getContext(), id, value);
+            if ("leapmore-backend".equals(id)) LeapRecordingService.pairingChanged(getContext(), false);
             call.resolve();
         } catch (Exception ignored) { call.reject("安全存储写入失败"); }
     }
@@ -93,11 +109,41 @@ public class LeapVaultPlugin extends Plugin {
     static synchronized String stored(Context context, String id) throws Exception {
         String value = context.getSharedPreferences("leapmore.vault", Context.MODE_PRIVATE).getString(id, null);
         if (value == null) return null;
+        return decode(id, value, key());
+    }
+
+    private static String decode(String id, String value, SecretKey vaultKey) throws Exception {
         String[] fragments = value.split("\\.", 2);
         Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
-        cipher.init(Cipher.DECRYPT_MODE, key(), new GCMParameterSpec(128, Base64.decode(fragments[0], Base64.NO_WRAP)));
+        cipher.init(Cipher.DECRYPT_MODE, vaultKey, new GCMParameterSpec(128, Base64.decode(fragments[0], Base64.NO_WRAP)));
         cipher.updateAAD(id.getBytes(StandardCharsets.UTF_8));
         return new String(cipher.doFinal(Base64.decode(fragments[1], Base64.NO_WRAP)), StandardCharsets.UTF_8);
+    }
+
+    @PluginMethod
+    public void pausedKeyStatus(PluginCall call) {
+        String status = "unknown";
+        try {
+            if (call.getData().opt("scope") instanceof String scope && call.getData().opt("vehicleId") instanceof String vehicle) {
+                status = pausedStatus(storage(), scope, vehicle);
+            }
+        } catch (Exception ignored) { /* Never return vault errors or metadata to the caller. */ }
+        call.resolve(new JSObject().put("status", status));
+    }
+
+    private static synchronized String pausedStatus(SharedPreferences vault, String scope, String vehicle) throws Exception {
+        if (vault.contains("leapmotor-session")) return "unknown";
+        String backend = vault.getString("leapmore-backend", null);
+        if (backend == null) return "unknown";
+        // This diagnostic must never call key(), which can provision a missing alias.
+        KeyStore keys = KeyStore.getInstance("AndroidKeyStore");
+        keys.load(null);
+        if (!(keys.getKey(ALIAS, null) instanceof SecretKey existing)) return "unknown";
+        JSONObject pairing = new JSONObject(decode("leapmore-backend", backend, existing));
+        return PausedKeyStatus.check(scope, vehicle, pairing, BackendTransport::isLANBase, () -> {
+            String saved = vault.getString(NATIVE_BLUETOOTH_KEY, null);
+            return saved == null ? null : new JSONObject(decode(NATIVE_BLUETOOTH_KEY, saved, existing));
+        }, System.currentTimeMillis());
     }
 
     @PluginMethod
@@ -197,8 +243,16 @@ public class LeapVaultPlugin extends Plugin {
         String id = call.getString("key");
         if (id == null || NATIVE_BLUETOOTH_KEY.equals(id)) { call.reject("参数不完整"); return; }
         synchronized (LeapVaultPlugin.class) {
-            if (storage().edit().remove(id).commit()) call.resolve();
-            else call.reject("安全存储删除失败");
+            var edit = storage().edit().remove(id);
+            // Explicit direct sign-out also forgets a paused key. The backend
+            // handoff already paused it and must leave its encrypted record alone.
+            if ("leapmotor-session".equals(id) && !storage().contains("leapmore-backend")) edit.remove(NATIVE_BLUETOOTH_KEY);
+            if (!edit.commit()) { call.reject("安全存储删除失败"); return; }
         }
+        if ("leapmore-backend".equals(id)) getActivity().runOnUiThread(() -> {
+            LeapRecordingService.pairingChanged(getContext(), true);
+            call.resolve();
+        });
+        else call.resolve();
     }
 }

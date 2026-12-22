@@ -2,13 +2,10 @@ package com.leapmore.app;
 
 import static org.junit.Assert.assertEquals;
 
-import androidx.test.ext.junit.runners.AndroidJUnit4;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import org.junit.Test;
-import org.junit.runner.RunWith;
 
-@RunWith(AndroidJUnit4.class)
 public class VehicleKeyGrantTest {
     private static final long NOW = 1_800_000_000_000L;
 
@@ -18,7 +15,7 @@ public class VehicleKeyGrantTest {
     }
 
     private static long access(JSONObject session, boolean shared) {
-        return VehicleKeyConnection.grantUntil(session, "driver", "phone", "test-vin", shared, NOW);
+        return VehicleKeyGrant.grantUntil(session, "driver", "phone", "test-vin", shared, NOW);
     }
 
     @Test public void sharedDriverRequiresCurrentDoorAccess() throws Exception {
@@ -48,8 +45,26 @@ public class VehicleKeyGrantTest {
             .put("commandRights", new JSONArray().put("110"));
         assertEquals(-1, access(session, false));
         assertEquals(0, access(session, true));
-        assertEquals(-1, VehicleKeyConnection.grantUntil(session, "other", "phone", "test-vin", true, NOW));
-        assertEquals(-1, VehicleKeyConnection.grantUntil(session, "driver", "other", "test-vin", true, NOW));
-        assertEquals(-1, VehicleKeyConnection.grantUntil(session, "driver", "phone", "other", true, NOW));
+        assertEquals(-1, VehicleKeyGrant.grantUntil(session, "other", "phone", "test-vin", true, NOW));
+        assertEquals(-1, VehicleKeyGrant.grantUntil(session, "driver", "other", "test-vin", true, NOW));
+        assertEquals(-1, VehicleKeyGrant.grantUntil(session, "driver", "phone", "other", true, NOW));
+    }
+
+    @Test public void backendPairingAndAmbiguousRecordsNeverGrantADirectKey() throws Exception {
+        var car = new JSONObject().put("vin", "test-vin").put("boundOwner", true);
+        assertEquals(0, access(session(car), false));
+        for (String kind : new String[]{"ha", "server"}) {
+            var paired = session(car).put("kind", kind).put("accountScope", "backend:service:phone").put("instanceId", "service");
+            assertEquals(-1, access(paired, false));
+            paired.remove("account");
+            assertEquals(-1, access(paired, false));
+        }
+        var duplicate = session(car);
+        duplicate.getJSONArray("vehicles").put(car);
+        assertEquals(-1, access(duplicate, false));
+        assertEquals(-1, access(session(car.put("boundOwner", "true")), false));
+        car.put("boundOwner", false).put("shared", true).put("commandRights", new JSONArray().put("110"));
+        for (Number until : new Number[]{NOW + 0.5, -1L, Long.MAX_VALUE})
+            assertEquals(-1, access(session(car.put("shareExpiresAt", until)), true));
     }
 }

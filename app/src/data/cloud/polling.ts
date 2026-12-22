@@ -99,8 +99,9 @@ export class VehiclePolling {
     this.nextProbeAt = now + rateLimitedDelay;
   }
 
-  delay(now = Date.now()) {
+  delay(now = Date.now(), foreground = false) {
     if (this.limited(now)) return rateLimitedDelay;
+    if (foreground) return fast;
     const driving = this.driving && now - this.reportedAt <= 90_000;
     const launching = this.launchHint && now < this.launchUntil;
     const shortStop = !this.charging && now < this.shortStopUntil;

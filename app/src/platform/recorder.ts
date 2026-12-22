@@ -1,10 +1,11 @@
 import { Capacitor, registerPlugin } from '@capacitor/core';
 import type { PluginListenerHandle } from '@capacitor/core';
 
+import type { BackendState } from '../data/backend/protocol';
 import type { Frame } from '../data/ha/measurements';
 
 export type RecorderBinding = { queue: string; account: string; device: string; vehicle: string; vin: string; location: boolean };
-export type NativeReport = { queue?: string; payload: Record<string, unknown>; t03: boolean; received: number; delay: number };
+export type NativeReport = { queue?: string; state?: BackendState; payload: Record<string, unknown>; t03: boolean; received: number; delay: number };
 export type JournalRow = { frame: Frame } | NativeReport;
 export interface RecorderSession {
   startedAt: number; stoppedAt?: number; reason?: string; ticks: number; lastTickAt?: number;
@@ -12,12 +13,13 @@ export interface RecorderSession {
   lastFailure?: string; lastFailureAt?: number; maxGapMs?: number; maxGapEndedAt?: number; delayMs: number; hours: { at: number; ticks: number; replies?: number; committed?: number; repeat?: number; invalidTime?: number }[];
 }
 interface RecorderPlugin {
+  setView(options: { scope: string; queue: string; id: string; active: boolean }): Promise<void>;
   requestRecordingNotifications(): Promise<void>;
   getDiagnostics(options: { scope: string }): Promise<{ running: boolean; paused?: string; lastSuccess?: number; lastReport?: number; lastWrite?: number; pending?: number; sessions: RecorderSession[] }>;
   start(options: { binding: RecorderBinding; scope: string }): Promise<void>;
   stop(options?: { reason: 'scope-change' }): Promise<void>;
   reconcile(options: { scope: string; binding: RecorderBinding }): Promise<void>;
-  read(options: { scope: string; queue: string; refresh: boolean }): Promise<{ owned: boolean; report?: NativeReport }>;
+  read(options: { scope: string; queue: string; refresh: boolean; manual?: boolean }): Promise<{ owned: boolean; report?: NativeReport }>;
   stage(options: { scope: string; frames: Frame[] }): Promise<void>;
   batch(options: { scope: string }): Promise<{ cursor: number; rows: JournalRow[] }>;
   ack(options: { scope: string; cursor: number }): Promise<void>;

@@ -3,6 +3,7 @@ export interface WidgetHost {
   vault(key: string): string | null;
   session(previous: string, next: string): Promise<boolean>;
   http(request: string): Promise<string>;
+  backend(request: string): Promise<string>;
   finish(message: string, effect: string): void;
   digest(data: Uint8Array): Promise<Uint8Array>;
   sign(key: Uint8Array, data: Uint8Array): Promise<Uint8Array>;

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { browser, wait } from './cdp.mjs';
+import { phoneSwitch } from './record-sources.mjs';
 
 // Exercise the demo account only. No SMS, device commands or remote writes.
 const url = process.env.LEAPMORE_DEMO_ORIGIN ?? 'http://127.0.0.1:5175/';
@@ -113,8 +114,8 @@ try {
   await until('document.getElementById("login-feedback").innerText.includes("同意")');
   await click('使用演示账号');
   await click('进入车辆');
-  await route('records-source', '.source-opt');
-  await b.click('.source-opt');
+  await route('records-source', phoneSwitch);
+  await b.click(phoneSwitch);
   await route('home', '.home-entries');
   // Scaling the lens must not scale its translation near the far edge.
   const nav = await b.run(`[...document.querySelectorAll('.tabbar button')].map(button => {

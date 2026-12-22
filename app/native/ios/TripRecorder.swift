@@ -1,6 +1,8 @@
 import BackgroundTasks
 import Foundation
 import JavaScriptCore
+import Security
+import UIKit
 
 private struct RecordingProblem: LocalizedError {
     let message: String
@@ -38,7 +40,53 @@ private final class CloudTripSampler {
     }
 }
 
+private extension TripBinding {
+    var paired: Bool { account.hasPrefix("backend:") }
+    var authorized: Bool { BackendTransport.authorized(account: account, device: nil, vehicle: id, vin: vin) }
+    var locationAllowed: Bool { BackendTransport.locationAllowed(account: account, device: nil, vehicle: id, vin: vin) }
+}
+
+// Only the native transport gets access to the pairing. JavaScriptCore receives one sanitized report at a time.
+private final class BackendTripSampler {
+    private let car: TripBinding
+    private var supportsViews = true
+    private let convert: JSValue?
+    init(vehicle: TripBinding, startedAt: Int64) {
+        car = vehicle
+        let js = DirectQuickRuntime.scriptContext(host: [:])
+        convert = js?.objectForKeyedSubscript("LeapDirect")?.invokeMethod("backendTripSampler", withArguments: [vehicle.id, startedAt])
+    }
+    func poll(location: Bool, view: UUID?) -> [String: Any] {
+        do {
+            let requested = supportsViews ? view : nil
+            let state: [String: Any]
+            do {
+                state = try BackendTransport.state(account: car.account, device: nil, vehicle: car.id,
+                                                   vin: car.vin, refresh: requested == nil, view: requested)
+            } catch where requested != nil && ["invalid_format", "unsupported"].contains(error.localizedDescription) {
+                supportsViews = false
+                state = try BackendTransport.state(account: car.account, device: nil, vehicle: car.id, vin: car.vin, refresh: true)
+            }
+            guard let result = convert?.call(withArguments: [state, location])?.toDictionary() as? [String: Any] else {
+                return ["interrupt": "采样服务未能启动"]
+            }
+            return result
+        } catch {
+            switch error.localizedDescription {
+            case "unauthorized": return ["interrupt": "设备授权已失效，请重新配对"]
+            case "ha_auth": return ["interrupt": "请在本机重新授权 Home Assistant"]
+            case "studio_auth": return ["interrupt": "请在 App 检查魔搭令牌和空间访问权限"]
+            case "upstream_auth": return ["interrupt": "请在后端重新登录零跑账号"]
+            case "forbidden", "history_only", "vehicle_unavailable": return ["interrupt": "车辆行程授权已变更"]
+            case "rate_limited": return ["delay": 120_000, "note": "等待后端限流恢复"]
+            default: return ["delay": 30_000, "note": "等待后端连接恢复"]
+            }
+        }
+    }
+}
+
 @available(iOS 26.0, *)
+@MainActor
 final class TripRecorder {
     static let shared = TripRecorder()
     private let activityTitle = "LeapMore 正在记录行程和充电"
@@ -53,7 +101,10 @@ final class TripRecorder {
     private var latestReport: [String: Any]?
     private var reportVersion = 0
     private var generation = UUID()
-    private var poll: ((Bool) -> [String: Any])?
+    private var poll: ((Bool, UUID?) -> [String: Any])?
+    private var cadence = RecordingCadence()
+    private var scheduled: Task<Void, Never>?
+    private var manualReads = [(Result<[String: Any], Error>) -> Void]()
 
     private func database() throws -> TripRecordingStore {
         if let store { return store }
@@ -71,6 +122,10 @@ final class TripRecorder {
         return opened
     }
     func register() {
+        // UIKit can suspend the web view before it can send its final event.
+        for name in [UIApplication.didBecomeActiveNotification, UIApplication.willResignActiveNotification] {
+            NotificationCenter.default.addObserver(self, selector: #selector(visibilityChanged(_:)), name: name, object: nil)
+        }
         registered = BGTaskScheduler.shared.register(forTaskWithIdentifier: identifier, using: .main) { job in
             guard let job = job as? BGContinuedProcessingTask, self.current != nil, self.task == nil else {
                 job.setTaskCompleted(success: false); return
@@ -87,6 +142,26 @@ final class TripRecorder {
             self.next(run)
         }
     }
+    @objc private func visibilityChanged(_ event: Notification) {
+        cadence.visible = event.name == UIApplication.didBecomeActiveNotification
+        adjustTimer()
+    }
+    func setView(_ car: TripBinding, id: UUID, active: Bool) throws {
+        guard current?.vehicle.key == car.key else { throw RecordingProblem("手机记录任务已切换") }
+        cadence.visible = UIApplication.shared.applicationState == .active
+        cadence.setView(id, active: active)
+        adjustTimer()
+    }
+    private func adjustTimer() {
+        guard let wait = cadence.remaining(at: ProcessInfo.processInfo.systemUptime) else { return }
+        let run = generation
+        scheduled?.cancel()
+        scheduled = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(wait)) } catch { return }
+            guard !Task.isCancelled else { return }
+            self?.next(run)
+        }
+    }
     func configure(account: String, cars: [String: Bool]) throws {
         self.account = account
         allowed = cars
@@ -95,6 +170,19 @@ final class TripRecorder {
         } else if let car = current?.vehicle, cars[car.key] == false, latestReport != nil {
             latestReport?["latitude"] = NSNull()
             latestReport?["longitude"] = NSNull()
+            if car.paired { latestReport?["locationAllowed"] = false }
+            reportVersion += 1
+        }
+    }
+    // Called on the same queue as sample commits. Invalidating the generation also drops any in-flight reply.
+    func pairingChanged(removed: Bool) {
+        guard let car = current?.vehicle else { return }
+        if removed ? car.paired : !car.paired || !car.authorized {
+            try? finish(interrupted: true, note: "账号或记录授权已变更")
+        } else if car.paired && !car.locationAllowed {
+            latestReport?["latitude"] = NSNull()
+            latestReport?["longitude"] = NSNull()
+            latestReport?["locationAllowed"] = false
             reportVersion += 1
         }
     }
@@ -106,18 +194,59 @@ final class TripRecorder {
         let ownsSampling = current?.vehicle.key == car.key
         var result: [String: Any] = ["ownsSampling": ownsSampling]
         if ownsSampling, let latestReport {
+            if car.paired && !car.authorized { return result }
             result["report"] = latestReport
             result["reportVersion"] = reportVersion
         }
         return result
     }
+    // Keep the foreground button on the recording task's serial sampler.
+    // An active poll serves all callers. Never shorten a failure cooldown.
+    func refreshReading(_ car: TripBinding, complete: @escaping (Result<[String: Any], Error>) -> Void) {
+        guard current?.vehicle.key == car.key else { complete(.success(reading(car))); return }
+        guard !cadence.backingOff else {
+            complete(.failure(RecordingProblem(current?.note ?? "等待车辆服务恢复")))
+            return
+        }
+        manualReads.append(complete)
+        if let scheduled {
+            scheduled.cancel()
+            next(generation)
+        }
+    }
+    private func settleManualReads(_ result: Result<[String: Any], Error>) {
+        let callbacks = manualReads
+        manualReads.removeAll()
+        for complete in callbacks { complete(result) }
+    }
     func snapshot(_ car: TripBinding) throws -> [String: Any] {
         try state(car).payload.merging(reading(car)) { _, new in new }
+    }
+    // Construct the closure outside the main actor. Its JSContext lives on the serial sampling queue.
+    private nonisolated static func sampler(_ car: TripBinding) throws -> (Bool, UUID?) -> [String: Any] {
+        if car.paired {
+            guard car.authorized else { throw RecordingProblem("请解锁手机并检查后端配对及行程权限") }
+            let startedAt = Int64(Date().timeIntervalSince1970 * 1000)
+            var sampler: BackendTripSampler?
+            return { location, view in
+                let current = sampler ?? BackendTripSampler(vehicle: car, startedAt: startedAt)
+                sampler = current
+                return current.poll(location: location, view: view)
+            }
+        }
+        guard SecItemCopyMatching(DirectQuickVault.appQuery("leapmore-backend") as CFDictionary, nil) == errSecItemNotFound,
+              let secret = DirectQuickVault.read("leapmotor-session") else { throw RecordingProblem("请解锁并刷新登录后重试") }
+        var sampler: CloudTripSampler?
+        return { location, _ in
+            let current = sampler ?? CloudTripSampler(credentials: secret, vehicle: car)
+            sampler = current
+            return current.poll(location: location)
+        }
     }
     func start(_ car: TripBinding) throws {
         guard registered, current == nil else { throw RecordingProblem("系统暂时无法开始新的记录") }
         guard car.account == account, allowed[car.key] != nil else { throw RecordingProblem("该车的手机记录未启用") }
-        guard let secret = DirectQuickVault.read("leapmotor-session") else { throw RecordingProblem("请解锁并刷新登录后重试") }
+        let sample = try Self.sampler(car)
         let db = try database()
         let previous = try state(car)
         let next = TripRecordingState(vehicle: car, phase: "starting", lastSample: previous.lastSample, sampledAt: previous.sampledAt)
@@ -136,26 +265,41 @@ final class TripRecorder {
         DispatchQueue.main.asyncAfter(deadline: .now() + 20) {
             if self.generation == run, self.task == nil { try? self.finish(interrupted: true, note: "系统未启动采样，请重试") }
         }
-        var sampler: CloudTripSampler?
-        poll = { location in
-            if sampler == nil { sampler = CloudTripSampler(credentials: secret, vehicle: car) }
-            return sampler!.poll(location: location)
-        }
+        poll = sample
+    }
+    // Backend credentials stay WhenUnlockedThisDeviceOnly. Never fall back to the cloud session on lock.
+    private func waitForUnlock(_ run: UUID) -> Bool {
+        guard !UIApplication.shared.isProtectedDataAvailable else { return false }
+        current?.note = "等待解锁手机后继续采样"
+        settleManualReads(.failure(RecordingProblem("等待解锁手机后继续采样")))
+        DispatchQueue.main.asyncAfter(deadline: .now() + 15) { self.next(run) }
+        return true
     }
     private func next(_ run: UUID) {
         guard generation == run, let car = current?.vehicle, let location = allowed[car.key], let poll else { return }
+        cadence.started()
+        scheduled = nil
+        if car.paired && waitForUnlock(run) { return }
+        let view = cadence.view
         queue.async {
-            let reply = autoreleasepool { poll(location) }
+            let reply = autoreleasepool { poll(location, view) }
             DispatchQueue.main.async {
                 guard self.generation == run, var state = self.current else { return }
+                if car.paired && self.waitForUnlock(run) { return }
                 do {
+                    if car.paired && !car.authorized {
+                        try self.finish(interrupted: true, note: "账号或记录授权已变更")
+                        return
+                    }
                     if let reason = reply["interrupt"] as? String {
                         try self.finish(interrupted: true, note: reason)
                         return
                     }
+                    let mayLocate = self.allowed[car.key] == true && (!car.paired || car.locationAllowed)
                     state.note = reply["note"] as? String ?? ""
                     if var frame = reply["frame"] as? [String: Any], let at = frame["at"] as? NSNumber, at.int64Value > state.lastSample {
-                        if self.allowed[car.key] != true, var data = frame["data"] as? [String: Any] {
+                        if view != nil { frame["pollIntervalMs"] = 6_000 }
+                        if !mayLocate, var data = frame["data"] as? [String: Any] {
                             data.removeValue(forKey: "position"); frame["data"] = data
                         }
                         state.phase = "recording"
@@ -167,15 +311,25 @@ final class TripRecorder {
                         self.task?.updateTitle(self.activityTitle, subtitle: "\(car.name) · 已保存 \(state.count) 次采样")
                     }
                     if var report = reply["report"] as? [String: Any], report["vehicleId"] as? String == car.id {
-                        if self.allowed[car.key] != true {
+                        if !mayLocate {
                             report["latitude"] = NSNull(); report["longitude"] = NSNull()
+                            if car.paired { report["locationAllowed"] = false }
                         }
                         self.latestReport = report
                         self.reportVersion += 1
                     }
                     self.current = state
+                    if !self.manualReads.isEmpty {
+                        if let report = reply["report"] as? [String: Any], report["vehicleId"] as? String == car.id {
+                            self.settleManualReads(.success(self.reading(car)))
+                        } else {
+                            self.settleManualReads(.failure(RecordingProblem(state.note)))
+                        }
+                    }
                     let delay = (reply["delay"] as? NSNumber)?.doubleValue ?? 30_000
-                    DispatchQueue.main.asyncAfter(deadline: .now() + max(5, min(120, delay / 1000))) { self.next(run) }
+                    self.cadence.completed(at: ProcessInfo.processInfo.systemUptime, seconds: max(5, min(120, delay / 1000)),
+                                           success: reply["report"] != nil && delay <= 60_000)
+                    self.adjustTimer()
                 } catch { try? self.finish(interrupted: true, note: "无法保存本机采样") }
             }
         }
@@ -183,6 +337,10 @@ final class TripRecorder {
     private func finish(interrupted: Bool, note: String) throws {
         guard let state = current else { return }
         generation = UUID()
+        scheduled?.cancel()
+        scheduled = nil
+        cadence = RecordingCadence()
+        settleManualReads(.failure(RecordingProblem("手机记录已停止")))
         let job = task
         task = nil; current = nil; poll = nil; latestReport = nil
         job?.expirationHandler = nil
@@ -195,7 +353,22 @@ final class TripRecorder {
     func stop(scope: String) throws {
         if current?.vehicle.key == scope { try finish(interrupted: false, note: "") }
     }
-    func batch(_ car: TripBinding) throws -> [String: Any] { try database().batch(car.key) }
+    func batch(_ car: TripBinding) throws -> [String: Any] {
+        guard car.paired else { return try database().batch(car.key) }
+        guard car.authorized else { throw RecordingProblem("请检查后端配对及行程权限") }
+        var batch = try database().batch(car.key)
+        if allowed[car.key] != true || !car.locationAllowed, let frames = batch["frames"] as? [[String: Any]] {
+            batch["frames"] = frames.map { item in
+                var frame = item
+                if var data = frame["data"] as? [String: Any] {
+                    data.removeValue(forKey: "position")
+                    frame["data"] = data
+                }
+                return frame
+            }
+        }
+        return batch
+    }
     func ack(_ car: TripBinding, cursor: Int) throws { try database().ack(car.key, cursor: cursor) }
     func clear(_ car: TripBinding) throws { try stop(scope: car.key); try database().clear(car.key) }
 }

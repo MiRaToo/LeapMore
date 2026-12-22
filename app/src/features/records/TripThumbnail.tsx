@@ -25,8 +25,8 @@ function drawableRuns(points: (Point | undefined)[]) {
 }
 
 export function TripThumbnail({ trips, mapStyle, daily = false }: { trips: Trip[]; mapStyle: MapStyle; daily?: boolean }) {
-  const { ha, canSee, usesHA, simulated } = useModelContext();
-  const permitted = canSee('location');
+  const { ha, canSeeTripLocation, usesHA, simulated } = useModelContext();
+  const permitted = trips.some(canSeeTripLocation);
   const element = useRef<HTMLDivElement>(null);
   const [near, setNear] = useState(false);
   useEffect(() => {
@@ -41,17 +41,19 @@ export function TripThumbnail({ trips, mapStyle, daily = false }: { trips: Trip[
   }, [near, permitted]);
 
   const { config, vin, connected } = ha;
-  const remote = near && permitted && config && vin ? trips.filter(trip => trip.id.startsWith('ha-trip-') && trip.pointCount !== 0) : [];
+  const online = usesHA && ha.autoSync;
+  const remote = near && permitted && config && !config.hideLocation && vin ? trips.filter(trip => trip.id.startsWith('ha-trip-') && trip.pointCount !== 0) : [];
   const previews = useQueries({ queries: remote.map(trip => {
     const id = trip.id.slice(8);
     return {
-      queryKey: ['ha', 'trip-preview', config?.localScope, config?.url, vin, id, usesHA],
-      queryFn: ({ signal }: { signal: AbortSignal }) => haTripTrack(config!, vin, id, signal, 120, usesHA ? 'refresh' : 'saved-only'),
+      queryKey: ['ha', 'trip-preview', config?.localScope, config?.url, vin, id, online],
+      queryFn: ({ signal }: { signal: AbortSignal }) => haTripTrack(config!, vin, id, signal, 120, online ? 'refresh' : 'saved-only'),
       networkMode: 'offlineFirst' as const,
       enabled: connected, staleTime: 30 * 60_000, gcTime: 30 * 60_000, retry: false,
     };
   }) });
-  const local = useMemo(() => near && permitted ? trips.flatMap(trip => drawableRuns(trip.route)) : [], [near, permitted, trips]);
+  const local = useMemo(() => near && permitted ? trips.filter(canSeeTripLocation).flatMap(trip => drawableRuns(trip.route)) : [],
+    [near, permitted, trips, config?.hideLocation]);
   const runs = previews.length ? local.concat(
     previews.flatMap(query => drawableRuns(query.data?.map(sample => sample.position) ?? [])),
   ) : local;

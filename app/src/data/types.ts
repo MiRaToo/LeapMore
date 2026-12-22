@@ -8,6 +8,16 @@ export type Powertrain = 'bev' | 'reev';
 export type CapabilityStatus = 'available' | 'signal_missing' | 'unsupported' | 'unavailable' | 'pending';
 export type Freshness = 'fresh' | 'stale' | 'offline' | 'unknown';
 
+/** Health reported for one authorized recorder. Unknown values do not imply successful sampling. */
+export interface BackendRecording {
+  enabled: boolean | null;
+  collecting: boolean | null;
+  archiveReady: boolean | null;
+  lastSampleAt: number | null;
+  gapCount: number | null;
+  problem: 'upstream_auth' | 'rate_limited' | 'archive_unavailable' | 'unavailable' | null;
+}
+
 export interface Vehicle {
   id: string;
   vin: string;
@@ -28,6 +38,10 @@ export interface Vehicle {
   cabinEvidence?: string[];
   commandRights?: string[];
   grants?: { control: boolean; location: boolean; mileage: boolean };
+  // control is the device setting only. The effective rights still come from grants and live state.
+  backendAccess?: { media: boolean; bluetoothStatus: boolean; historyOnly: boolean; control?: boolean;
+    keyDiscovery?: 'corebluetooth-v1' };
+  recording?: BackendRecording;
 }
 
 export interface Capability {
@@ -73,7 +87,7 @@ export interface CarState {
   mirrorHeat?: boolean | null;
   stationaryGear?: boolean;
   gear?: number | null;
-  ready?: boolean;
+  ready?: boolean | null;
   isDriving: boolean | null;
   parked?: boolean;
   odometer?: number | null;
@@ -113,12 +127,16 @@ export interface Tariff {
 
 export interface EnergyDay {
   day: string;
+  /** HA fallback from local trips, not a vehicle-reported daily reading. */
+  estimatedFromTrips?: boolean;
   composition?: EnergyComposition;
   km: number | null;
   kwh: number | null;
   efficiency: number | null;
   pending?: boolean;
 }
+
+export type EnergyBasis = 'official' | 'power' | 'mixed' | 'soc' | 'unknown';
 
 export interface TripSummary {
   id: string;
@@ -127,6 +145,7 @@ export interface TripSummary {
   distanceKm: number | null;
   durationMin: number | null;
   energyKwh: number | null;
+  energyBasis?: EnergyBasis;
   efficiency: number | null;
   avgSpeedKmh: number | null;
   pointCount: number | null;
@@ -142,6 +161,9 @@ export interface ChargeSession {
   endedAt: number | null;
   type: ChargeType;
   kwh: number | null;
+  energyBasis?: EnergyBasis;
+  /** Disjoint intervals only. Never add power over the entire session to its SOC gain. */
+  energyComponents?: { powerKwh: number; socDeltaPct: number };
   gridKwh: number | null;
   socStart: number | null;
   socEnd: number | null;

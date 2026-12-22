@@ -171,6 +171,7 @@ function ChargingControls() {
   const plan = chargingConfig.data;
   const storedLimit = simulated ? s.limit : plan?.percent ?? null;
   const health = simulated ? s.health : model.canSee('control') ? current.healthCharging : null;
+  const healthBlocked = !!c.reason('charge', { kind: 'charge', health: !health });
   const healthPending = c.pendingHealth !== null;
   const limitDisabled = blocked || storedLimit === null || health === true || healthPending;
   useEffect(() => {
@@ -184,6 +185,9 @@ function ChargingControls() {
     end: simulated ? s.end : plan?.endTime ?? '', days: simulated ? s.days : plan?.days ?? null };
   const schedule = { ...saved, ...draftSchedule };
   const scheduleDisabled = blocked || scheduled === null || storedLimit === null;
+  useEffect(() => {
+    if (panel === 'schedule' && !simulated && !plan) { setSchedule({}); setPanel(undefined); }
+  }, [panel, simulated, plan]);
   const scheduleChanged = schedule.schedule !== scheduled || schedule.start !== saved.start || schedule.end !== saved.end ||
     schedule.days?.join(',') !== saved.days?.join(',');
   const scheduleDescription = [schedule.start + '–' + schedule.end, schedule.days && repeatLabel(schedule.days)].filter(Boolean).join(' · ');
@@ -215,7 +219,7 @@ function ChargingControls() {
       disabled={model.scenario === 'offline' || model.scenario === 'stale'} onClick={() => setPanel('plug')}>
       <Icon name="more" size={21} /></button> :
     <button className="iconbtn" aria-label="刷新充电状态" aria-busy={refreshing} disabled={refreshing}
-      onClick={() => { void model.refresh(true); if (model.client && model.canSee('control')) void chargingConfig.refetch(); }}>
+      onClick={() => { void model.refresh(true); void chargingConfig.refetch(); }}>
       <Icon name="refresh" size={20} /></button>} />
     <div className="page no-nav charging-settings">
       <ControlNotice />
@@ -233,7 +237,7 @@ function ChargingControls() {
         <div className="charge-option"><span>健康充电</span>
           {healthPending && <small role="status">{c.pendingHealth ? '正在开启' : '正在关闭'} · 等待车端</small>}
           {health === null ? <small>—</small> :
-            <Switch checked={health} label="健康充电" disabled={blocked || healthPending} action={() => c.charging({ health: !health }, health ? '关闭健康充电' : '开启健康充电')} />}</div>
+            <Switch checked={health} label="健康充电" disabled={healthBlocked || healthPending} action={() => c.charging({ health: !health }, health ? '关闭健康充电' : '开启健康充电')} />}</div>
         <ChargeScheduleOption label="预约充电" checked={scheduled} disabled={scheduleDisabled}
           summary={scheduled === null ? '—' : !hasChargeSchedule(saved) ? '未设置' : scheduled ? saved.start + ' – ' + saved.end : '已关闭'}
           edit={() => setPanel('schedule')} toggle={toggleSchedule} />
@@ -247,7 +251,7 @@ function ChargingControls() {
       </Sheet>}
       {panel === 'limit' && storedLimit !== null && <ChargeLimit key={storedLimit} current={storedLimit} disabled={limitDisabled} close={() => setPanel(undefined)}
         apply={limit => c.charging({ limit }, '将充电上限设为 ' + limit + '%', '当前上限为 ' + storedLimit + '%', () => setPanel(undefined))} />}
-      {panel === 'schedule' && <Sheet title="预约充电" className="schedule-sheet" close={closeSchedule} showClose>
+      {panel === 'schedule' && (simulated || plan) && <Sheet title="预约充电" className="schedule-sheet" close={closeSchedule} showClose>
         <TimeRangePicker label="充电时段" start={schedule.start} end={schedule.end} disabled={scheduleDisabled}
           onChange={range => setSchedule({ ...draftSchedule, ...range })} />
         <WeekdaySelector days={schedule.days} label="充电重复日期" disabled={scheduleDisabled} change={days => setSchedule({ ...draftSchedule, days })} />

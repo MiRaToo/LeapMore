@@ -33,11 +33,15 @@ export async function exchange(server: string, body: URLSearchParams, existing?:
   const reply = await request<TokenResponse>(endpoint(server, '/auth/token'), { method: 'POST', body });
   if (!reply.access_token || !Number.isFinite(reply.expires_in) || reply.expires_in <= 0) throw new NetworkError(502);
   return {
-    access: reply.access_token, refresh: reply.refresh_token ?? existing?.refresh,
+    origin: normalizeAddress(server), access: reply.access_token, refresh: reply.refresh_token ?? existing?.refresh,
     expiresAt: Date.now() + reply.expires_in * 1000, client: body.get('client_id') ?? existing?.client,
   };
 }
 
+function requireToken(server: string, token: Token | null) {
+  if (!token?.access || token.origin && normalizeAddress(token.origin) !== normalizeAddress(server)) throw new NetworkError(401);
+  return token;
+}
 const refreshes = new Map<string, Promise<Token>>();
 let generation = 0;
 
@@ -66,16 +70,16 @@ async function renew(server: string, original: Token, activeGeneration: number):
 }
 
 async function read<T>(config: HAConfig, path: string, signal?: AbortSignal) {
+  if (config.backendVehicle !== undefined) throw new NetworkError(403);
   const activeGeneration = generation;
-  const stored = await secureGet<Token>(HA_KEY);
-  if (!stored) throw new NetworkError(401);
+  const stored = requireToken(config.url, await secureGet<Token>(HA_KEY));
   const current = stored.expiresAt && stored.expiresAt < Date.now() + 20_000
     ? await renew(config.url, stored, activeGeneration) : stored;
   const get = (token: Token) => request<T>(endpoint(config.url, path), { token: token.access, signal });
   try { return await get(current); }
   catch (error) {
     if (!(error instanceof NetworkError) || error.status !== 401 || !current.refresh || signal?.aborted) throw error;
-    const newer = await secureGet<Token>(HA_KEY);
+    const newer = requireToken(config.url, await secureGet<Token>(HA_KEY));
     if (activeGeneration !== generation) throw new NetworkError(401);
     return get(newer && newer.access !== current.access ? newer : await renew(config.url, current, activeGeneration));
   }
@@ -86,7 +90,7 @@ function validEntities(value: unknown): Entity[] {
   return value.filter((entity): entity is Entity => entity && typeof entity.entity_id === 'string' && typeof entity.state === 'string');
 }
 export async function testConnection(url: string, token: Token) {
-  return validEntities(await request(endpoint(url, '/api/states'), { token: token.access }));
+  return validEntities(await request(endpoint(url, '/api/states'), { token: requireToken(url, token).access }));
 }
 export async function currentEntities(config: HAConfig, signal?: AbortSignal) {
   return validEntities(await read(config, '/api/states', signal));
@@ -100,15 +104,15 @@ export async function entityHistory(config: HAConfig, entities: string[], start:
 }
 
 export async function withHAToken<T>(config: HAConfig, action: (access: string) => Promise<T>) {
+  if (config.backendVehicle !== undefined) throw new NetworkError(403);
   const activeGeneration = generation;
-  const stored = await secureGet<Token>(HA_KEY);
-  if (!stored) throw new NetworkError(401);
+  const stored = requireToken(config.url, await secureGet<Token>(HA_KEY));
   const current = stored.expiresAt && stored.expiresAt < Date.now() + 20_000
     ? await renew(config.url, stored, activeGeneration) : stored;
   try { return await action(current.access); }
   catch (error) {
     if (!(error instanceof NetworkError) || error.status !== 401 || !current.refresh) throw error;
-    const newer = await secureGet<Token>(HA_KEY);
+    const newer = requireToken(config.url, await secureGet<Token>(HA_KEY));
     if (activeGeneration !== generation) throw new NetworkError(401);
     return action(newer && newer.access !== current.access ? newer.access : (await renew(config.url, current, activeGeneration)).access);
   }
