@@ -39,10 +39,9 @@ function install({ platform, url, recovery, checkKey }) {
   }
   const plugins = {
     LeapVault:['get','set','remove'], App:['getInfo','getLaunchUrl','addListener','removeListener'],
-    Browser:['addListener','removeListener','close'], LeapSettings:['setEdgeBackEnabled', harmony ? 'saveText' : 'saveTripFile'],
-    ...(harmony ? {LeapNet:['request']} : {
-      LeapLan:['post','probe'], CapacitorHttp:['request'], Filesystem:['writeFile','appendFile','deleteFile'],
-    }),
+    Browser:['addListener','removeListener','close'], LeapSettings:['setEdgeBackEnabled', 'saveTripFile'],
+    Filesystem:['writeFile','appendFile','deleteFile'],
+    ...(harmony ? {LeapNet:['request']} : {LeapLan:['post','probe'], CapacitorHttp:['request']}),
   };
   if (window.pairedLab) plugins.DelegatedVehicleBluetooth = window.pairedLab.methods;
   if (checkKey || window.pairedLab) {

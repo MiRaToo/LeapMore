@@ -29,7 +29,8 @@ function modelZip() {
 }
 
 test('export validates a model before staging it and keeps picker state small on every native platform', async t => {
-  const methods = { LeapSettings: ['saveModelFile', 'saveTripFile'], Filesystem: ['writeFile', 'appendFile', 'deleteFile'] };
+  const methods = { LeapSettings: ['saveText', 'saveModelFile', 'saveTripFile'], Filesystem: ['writeFile', 'appendFile', 'deleteFile'] };
+  const headers = Object.entries(methods).map(([name, entries]) => ({ name, methods: entries.map(name => ({ name, rtype: 'promise' })) }));
   const calls: string[] = [];
   let platform = 'ios', saved = true, failure = '', controller = new AbortController();
   let staged = Buffer.alloc(0), path = '';
@@ -44,7 +45,7 @@ test('export validates a model before staging it and keeps picker state small on
     }
   }
   Object.assign(globalThis, { FileReader: Reader, CapacitorCustomPlatform: { name: platform }, Capacitor: {
-    PluginHeaders: Object.entries(methods).map(([name, entries]) => ({ name, methods: entries.map(name => ({ name, rtype: 'promise' })) })),
+    PluginHeaders: headers,
     async nativePromise(plugin: string, method: string, opts: Record<string, string>) {
       calls.push(method);
       if (plugin === 'Filesystem') {
@@ -63,6 +64,10 @@ test('export validates a model before staging it and keeps picker state small on
         return {};
       }
       assert.equal(plugin, 'LeapSettings');
+      if (method === 'saveText') {
+        assert.deepEqual(opts, { name: 'leapmore-archive-20261222-193600.txt', text: 'test' });
+        return { saved };
+      }
       assert.deepEqual(Object.keys(opts).sort(), ['bytes', 'name', 'token']);
       assert.equal('leapmore-export-' + opts.token + opts.name.slice(-4), path);
       assert.equal(opts.bytes, staged.length);
@@ -134,6 +139,37 @@ test('export validates a model before staging it and keeps picker state small on
   await saveArchiveFile('leapmore-archive-20261222-193600.txt', archive, controller.signal);
   await saveRecordsCsv('leapmore-track-20261222-193600.csv', 'csv');
   assert.deepEqual(calls.splice(0), ['writeFile', 'saveTripFile', 'deleteFile', 'writeFile', 'saveTripFile', 'deleteFile']);
+  for (platform of ['ios', 'android', 'openharmony']) {
+    const large = new Blob([fb], { type: 'text/plain;charset=utf-8' });
+    t.mock.method(large, 'text', () => { throw Error('archive crossed bridge as one string'); });
+    assert.ok(await saveArchiveFile('leapmore-archive-20261222-193600.txt', large, controller.signal));
+    assert.deepEqual(staged, fb);
+    assert.deepEqual(calls.splice(0), ['writeFile', 'appendFile', 'saveTripFile', 'deleteFile']);
+  }
+
+  platform = 'openharmony';
+  const saveArchive = () => saveArchiveFile('leapmore-archive-20261222-193600.txt', archive, controller.signal);
+  saved = false;
+  assert.equal(await saveArchive(), false);
+  assert.deepEqual(calls.splice(0), ['writeFile', 'saveTripFile', 'deleteFile']);
+  saved = true;
+  failure = 'saveTripFile';
+  await assert.rejects(saveArchive(), /simulated picker error/);
+  assert.deepEqual(calls.splice(0), ['writeFile', 'saveTripFile', 'deleteFile']);
+  failure = 'writeFile';
+  await assert.rejects(saveArchive(), /simulated cache failure/);
+  assert.deepEqual(calls.splice(0), ['writeFile', 'deleteFile']);
+  failure = '';
+  const absent = headers[0].methods.pop()!;
+  assert.equal(absent.name, 'saveTripFile');
+  assert.equal(await saveArchive(), true);
+  assert.deepEqual(calls.splice(0), ['saveText']);
+  headers[0].methods.push(absent);
+  const filesystem = headers.pop()!;
+  assert.equal(filesystem.name, 'Filesystem');
+  assert.equal(await saveArchive(), true);
+  assert.deepEqual(calls.splice(0), ['saveText']);
+  headers.push(filesystem);
 
   platform = 'web';
   let clicked = false, removed = false, revoked = false;
@@ -204,10 +240,10 @@ test('Harmony saves only a validated private cache file and closes descriptors o
   runInNewContext(ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText,
     { exports: plugin, require: (name: string) => modules[name] ?? {} });
   const settings = new plugin.LeapSettings({ getApplicationContext: () => ({ cacheDir: '/cache' }) });
-  async function invoke(file: string, size = bytes.length, id = token) {
+  async function invoke(file: string, size = bytes.length, id = token, method = 'saveModelFile') {
     name = file;
     let result: string | boolean | undefined;
-    await settings.saveModelFile({
+    await settings[method]({
       getString: (key: string) => key === 'name' ? name : id, getNumber: () => size,
       resolve: (value: { saved: boolean }) => { result = value.saved; },
       rejectMessage: (_code: string, message: string) => { result = message; },
@@ -244,4 +280,17 @@ test('Harmony saves only a validated private cache file and closes descriptors o
   bytes = modelZip();
   assert.equal(await invoke(filename + 'zip'), true);
   assert.equal(copies, 4);
+  const txt = 'leapmore-archive-20261222-193600.txt';
+  const archive = (name: string, length = bytes.length, id = token) => invoke(name, length, id, 'saveArchive');
+  assert.equal(await archive(model), '档案文件参数无效');
+  assert.equal(await archive('../' + txt), '档案文件参数无效');
+  assert.equal(await archive(txt, 0), '档案文件参数无效');
+  assert.equal(await archive(txt, 123, '../escape'), '档案文件参数无效');
+  assert.equal(await archive(txt, bytes.length + 1), '无法保存档案文件');
+  for (failure of ['folder', 'picker', 'copy', 'short']) assert.equal(await archive(txt), '无法保存档案文件');
+  failure = 'cancel';
+  assert.equal(await archive(txt), false);
+  failure = '';
+  assert.equal(await archive(txt), true);
+  assert.equal(copies, 6);
 });

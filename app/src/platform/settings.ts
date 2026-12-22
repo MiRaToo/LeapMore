@@ -132,13 +132,28 @@ export async function saveArchiveFile(name: string, file: Blob, signal: AbortSig
     throw new Error('档案文件无效');
   }
   signal.throwIfAborted();
-  if (nativeTripExport()) return saveCachedFile('saveTripFile', name, file, signal);
+  if (nativeTripExport() || Capacitor.getPlatform() === 'openharmony' && harmonyArchiveCache()) {
+    return saveCachedFile('saveTripFile', name, file, signal);
+  }
+  // Old Harmony bridges expose saveText and may already have Filesystem.
   if (Capacitor.isNativePlatform() && Capacitor.isPluginAvailable('LeapSettings')) {
     const text = await file.text();
     signal.throwIfAborted();
     return saveTextFile(name, text);
   }
   return download(name, file);
+}
+
+function harmonyArchiveCache() {
+  // Capacitor's JS proxy exposes a callable for every property, even missing
+  // methods. Check the native registration before opening any picker. A user
+  // cancellation or a failed copy must never result in a second prompt.
+  type Header = { name: string; methods: { name: string }[] };
+  const headers = (Capacitor as typeof Capacitor & { PluginHeaders?: Header[] }).PluginHeaders;
+  const has = (plugin: string, method: string) =>
+    headers?.find(h => h.name === plugin)?.methods.some(m => m.name === method);
+  return has('LeapSettings', 'saveTripFile') &&
+    ['writeFile', 'appendFile', 'deleteFile'].every(method => has('Filesystem', method));
 }
 
 export async function saveTextFile(name: string, text: string) {

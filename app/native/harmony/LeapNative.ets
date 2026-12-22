@@ -32,6 +32,7 @@ export class LeapSettings extends CapacitorPlugin {
     this.registerMethod('checkBluetooth', call => { this.checkBluetooth(call); });
     this.registerMethod('saveCsv', call => { this.saveText(call); });
     this.registerMethod('saveText', call => { this.saveText(call); });
+    this.registerMethod('saveTripFile', call => { this.saveArchive(call); });
     this.registerMethod('saveModelFile', call => { this.saveModelFile(call); });
     this.registerMethod('saveRewardImage', call => {
       this.saveDocument(call, 'LeapMore-微信赞赏码.png', () =>
@@ -157,6 +158,19 @@ export class LeapSettings extends CapacitorPlugin {
       jsonLength > 0 && jsonLength % 4 === 0 && jsonLength <= bytes - 20;
   }
 
+  private async saveArchive(call: PluginCall): Promise<void> {
+    const name = call.getString('name');
+    const token = call.getString('token');
+    const bytes = call.getNumber('bytes');
+    if (typeof name !== 'string' || typeof token !== 'string' ||
+      !/^leapmore-archive-[0-9]{8}-[0-9]{6}\.txt$/.test(name) || !/^[0-9a-f]{32}$/.test(token) ||
+      !Number.isSafeInteger(bytes) || bytes <= 0) {
+      reject(call, '档案文件参数无效');
+      return;
+    }
+    await this.copyCachedFile(call, name, token, bytes, false);
+  }
+
   private async saveModelFile(call: PluginCall): Promise<void> {
     const name = call.getString('name');
     const token = call.getString('token');
@@ -168,6 +182,10 @@ export class LeapSettings extends CapacitorPlugin {
       reject(call, '模型文件参数无效');
       return;
     }
+    await this.copyCachedFile(call, name, token, bytes, true);
+  }
+
+  private async copyCachedFile(call: PluginCall, name: string, token: string, bytes: number, model: boolean): Promise<void> {
     try {
       const cache = this.context.getApplicationContext().cacheDir;
       const path = cache + '/leapmore-export-' + token + name.slice(-4);
@@ -175,15 +193,18 @@ export class LeapSettings extends CapacitorPlugin {
       const result: SaveResult = { saved: false };
       try {
         const info = await fileIo.stat(source.fd);
-        const header = new ArrayBuffer(23);
-        if (!info.isFile() || info.size !== bytes || await fileIo.read(source.fd, header) !== header.byteLength ||
-          !this.validModelHeader(new DataView(header), bytes, name)) throw new Error('模型文件无效');
-        fileIo.lseek(source.fd, 0);
+        if (!info.isFile() || info.size !== bytes) throw new Error('缓存文件无效');
+        if (model) {
+          const header = new ArrayBuffer(23);
+          if (await fileIo.read(source.fd, header) !== header.byteLength ||
+            !this.validModelHeader(new DataView(header), bytes, name)) throw new Error('模型文件无效');
+          fileIo.lseek(source.fd, 0);
+        }
         const options = new picker.DocumentSaveOptions();
         options.newFileNames = [name];
         const targets = await new picker.DocumentViewPicker(this.context).save(options);
         if (targets.length > 0) {
-          if ((await fileIo.stat(source.fd)).size !== bytes) throw new Error('模型文件已变更');
+          if ((await fileIo.stat(source.fd)).size !== bytes) throw new Error('缓存文件已变更');
           const file = await fileIo.open(targets[0], fileIo.OpenMode.WRITE_ONLY | fileIo.OpenMode.TRUNC);
           try {
             await fileIo.copyFile(source.fd, file.fd);
@@ -193,7 +214,7 @@ export class LeapSettings extends CapacitorPlugin {
         }
       } finally { await fileIo.close(source); }
       call.resolve(result);
-    } catch { reject(call, '无法保存模型文件'); }
+    } catch { reject(call, model ? '无法保存模型文件' : '无法保存档案文件'); }
   }
 
   private async saveDocument(call: PluginCall, name: string, contents: () => Uint8Array): Promise<void> {
