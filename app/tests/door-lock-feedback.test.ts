@@ -53,10 +53,10 @@ test('backend observes a waking car after an online hint and cancels both pendin
     reads.push(signal);
     return new Promise<'pending'>(() => {});
   };
-  const pending = waitForControlFeedback(new AbortController().signal, read, read, '0', (signal, observed) => {
+  const pending = waitForControlFeedback(new AbortController().signal, read, read, '0', { backendLock: true, watchReport: (signal, observed) => {
     report = observed;
     signal.addEventListener('abort', () => { unsubscribed++; });
-  });
+  } });
   t.mock.timers.tick(0);
   await setImmediate();
   t.mock.timers.tick(1_200);
@@ -77,9 +77,9 @@ test('foreground lock evidence can arrive during submit, or after switching away
   let reads = 0;
   const read = async () => { reads++; return 'pending' as const; };
   const controller = new AbortController();
-  assert.equal(await waitForControlFeedback(controller.signal, read, read, undefined, (_, seen) => seen()), 'observed');
+  assert.equal(await waitForControlFeedback(controller.signal, read, read, undefined, { backendLock: true, watchReport: (_, seen) => seen() }), 'observed');
   let report!: () => void;
-  const pending = waitForControlFeedback(controller.signal, read, read, '1', (_, seen) => { report = seen; });
+  const pending = waitForControlFeedback(controller.signal, read, read, '1', { backendLock: true, watchReport: (_, seen) => { report = seen; } });
   controller.abort();
   report();
   assert.equal(await pending, 'cancelled');
@@ -97,7 +97,7 @@ test('backend still checks for a fresh lock report near ten seconds when the rec
     reads.push(Date.now());
     if (Date.now() >= 10_000) report();
     return 'pending';
-  }, '0', (_, seen) => { report = seen; });
+  }, '0', { backendLock: true, watchReport: (_, seen) => { report = seen; } });
   for (let tick = 0; tick < 110; tick++) {
     t.mock.timers.tick(100);
     await setImmediate();

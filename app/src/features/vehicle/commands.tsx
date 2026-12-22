@@ -1,3 +1,4 @@
+import { freshCommandReport, watchCommandReport } from '../../data/backend/commandFeedback';
 import { shortcutRight } from '../../data/cabin';
 import { backendChargeRight, backendCommandKey } from '../../data/backend/protocol';
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
@@ -238,23 +239,32 @@ function useCommandModel(onClose?: () => void) {
         throw error;
       });
       const backend = m.backendClient;
+      const isCurrent = () => !signal.aborted && sameVehicle() && latest.current.backendClient === backend &&
+        latest.current.cloudKey === m.cloudKey && !latest.current.expired && latest.current.grants.control;
+      const rawReport = () => qc.getQueryData<BackendState>(['cloud', 'state', m.cloudKey]);
       if (backend) releaseFeedback = () => {
-        const active = !signal.aborted && sameVehicle() && latest.current.backendClient === backend && !latest.current.expired;
-        // Use the winning raw report, never an optimistic overlay or a late, superseded response.
-        backend.finishCommand(receipt, !active ? undefined : evidence === 'state'
-          ? qc.getQueryData<BackendState>(['cloud', 'state', m.cloudKey]) : evidence);
+        backend.finishCommand(receipt, !isCurrent() ? undefined : evidence === 'state' ? rawReport() : evidence);
       };
       signal.throwIfAborted();
       accepted = true;
       onProgress?.('accepted');
       const readReceipt = receipt.msgId ? (pollSignal: AbortSignal) => client.queryCommand(receipt, pollSignal) : undefined;
+      const watchReport = backend ? watchCommandReport(qc, m.cloudKey, isCurrent, remote, receipt) : undefined;
+      const acceptFeedbackState = (frame: BackendState) => {
+        if (!sameVehicle() || frame.vehicleId !== receipt.vehicleId || backend && !isCurrent()) return null;
+        m.showControlState(frame);
+        if (!backend) return frame;
+        // A concurrent foreground read can supersede this response or revoke
+        // access. Explicit readbacks retain their command-specific clock rules.
+        const winning = rawReport();
+        return winning?.vehicleId === receipt.vehicleId && winning.controlAllowed === true &&
+          winning.freshness === 'fresh' ? winning : null;
+      };
       const readFeedbackState = async (pollSignal: AbortSignal) => {
         const frame = m.backendClient
           ? await m.backendClient.readState(receipt.vehicleId, true, pollSignal, 6_500)
           : await client.getState(receipt.vehicleId, 3_000);
-        if (pollSignal.aborted || !sameVehicle()) return null;
-        m.showControlState(frame);
-        return frame;
+        return pollSignal.aborted ? null : acceptFeedbackState(frame);
       };
       if (remote.kind === 'charge' && 'health' in remote && !onClose) {
         // Acceptance of the dedicated health endpoint is not a vehicle acknowledgement.
@@ -269,7 +279,7 @@ function useCommandModel(onClose?: () => void) {
           const result = await waitForControlFeedback(signal, readReceipt, async pollSignal => {
             const frame = await readFeedbackState(pollSignal);
             return frame && matchesReportedCommand(remote, receipt.before, frame, receipt.sentAt) ? 'observed' : 'pending';
-          });
+          }, undefined, { watchReport });
           if (signal.aborted || !sameVehicle() || result === 'cancelled') return;
           if (result === 'observed') evidence = 'state';
           if (result === 'confirmed') m.showConfirmedControl(remote, receipt.before, receipt.sentAt);
@@ -289,26 +299,6 @@ function useCommandModel(onClose?: () => void) {
       if (remote.kind === 'lock') {
         const controller = operation.current!;
         lockOperation.current = controller;
-        // This is the raw per-account query, before any optimistic display overlay.
-        // The foreground read can beat either of the two command polling paths.
-        const rawLock = () => qc.getQueryData<BackendState>(['cloud', 'state', m.cloudKey]);
-        const afterSend = (frame?: BackendState) => !!frame && frame.vehicleId === receipt.vehicleId &&
-          frame.controlAllowed === true && frame.freshness === 'fresh' && frame.reportedAt != null &&
-          frame.reportedAt >= receipt.sentAt && frame.reportedAt > (receipt.before.reportedAt ?? 0);
-        const watchLock = m.backendClient ? (stop: AbortSignal, observed: () => void) => {
-          const check = () => {
-            if (stop.aborted || !sameVehicle()) return;
-            const frame = rawLock();
-            if (frame && afterSend(frame) && matchesReportedCommand(remote, receipt.before, frame, receipt.sentAt)) observed();
-          };
-          const unsubscribe = qc.getQueryCache().subscribe(event => {
-            const key = event.query.queryKey;
-            if (event.type === 'updated' && event.action.type === 'success' &&
-                key.length === 3 && key[0] === 'cloud' && key[1] === 'state' && key[2] === m.cloudKey) check();
-          });
-          stop.addEventListener('abort', unsubscribe, { once: true });
-          check();
-        } : undefined;
         let background = false;
         const panelTimer = onClose ? undefined : setTimeout(() => {
           if (signal.aborted || !sameVehicle() || operation.current !== controller) return;
@@ -324,13 +314,13 @@ function useCommandModel(onClose?: () => void) {
             const frame = await readFeedbackState(pollSignal);
             // The observer checks the winning frame in the cache. An older
             // request finishing out of order must not override a newer report.
-            if (watchLock) return 'pending';
+            if (backend) return 'pending';
             return frame && matchesReportedCommand(remote, receipt.before, frame, receipt.sentAt) ? 'observed' : 'pending';
-          }, receipt.sendType, watchLock);
+          }, receipt.sendType, { watchReport, backendLock: !!backend });
           if (signal.aborted || !sameVehicle() || result === 'cancelled') return;
           if (result === 'observed') evidence = 'state';
-          const latestLock = m.backendClient ? rawLock() : undefined;
-          const conflicting = result === 'confirmed' && afterSend(latestLock) && latestLock?.locked === !remote.locked;
+          const latestLock = backend ? rawReport() : undefined;
+          const conflicting = result === 'confirmed' && freshCommandReport(receipt, latestLock) && latestLock.locked === !remote.locked;
           const success = !conflicting && (result === 'confirmed' || result === 'observed');
           if (result === 'confirmed' && !conflicting) m.showConfirmedControl(remote, receipt.before, receipt.sentAt);
           const label = remote.locked ? '已上锁' : '已解锁';
@@ -366,7 +356,7 @@ function useCommandModel(onClose?: () => void) {
             windowOpenWithoutPosition = frame.windowOpen === true && reportedWindowPosition(frame.windowPercent) === null;
           }
           return matchesReportedCommand(remote, receipt.before, frame, receipt.sentAt) ? 'observed' : 'pending';
-        }, receipt.sendType);
+        }, receipt.sendType, { watchReport });
         if (signal.aborted || !sameVehicle() || result === 'cancelled') return;
         if (result === 'failed') throw new RemoteCommandError('车辆未能执行本次操作。');
         if (result === 'observed') evidence = 'state';
@@ -436,9 +426,8 @@ function useCommandModel(onClose?: () => void) {
           continue;
         }
         const readState = () => client.getState(m.vehicleId, 5_000).then(frame => {
-          if (signal.aborted) return false;
-          m.showControlState(frame);
-          return matchesReportedCommand(remote, receipt.before, frame, receipt.sentAt);
+          const winning = signal.aborted ? null : acceptFeedbackState(frame);
+          return !!winning && matchesReportedCommand(remote, receipt.before, winning, receipt.sentAt);
         }).catch(() => false);
         if (stopCharge || unlockCharge) {
           const read = Date.now() >= nextChargeRead && (stopCharge || receipt.before.chargeConnectorLocked === true);

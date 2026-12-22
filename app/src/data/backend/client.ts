@@ -13,6 +13,7 @@ import { readSetting, saveSetting } from '../localDatabase';
 import type { ModelTrace } from '../modelDiagnostics';
 import { ServiceFailure } from '../serviceFailure';
 import { DeviceControlGuard, deviceControlOf, untilAbort } from './deviceAccess';
+import { freshCommandReport } from './commandFeedback';
 import type { Capability, Vehicle } from '../types';
 import { backendVehicles, backendState, backendCapabilities, backendChargeRight, commandPayload, imageSource, shareExpired, keyDiscoveryHint,
   type BackendState, type BackendIssue, type PendingCommand } from './protocol';
@@ -335,9 +336,7 @@ export class BackendVehicleClient implements VehicleService {
           command.kind === 'charge' && 'plan' in command && receipt.commandId === 190 && receipt.planPatch)) return;
     } else {
       if (command.kind === 'preheat' || command.kind === 'prepareSchedule' || command.kind === 'charge' && 'plan' in command ||
-          evidence.vehicleId !== id || !evidence.controlAllowed || evidence.freshness !== 'fresh' ||
-          evidence.reportedAt == null || evidence.reportedAt < receipt.sentAt ||
-          evidence.reportedAt <= (receipt.before.reportedAt ?? 0) ||
+          !freshCommandReport(receipt, evidence) ||
           !matchesReportedCommand(command, receipt.before, evidence, receipt.sentAt)) return;
       try { if (encodeRemote(command, {}, car).id !== receipt.commandId) return; }
       catch { return; }

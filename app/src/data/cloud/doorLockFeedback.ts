@@ -14,13 +14,16 @@ export const doorLockSendWaitMs = 30_000;
 
 type Result = ControlResult | 'observed' | 'cancelled';
 type Read = (signal: AbortSignal) => Promise<Exclude<Result, 'cancelled'>>;
-type WatchLock = (signal: AbortSignal, observed: () => void) => void;
+type FeedbackOptions = {
+  watchReport?: (signal: AbortSignal, observed: () => void) => void;
+  backendLock?: boolean;
+};
 
 export function waitForControlFeedback(signal: AbortSignal, readReceipt: Read | undefined, readState: Read,
-  sendType?: string, watchLock?: WatchLock): Promise<Result> {
+  sendType?: string, { watchReport, backendLock }: FeedbackOptions = {}): Promise<Result> {
   if (signal.aborted) return Promise.resolve('cancelled');
-  const limit = watchLock || sendType === undefined ? controlWaitMs : sendType === '0' ? 5_000 : 20_000;
-  const receiptSchedule = watchLock ? backendReceiptTimes :
+  const limit = backendLock || sendType === undefined ? controlWaitMs : sendType === '0' ? 5_000 : 20_000;
+  const receiptSchedule = backendLock ? backendReceiptTimes :
     sendType === undefined ? receiptTimes : sendType === '0' ? onlineReceiptTimes : wakeReceiptTimes;
   const startedAt = Date.now();
   return new Promise(resolve => {
@@ -40,7 +43,7 @@ export function waitForControlFeedback(signal: AbortSignal, readReceipt: Read | 
     const cancel = () => finish('cancelled');
     const deadline = setTimeout(() => finish('pending'), limit);
     signal.addEventListener('abort', cancel, { once: true });
-    watchLock?.(stop.signal, () => finish(Date.now() - startedAt < limit ? 'observed' : 'pending'));
+    watchReport?.(stop.signal, () => finish(Date.now() - startedAt < limit ? 'observed' : 'pending'));
     if (stop.signal.aborted) return;
 
     async function poll(times: number[], read: Read) {
@@ -57,6 +60,6 @@ export function waitForControlFeedback(signal: AbortSignal, readReceipt: Read | 
     }
 
     if (readReceipt) void poll(receiptSchedule, readReceipt);
-    void poll(watchLock ? backendStateTimes : stateTimes.filter(offset => offset < limit), readState);
+    void poll(backendLock ? backendStateTimes : stateTimes.filter(offset => offset < limit), readState);
   });
 }
