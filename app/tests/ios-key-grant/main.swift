@@ -83,3 +83,25 @@ for unlock in [false, true] {
     }
 }
 print("iOS direct identity, shared grant and 24 enrollment migration cases passed")
+
+let lease = PairedVehicleLease(scope: "paired", ref: "vehicle", binding: "binding", installation: "local",
+                              grantId: "grant", issuedAt: 1000, validUntil: 2000)
+for approval: PairedVehicleLease? in [nil, lease] {
+    let enabled = VehicleKeyMode(autoUnlock: true, autoLock: true)
+    let initial = VehicleKeyEnrollment(identity: driver, material: material, modernCar: true, peripheral: nil,
+        minor: 8, mode: enabled, pending: true, zone: .near, appliedZone: .standard, approval: approval)
+    let bound = UUID()
+    let waiting = initial.authenticated(peripheral: bound, minor: 9, mode: enabled, zone: .near, confirmed: false)
+    let replayed = try JSONDecoder().decode(VehicleKeyEnrollment.self, from: JSONEncoder().encode(waiting))
+    precondition(replayed == waiting && waiting.pending == false && waiting.configurationPending == true)
+    precondition(waiting.peripheral == bound && waiting.material == material && waiting.approval == approval)
+    precondition(!waiting.canReconnect && waiting.status["configurationPending"] as? Bool == true)
+    precondition(waiting.status["firstDiscovery"] as? Bool == false && waiting.confirmedZone == .standard)
+    let confirmed = waiting.authenticated(peripheral: bound, minor: 9, mode: enabled, zone: .near, confirmed: true)
+    precondition(confirmed.canReconnect && confirmed.confirmedZone == .near && confirmed.approval == approval)
+    precondition(confirmed.status["configurationPending"] as? Bool == false)
+    var paused = waiting
+    paused.paused = true
+    precondition(!paused.canReconnect && paused.status["configurationPending"] as? Bool == false)
+}
+print("iOS direct and delegated authentication survive missing settings confirmation without enabling passive actions")

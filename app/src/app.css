@@ -686,6 +686,13 @@ html[data-theme="dark"] { color-scheme: dark; }
 .ble-status svg { flex: none; }
 .bluetooth-key-card .secH :is(.switch, .pill) { margin-inline-start: auto; }
 .bluetooth-key-card .row { padding-inline: 0; }
+.key-progress, .key-candidates { margin-block: 4px 18px; }
+.key-progress strong { display: block; font-size: 16px; font-weight: 600; line-height: 1.45; margin-block: 12px 4px; }
+.key-progress .control-help, .key-candidates .control-help { font-size: 14px; }
+.key-connection-notice { font-size: 15px; line-height: 1.5; margin: 6px 0; }
+.key-retry-help { margin-bottom: 16px; font-size: 13px; }
+.key-rescan { display: block; min-height: 44px; margin-inline: auto; padding-inline: 12px; }
+.key-candidates .row .t, .key-progress .row .t { white-space: normal; overflow-wrap: anywhere; }
 .key-authorization > .hint { margin-block: 6px 14px; line-height: 1.55; }
 .key-authorization > .control-help { margin-block: 10px; }
 .backend-key-record { margin: 0 0 12px; font-size: 14px; line-height: 1.55; }

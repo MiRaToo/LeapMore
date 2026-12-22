@@ -120,11 +120,24 @@ struct VehicleKeyEnrollment: Codable, Equatable {
     // an account update or unpair event. Only a new authorized enrollment resets it.
     var paused: Bool?
     var approval: PairedVehicleLease?
+    // An authenticated radio link and an acknowledged passive setting are
+    // independent. Older records with a confirmed binding omit this flag.
+    var configurationPending: Bool?
 
     var visibleAccount: String { approval?.scope ?? identity.account }
-    var canReconnect: Bool { paused != true && (pending == true || (peripheral != nil && mode.automatic)) }
+    var canReconnect: Bool {
+        paused != true && configurationPending != true && (pending == true || (peripheral != nil && mode.automatic))
+    }
     var preferredZone: VehicleKeyZone { zone ?? .standard }
     var confirmedZone: VehicleKeyZone { appliedZone ?? .standard }
+
+    func authenticated(peripheral: UUID, minor: Int, mode: VehicleKeyMode,
+                       zone: VehicleKeyZone, confirmed: Bool) -> Self {
+        Self(identity: identity, material: material, modernCar: modernCar,
+             peripheral: peripheral, minor: minor, mode: mode, pending: false,
+             zone: preferredZone, appliedZone: confirmed ? zone : appliedZone,
+             paused: paused, approval: approval, configurationPending: confirmed ? nil : true)
+    }
 
     // A failed write leaves the live key paused. Retry only against the same
     // stored enrollment, never re-creating a removed key or replacing another.
@@ -144,6 +157,7 @@ struct VehicleKeyEnrollment: Codable, Equatable {
         var result: [String: Any] = ["vin": identity.vin, "accountId": visibleAccount, "enabled": paused != true, "paused": paused == true,
          "pending": paused != true && pending == true, "firstDiscovery": paused != true && peripheral == nil,
          "zone": preferredZone.rawValue, "zonePending": paused != true && preferredZone != confirmedZone,
+         "configurationPending": paused != true && configurationPending == true,
          "autoUnlock": mode.autoUnlock, "autoLock": mode.autoLock]
         if let approval, paused != true {
             result["grantId"] = approval.grantId

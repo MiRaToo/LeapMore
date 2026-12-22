@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
+import { pathToFileURL } from 'node:url';
 import { browser, wait } from './cdp.mjs';
 import { capture } from './backend-integration.mjs';
 
 // Exercise the real backend clients with isolated WebSocket / Capacitor transports.
 // No local vehicle session or key exists. Any direct client or BLE call is a failure.
-function installFixture(platform, kind, diagnostics = false) {
+export function installFixture(platform, kind, diagnostics = false) {
   const lab = window.c10Fixture;
   const url = 'https://service.invalid';
   const vehicle = { id: 'second', vin: 'TEST0000000000000', model: kind === 'server' ? 'C11' : 'T03', carType: platform === 'ios' ? 'C16' : 'B10', nickname: '测试车辆', year: 2026,
@@ -160,10 +161,11 @@ function installFixture(platform, kind, diagnostics = false) {
   };
 }
 
-if (process.argv.includes('--delegation')) {
+const main = process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href;
+if (main && process.argv.includes('--delegation')) {
   const { checkDelegation } = await import('./c10-delegation.mjs');
   await checkDelegation(installFixture);
-} else for (const kind of ['server', 'ha']) for (const platform of ['ios', 'android']) {
+} else if (main) for (const kind of ['server', 'ha']) for (const platform of ['ios', 'android']) {
   const b = await browser('about:blank', 390, 844);
   async function until(expression) {
     for (let i = 0; i < 100; i++) {

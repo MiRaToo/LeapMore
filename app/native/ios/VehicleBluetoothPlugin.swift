@@ -268,8 +268,8 @@ private final class IOSVehicleKeyConnection: NSObject, @preconcurrency CBCentral
     private static let service = CBUUID(string: "FFFE")
     private static let data = CBUUID(string: "FFF2")
 
-    private enum Phase {
-        case starting, scanning, choosing, connecting, discovering, authenticating, configuring, ready
+    private enum Phase: String {
+        case starting, retrieving, scanning, choosing, connecting, discovering, subscribing, authenticating, configuring, ready
     }
 
     private struct Candidate {
@@ -292,6 +292,9 @@ private final class IOSVehicleKeyConnection: NSObject, @preconcurrency CBCentral
         let modernCar: Bool
         let savedPeripheral: UUID?
         let restoring: Bool
+        var manualSearch: Bool
+        var usingSavedPeripheral = false
+        var scanDeadline: TimeInterval = 0
         let discovery: VehicleKeyDiscovery?
         let material: VehicleKeyMaterial
         let mode: VehicleKeyMode
@@ -301,10 +304,12 @@ private final class IOSVehicleKeyConnection: NSObject, @preconcurrency CBCentral
         var certificate: VehicleKeyCertificate?
         var minor: Int
         var configurationConfirmed = false
+        var configurationIssue: String?
         var phase = Phase.starting
         var connecting: CAPPluginCall?
         var pending: PendingAction?
         var candidates: [UUID: Candidate] = [:]
+        var transport = VehicleKeyTransport()
         var peripheral: CBPeripheral?
         var characteristic: CBCharacteristic?
         var decoder = VehicleKeyFrameDecoder()
@@ -325,6 +330,7 @@ private final class IOSVehicleKeyConnection: NSObject, @preconcurrency CBCentral
             self.zone = previous.preferredZone
             self.modernCar = modernCar
             self.restoring = call == nil
+            self.manualSearch = call?.getBool("rescan") == true
             self.savedPeripheral = previous.peripheral
             self.discovery = previous.peripheral == nil && previous.pending == true
                 ? VehicleKeyDiscovery(vin: identity.vin, address: material.address) : nil
@@ -336,7 +342,9 @@ private final class IOSVehicleKeyConnection: NSObject, @preconcurrency CBCentral
             self.trace = VehicleKeyTrace(account: previous.visibleAccount, vin: identity.vin, automatic: call == nil)
         }
 
-        var background: Bool { restoring || (phase == .ready && mode.automatic) }
+        var background: Bool {
+            phase == .ready ? configurationConfirmed && mode.automatic : restoring
+        }
 
         var readback: [String: Any] {
             ["vin": identity.vin, "accountId": approval?.scope ?? identity.account, "sessionId": id,
@@ -348,13 +356,13 @@ private final class IOSVehicleKeyConnection: NSObject, @preconcurrency CBCentral
             result["connected"] = true
             result["authenticated"] = true
             result["features"] = ["key"]
-            var passive: [String: Any] = ["enabled": true, "autoUnlock": mode.autoUnlock, "autoLock": mode.autoLock]
+            var passive: [String: Any] = ["enabled": true, "paused": false, "pending": false,
+                "configurationPending": !configurationConfirmed, "zone": zone.rawValue,
+                "autoUnlock": mode.autoUnlock, "autoLock": mode.autoLock]
+            if let configurationIssue { passive["configurationIssue"] = configurationIssue }
             if let approval {
                 passive["grantId"] = approval.grantId
                 passive["validUntil"] = approval.validUntil
-                passive["paused"] = false
-                passive["pending"] = false
-                passive["zone"] = zone.rawValue
             }
             result["passiveKey"] = passive
             return result
@@ -390,6 +398,14 @@ private final class IOSVehicleKeyConnection: NSObject, @preconcurrency CBCentral
     private func notify(_ event: String, _ data: [String: Any]) {
         if event == "sessionChanged" || enrollment?.approval == nil { observer?.publish(event, data) }
         if event == "sessionChanged" || enrollment?.approval != nil { pairedObserver?.publish(event, data) }
+    }
+
+    private func advance(_ link: Link, to phase: Phase) {
+        guard self.link === link else { return }
+        link.phase = phase
+        if link.connecting != nil {
+            notify("keyProgress", ["sessionId": link.id, "stage": phase.rawValue])
+        }
     }
 
     @objc func resume() {
@@ -808,13 +824,24 @@ private final class IOSVehicleKeyConnection: NSObject, @preconcurrency CBCentral
             return
         }
         guard link?.connecting == nil else { call.reject("蓝牙钥匙设置正在进行。"); return }
-        reconnect?.cancel()
-        close("蓝牙连接已切换。", retry: false)
         do {
             let mode = VehicleKeyMode(autoUnlock: call.getBool("autoUnlock") == true, autoLock: call.getBool("autoLock") == true)
             let requested = try Link(identity: previous.identity, id: id, material: previous.material, mode: mode,
                 modernCar: previous.modernCar, previous: previous, call: call)
+            guard link?.pending == nil else { call.reject("请等待上一条蓝牙指令结束。"); return }
+            // Keep an existing link or pending system connection only when
+            // the same central owns it. Still perform fresh authentication.
+            if !requested.manualSearch, let old = link, old.identity == previous.identity,
+               old.approval == previous.approval, let target = old.peripheral,
+               target.identifier == previous.peripheral, old.outgoing == nil,
+               (old.phase == .ready && target.state == .connected ||
+                old.phase == .connecting && target.state == .connecting) {
+                requested.peripheral = target
+            }
+            reconnect?.cancel()
+            close("蓝牙连接已切换。", retry: false, keeping: requested.peripheral)
             link = requested
+            advance(requested, to: .starting)
             watchShareExpiry()
             prepareCentral()
             if let central, central.state != .unknown { centralManagerDidUpdateState(central) }
@@ -827,7 +854,8 @@ private final class IOSVehicleKeyConnection: NSObject, @preconcurrency CBCentral
 
     func select(_ call: CAPPluginCall, paired: Bool = false) {
         checkAuthorization()
-        guard let link, (link.approval != nil) == paired, link.phase == .choosing, call.getString("sessionId") == link.id else {
+        guard let link, (link.approval != nil) == paired, link.phase == .choosing, call.getString("sessionId") == link.id,
+              authorized(link.identity, restoring: false) else {
             call.reject("蓝牙设备列表已失效，请重新扫描。")
             return
         }
@@ -847,7 +875,9 @@ private final class IOSVehicleKeyConnection: NSObject, @preconcurrency CBCentral
     }
 
     func disconnect(_ call: CAPPluginCall, paired: Bool = false) {
-        if let link, (link.approval != nil) == paired, !link.background, call.getString("sessionId") == link.id { close("蓝牙连接已关闭。") }
+        if let link, (link.approval != nil) == paired, !link.background, call.getString("sessionId") == link.id {
+            close("蓝牙连接已关闭。", retry: false)
+        }
         call.resolve()
     }
 
@@ -879,8 +909,7 @@ private final class IOSVehicleKeyConnection: NSObject, @preconcurrency CBCentral
             discardedPeripherals.removeAll()
             if link == nil { restoreConnection() }
             if let link, link.phase == .starting {
-                if let peripheral = link.peripheral { adopt(peripheral, link: link) }
-                else { scan(link, central: central) }
+                startDiscovery(link, central: central)
             }
         case .poweredOff: close("请先开启 iPhone 蓝牙。", retry: false)
         case .unauthorized: close("请在 iPhone 设置中允许 LeapMore 使用蓝牙。", retry: false)
@@ -893,8 +922,27 @@ private final class IOSVehicleKeyConnection: NSObject, @preconcurrency CBCentral
         notify("sessionChanged", [:])
     }
 
+    private func startDiscovery(_ link: Link, central: CBCentralManager) {
+        if !link.manualSearch, let identifier = link.savedPeripheral {
+            advance(link, to: .retrieving)
+            // The service alone never identifies this vehicle. Only reuse the
+            // exact identifier that previously passed vehicle authentication.
+            let target = link.peripheral ??
+                central.retrieveConnectedPeripherals(withServices: [Self.service]).first { $0.identifier == identifier } ??
+                central.retrievePeripherals(withIdentifiers: [identifier]).first
+            if let target, target.identifier == identifier {
+                link.usingSavedPeripheral = true
+                link.trace.note("尝试连接已记住的设备")
+                connect(target, link: link, retained: link.peripheral === target)
+                return
+            }
+        }
+        scan(link, central: central)
+    }
+
     private func scan(_ link: Link, central: CBCentralManager) {
-        link.phase = .scanning
+        advance(link, to: .scanning)
+        link.scanDeadline = ProcessInfo.processInfo.systemUptime + 10
         link.trace.note("开始扫描")
         central.scanForPeripherals(withServices: [Self.service])
         if !link.restoring {
@@ -912,9 +960,7 @@ private final class IOSVehicleKeyConnection: NSObject, @preconcurrency CBCentral
         guard authorized(enrollment.identity, restoring: true) else { checkAuthorization(); return }
         guard let pending = restoredLink(enrollment) else { _ = clearPassive(); return }
         link = pending
-        if let identifier = enrollment.peripheral, let peripheral = central.retrievePeripherals(withIdentifiers: [identifier]).first {
-            adopt(peripheral, link: pending)
-        } else { scan(pending, central: central) }
+        startDiscovery(pending, central: central)
     }
 
     func centralManager(_ central: CBCentralManager, willRestoreState dict: [String: Any]) {
@@ -930,22 +976,34 @@ private final class IOSVehicleKeyConnection: NSObject, @preconcurrency CBCentral
         link = pending
         pending.peripheral = peripheral
         peripheral.delegate = self
-        if central.state == .poweredOn { adopt(peripheral, link: pending) }
+        if central.state == .poweredOn { startDiscovery(pending, central: central) }
     }
 
-    private func adopt(_ peripheral: CBPeripheral, link: Link) {
-        link.peripheral = peripheral
-        peripheral.delegate = self
-        link.phase = .connecting
-        switch peripheral.state {
-        case .connected:
-            link.trace.note("复用已连接的设备")
-            discover(peripheral, link: link)
-        case .connecting: link.trace.note("等待系统恢复连接")
-        default:
-            if central?.state == .poweredOn { connect(peripheral, link: link) }
-            else { link.phase = .starting }
+    private func watchConnection(_ link: Link, draining: Bool = false) {
+        // A system-managed background connection may remain pending out of
+        // range. Only a foreground request can ask the user to pick another.
+        guard !link.restoring || link.discovery != nil || draining else { return }
+        after(link.usingSavedPeripheral ? 8 : 15, "连接车辆蓝牙超时，请靠近车辆后重试。") { [weak self, weak link] in
+            guard let self, let link, self.link === link, link.phase == .connecting else { return }
+            if !self.rescanAfterMiss(link) { self.close("连接车辆蓝牙超时，请靠近车辆后重试。") }
         }
+    }
+
+    @discardableResult private func rescanAfterMiss(_ link: Link, error: Error? = nil) -> Bool {
+        guard self.link === link, link.usingSavedPeripheral, !link.restoring, !link.manualSearch,
+              link.phase == .connecting, foreground, let central, central.state == .poweredOn,
+              authorized(link.identity, restoring: false) else { return false }
+        link.trace.note("原设备未连接，重新扫描", error: error)
+        cancelTimeout()
+        link.usingSavedPeripheral = false
+        link.manualSearch = true
+        if let old = link.peripheral {
+            link.peripheral = nil
+            old.delegate = nil
+            if old.state != .disconnected { central.cancelPeripheralConnection(old) }
+        }
+        scan(link, central: central)
+        return true
     }
 
     private func scheduleReconnect() {
@@ -964,14 +1022,14 @@ private final class IOSVehicleKeyConnection: NSObject, @preconcurrency CBCentral
               advertisementData[CBAdvertisementDataIsConnectable] as? Bool != false else { return }
         let minor = (advertisementData[CBAdvertisementDataServiceUUIDsKey] as? [CBUUID] ?? [])
             .compactMap { VehicleKeyDiscovery.protocolMinor($0.uuidString) }.first
-        if peripheral.identifier == link.savedPeripheral {
+        if !link.manualSearch && peripheral.identifier == link.savedPeripheral {
             link.minor = minor ?? link.minor
             connect(peripheral, link: link)
             return
         }
-        guard let discovery = link.discovery else { return }
         let serviceData = advertisementData[CBAdvertisementDataServiceDataKey] as? [CBUUID: Data]
-        if discovery.matches(name: advertisementData[CBAdvertisementDataLocalNameKey] as? String,
+        if !link.manualSearch, let discovery = link.discovery,
+           discovery.matches(name: advertisementData[CBAdvertisementDataLocalNameKey] as? String,
                              manufacturer: advertisementData[CBAdvertisementDataManufacturerDataKey] as? Data,
                              service: serviceData?[Self.service]) {
             guard authorized(link.identity, restoring: link.background) else { checkAuthorization(); return }
@@ -985,64 +1043,110 @@ private final class IOSVehicleKeyConnection: NSObject, @preconcurrency CBCentral
         guard link.candidates[id] != nil || link.candidates.count < 20 else { return }
         let name = (advertisementData[CBAdvertisementDataLocalNameKey] as? String ?? peripheral.name ?? "")
             .trimmingCharacters(in: .whitespacesAndNewlines)
+        let first = link.candidates.isEmpty
         link.candidates[id] = Candidate(peripheral: peripheral, name: name.isEmpty ? "车辆蓝牙" : String(name.prefix(40)),
-                                        signal: rssi.intValue == 127 ? -128 : rssi.intValue, minor: minor)
+                                        signal: (-127...0).contains(rssi.intValue) ? rssi.intValue : -128, minor: minor)
+        if first {
+            // Allow nearby candidates to arrive without holding an already
+            // populated picker for the entire no-result timeout.
+            let remaining = max(0, link.scanDeadline - ProcessInfo.processInfo.systemUptime)
+            after(min(2, remaining), "未发现车辆蓝牙，请靠近车辆后重试。") { [weak self] in self?.showCandidates() }
+        }
     }
 
     private func showCandidates() {
         guard let link, link.phase == .scanning else { return }
         guard !link.candidates.isEmpty else { close("未发现车辆蓝牙，请靠近车辆后重试。"); return }
         central?.stopScan()
-        link.phase = .choosing
+        advance(link, to: .choosing)
         let candidates = link.candidates.values.sorted { $0.signal > $1.signal }
-            .map { ["id": $0.peripheral.identifier.uuidString, "name": $0.name] }
+            .map { item -> [String: Any] in
+                var data: [String: Any] = ["id": item.peripheral.identifier.uuidString, "name": item.name]
+                if item.signal > -128 { data["signal"] = item.signal }
+                if let minor = item.minor { data["minor"] = minor }
+                return data
+            }
         link.trace.note("等待选择设备，候选数", value: candidates.count)
         notify("keyCandidates", ["sessionId": link.id, "candidates": candidates])
         after(60, "选择车辆蓝牙超时，请重新扫描。")
     }
 
-    @discardableResult private func connect(_ peripheral: CBPeripheral, link: Link) -> Bool {
+    @discardableResult private func connect(_ peripheral: CBPeripheral, link: Link, retained: Bool = false) -> Bool {
         guard let central, central.state == .poweredOn else {
             close("手机蓝牙暂不可用。", retry: false)
             return false
         }
         central.stopScan()
         link.candidates.removeAll()
-        link.phase = .connecting
+        if link.phase != .connecting { advance(link, to: .connecting) }
         link.peripheral = peripheral
         peripheral.delegate = self
-        if peripheral.state == .connected {
+        switch link.transport.begin(peripheral.state, retained: retained) {
+        case .discover:
             link.trace.note("复用已连接的设备")
             discover(peripheral, link: link)
-            return true
+        case .wait:
+            link.trace.note("等待系统恢复连接")
+            watchConnection(link)
+        case .waitForDisconnect:
+            link.trace.note("等待上次连接释放")
+            watchConnection(link, draining: true)
+        case .request:
+            // A connection to iOS (e.g. from the official app) doesn't
+            // confer a local CoreBluetooth session on this central.
+            central.connect(peripheral)
+            link.trace.note("已向系统发起蓝牙连接")
+            watchConnection(link)
+        case .ignore, .ended:
+            return false
         }
-        central.connect(peripheral)
-        link.trace.note("已向系统发起蓝牙连接")
-        if !link.restoring || link.discovery != nil { after(15, "连接车辆蓝牙超时，请靠近车辆后重试。") }
         return true
     }
 
     func centralManager(_ central: CBCentralManager, didConnect peripheral: CBPeripheral) {
-        guard central === self.central, let link, link.peripheral === peripheral, link.phase == .connecting else { return }
+        guard central === self.central, let link, link.peripheral === peripheral, link.phase == .connecting,
+              link.transport.didConnect(peripheral.state) == .discover else { return }
+        guard authorized(link.identity, restoring: link.restoring) else { checkAuthorization(); return }
         link.trace.note("系统已确认蓝牙连接")
         discover(peripheral, link: link)
     }
 
     private func discover(_ peripheral: CBPeripheral, link: Link) {
-        link.phase = .discovering
+        advance(link, to: .discovering)
         link.trace.note("开始发现钥匙服务")
         peripheral.discoverServices([Self.service])
         after(10, "读取车端蓝牙服务超时。")
     }
 
-    func centralManager(_ central: CBCentralManager, didFailToConnect peripheral: CBPeripheral, error: Error?) {
-        if central === self.central, link?.peripheral === peripheral, link?.phase == .connecting {
-            close("无法连接车辆蓝牙。", error: error)
+    private func connectionEnded(_ peripheral: CBPeripheral, link: Link) -> Bool {
+        switch link.transport.didDisconnect(peripheral.state) {
+        case .ended: return true
+        case .request:
+            guard let central, central.state == .poweredOn, link.phase == .connecting,
+                  authorized(link.identity, restoring: link.restoring) else {
+                close("无法确认当前蓝牙钥匙状态。", retry: false)
+                return false
+            }
+            // Retain the original foreground deadline during this handoff.
+            if link.restoring && link.discovery == nil { cancelTimeout() }
+            central.connect(peripheral)
+            link.trace.note("已向系统发起蓝牙连接")
+        default: break
         }
+        return false
+    }
+
+    func centralManager(_ central: CBCentralManager, didFailToConnect peripheral: CBPeripheral, error: Error?) {
+        guard central === self.central, let link, link.peripheral === peripheral, link.phase == .connecting,
+              connectionEnded(peripheral, link: link) else { return }
+        if rescanAfterMiss(link, error: error) { return }
+        close("无法连接车辆蓝牙。", error: error)
     }
 
     func centralManager(_ central: CBCentralManager, didDisconnectPeripheral peripheral: CBPeripheral, error: Error?) {
-        guard central === self.central, link?.peripheral === peripheral else { return }
+        guard central === self.central, let link, link.peripheral === peripheral,
+              connectionEnded(peripheral, link: link) else { return }
+        if rescanAfterMiss(link, error: error) { return }
         close("车辆蓝牙已断开。", retry: false, error: error)
         restoreConnection()
     }
@@ -1064,6 +1168,7 @@ private final class IOSVehicleKeyConnection: NSObject, @preconcurrency CBCentral
             close("车辆未提供可用的蓝牙钥匙通道。", error: error); return
         }
         link.characteristic = channel
+        advance(link, to: .subscribing)
         link.trace.note("已发现数据通道，订阅回执")
         if channel.isNotifying {
             self.peripheral(peripheral, didUpdateNotificationStateFor: channel, error: nil)
@@ -1076,14 +1181,14 @@ private final class IOSVehicleKeyConnection: NSObject, @preconcurrency CBCentral
     func peripheral(_ peripheral: CBPeripheral, didUpdateNotificationStateFor characteristic: CBCharacteristic, error: Error?) {
         guard let link, link.peripheral === peripheral, link.characteristic === characteristic else { return }
         guard error == nil, characteristic.isNotifying else { close("车辆蓝牙回执通道已断开。", error: error); return }
-        guard link.phase == .discovering, let certificate = link.certificate else { return }
+        guard link.phase == .subscribing, let certificate = link.certificate else { return }
         link.certificate = nil
         link.trace.note("已订阅回执，准备认证")
         do {
             let frame = try link.crypto.authenticate(certificate, account: link.identity.account, device: link.identity.device,
                 modernCar: link.modernCar, mode: link.restoring && link.discovery == nil ? link.mode : nil,
                 zone: enrollment?.preferredZone ?? link.zone, seconds: seconds)
-            link.phase = .authenticating
+            advance(link, to: .authenticating)
             after(12, "车端未确认蓝牙钥匙认证。")
             beginWrite(frame, link: link)
         } catch { close("蓝牙钥匙证书无效。") }
@@ -1160,12 +1265,12 @@ private final class IOSVehicleKeyConnection: NSObject, @preconcurrency CBCentral
                 link.trace.note("已验证车辆认证回执")
                 link.authenticated = true
                 completeIfReady(link)
-            } else if link.phase == .configuring, VehicleKeyProtocol.acceptsConfiguration(reply) {
+            } else if link.phase == .configuring, link.configurationIssue == nil, VehicleKeyProtocol.acceptsConfiguration(reply) {
                 link.trace.note("车辆已确认解闭锁配置")
                 link.configurationConfirmed = true
                 completeIfReady(link)
             } else if link.phase == .configuring, reply.hasPrefix("2;3;") {
-                rejectConfiguration()
+                rejectConfiguration(link)
             }
         case .lockEvent(let action, let active):
             guard link.phase == .ready else { return }
@@ -1181,17 +1286,56 @@ private final class IOSVehicleKeyConnection: NSObject, @preconcurrency CBCentral
                 close("车辆拒绝了蓝牙指令。")
             } else if link.phase == .authenticating {
                 if link.restoring && link.discovery != nil { close("车辆未确认首次连接，请手动选择本车蓝牙。", retry: false) }
-                else if link.restoring { link.trace.note("车辆拒绝了蓝牙钥匙认证。"); _ = clearPassive() }
-                else { close("车辆拒绝了蓝牙钥匙认证。") }
+                else { close("车辆拒绝了蓝牙钥匙认证。", retry: false) }
             } else if link.phase == .configuring {
-                rejectConfiguration()
+                rejectConfiguration(link)
             }
         }
     }
 
-    private func rejectConfiguration() {
-        close("车辆拒绝了自动解闭锁设置。", retry: false)
-        if enrollment != nil { clearPassive() }
+    private func rejectConfiguration(_ link: Link) {
+        link.trace.note("车辆拒绝了自动解闭锁设置。")
+        link.configurationConfirmed = false
+        link.configurationIssue = "rejected"
+        completeIfReady(link)
+    }
+
+    // Binding is established only by a verified vehicle response. Persist it
+    // before the independent settings write so a missing ACK never destroys
+    // the local key or forces another cloud enrollment.
+    private func storeBinding(_ link: Link, confirmed: Bool) -> Bool {
+        guard self.link === link, link.authenticated, let current = enrollment,
+              current.identity == link.identity, current.approval == link.approval,
+              authorized(link.identity, restoring: link.restoring),
+              let peripheral = link.peripheral, peripheral.state == .connected else {
+            checkAuthorization()
+            if self.link === link { close("无法确认当前蓝牙钥匙状态。", retry: false) }
+            return false
+        }
+        // Do not rewrite an already confirmed, unchanged record twice per
+        // automatic reconnection. An actual failure still marks it pending.
+        if !confirmed, link.configurationIssue == nil, current.pending != true,
+           current.peripheral == peripheral.identifier, current.mode == link.mode,
+           current.confirmedZone == link.zone { return true }
+        let updated = current.authenticated(peripheral: peripheral.identifier, minor: link.minor,
+            mode: link.mode, zone: link.zone, confirmed: confirmed)
+        if updated == current { return true }
+        do { try updated.save(); enrollment = updated }
+        catch { close("无法安全保存后台蓝牙钥匙。", retry: false); return false }
+        return true
+    }
+
+    private func configurationTimeout(_ link: Link) {
+        guard self.link === link, link.phase == .configuring else { return }
+        if link.configurationIssue == nil {
+            link.trace.note("车辆未确认自动解闭锁设置，请靠近车辆重试。")
+            link.configurationIssue = "timeout"
+        }
+        if link.outgoing != nil {
+            // Do not expose a writable session with an outstanding ATT write.
+            guard storeBinding(link, confirmed: false) else { return }
+            close("钥匙已认证，设置写入未完成，请重新连接。", retry: false)
+        } else { completeIfReady(link) }
     }
 
     private func completeIfReady(_ link: Link) {
@@ -1199,25 +1343,26 @@ private final class IOSVehicleKeyConnection: NSObject, @preconcurrency CBCentral
         if link.phase == .authenticating, link.authenticated {
             do {
                 link.zone = enrollment?.preferredZone ?? link.zone
+                guard storeBinding(link, confirmed: false) else { return }
                 let config = try link.crypto.configuration(link.mode, modernCar: link.modernCar, minor: link.minor,
                     zone: link.zone, seconds: seconds)
-                link.phase = .configuring
+                advance(link, to: .configuring)
                 link.trace.note("准备发送配置，协议次版本", value: link.minor)
-                after(8, "车辆未确认自动解闭锁设置，请靠近车辆重试。")
+                after(8, "车辆未确认自动解闭锁设置，请靠近车辆重试。") { [weak self, weak link] in
+                    if let link { self?.configurationTimeout(link) }
+                }
                 beginWrite(config, link: link)
             } catch { close("无法加密自动解闭锁设置。") }
-        } else if link.phase == .configuring, link.configurationConfirmed, let peripheral = link.peripheral {
-            guard authorized(link.identity, restoring: link.restoring) else { checkAuthorization(); return }
-            if !link.restoring || enrollment?.pending == true || link.zone != enrollment?.confirmedZone {
-                let confirmed = VehicleKeyEnrollment(identity: link.identity, material: link.material, modernCar: link.modernCar,
-                    peripheral: peripheral.identifier, minor: link.minor, mode: link.mode, pending: false,
-                    zone: enrollment?.preferredZone ?? link.zone, appliedZone: link.zone, approval: link.approval)
-                do { try confirmed.save(); enrollment = confirmed }
-                catch { close("无法安全保存后台蓝牙钥匙。"); return }
-            }
+        } else if link.phase == .configuring, link.configurationConfirmed || link.configurationIssue != nil {
+            let confirmed = link.configurationConfirmed && link.configurationIssue == nil
+            guard storeBinding(link, confirmed: confirmed) else { return }
             cancelTimeout()
             link.phase = .ready
-            link.trace.note("蓝牙钥匙已就绪")
+            if confirmed { link.trace.note("蓝牙钥匙已就绪") }
+            else {
+                link.trace.note("钥匙已认证，自动解闭锁设置待确认")
+                if !foreground { close("请在前台重新确认自动解闭锁设置。", retry: false); return }
+            }
             link.connecting?.resolve(link.status)
             link.connecting = nil
             notify("sessionChanged", [:])
@@ -1246,7 +1391,7 @@ private final class IOSVehicleKeyConnection: NSObject, @preconcurrency CBCentral
         DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
     }
 
-    private func close(_ message: StaticString, retry: Bool = true, error: Error? = nil) {
+    private func close(_ message: StaticString, retry: Bool = true, error: Error? = nil, keeping: CBPeripheral? = nil) {
         guard let link else { return }
         link.trace.note(message, error: error)
         self.link = nil
@@ -1255,13 +1400,12 @@ private final class IOSVehicleKeyConnection: NSObject, @preconcurrency CBCentral
             central.stopScan()
             if let peripheral = link.peripheral {
                 peripheral.delegate = nil
-                central.cancelPeripheralConnection(peripheral)
+                if peripheral !== keeping { central.cancelPeripheralConnection(peripheral) }
             }
         }
         link.connecting?.reject(String(describing: message))
         link.pending?.call.reject("蓝牙指令结果未确认，请先核对车辆锁状态。")
-        if !link.restoring && link.phase == .configuring && enrollment != nil && enrollment?.pending != true && enrollment?.paused != true { _ = clearPassive() }
-        else if retry { scheduleReconnect() }
+        if retry { scheduleReconnect() }
         notify("sessionChanged", [:])
     }
 }

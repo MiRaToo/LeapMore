@@ -3,7 +3,7 @@ import { pathToFileURL } from 'node:url';
 import { pairNativeRecords, verifyNativeRecords, shows } from './backend-integration.mjs';
 import { browser, wait } from './cdp.mjs';
 
-function installFixture(records) {
+export function installFixture(records) {
   const vehicle = { id: 'car', vin: records?.vin ?? 'TEST0000000000000', model: 'C10', carType: 'C10', boundOwner: true };
   const expiresAt = Date.now() + 86400000;
   const credentials = { account: { userId: 'owner', token: 'fixture', expiresAt }, deviceId: 'fixture', vehicles: [vehicle],

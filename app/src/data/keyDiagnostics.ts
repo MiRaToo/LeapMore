@@ -13,6 +13,8 @@ const androidSteps = {
 // The iOS bridge stores StaticString labels. Reject any text outside its vocabulary
 // even if older persisted preferences contain unexpected data.
 const iosSteps = new Set([
+  '尝试连接已记住的设备', '原设备未连接，重新扫描', '等待上次连接释放', '无法确认当前蓝牙钥匙状态。',
+  '钥匙已认证，自动解闭锁设置待确认', '钥匙已认证，设置写入未完成，请重新连接。', '请在前台重新确认自动解闭锁设置。',
   '开始连接蓝牙钥匙', '请保持 App 在前台完成车端设置。', '本机蓝牙钥匙已暂停。',
   '蓝牙钥匙授权已失效。', '本机蓝牙钥匙已停用。', '蓝牙钥匙已更新。',
   '蓝牙连接已切换。', '等待蓝牙权限超时。', '选择无效或应用不在前台',
@@ -63,7 +65,8 @@ const phases = {
   cloud: '核实零跑授权', ticket: '申请本机钥匙', binding: '核对本机与配对车辆',
   approval: '请求后端授权', delivery: '接收授权并保存至本机', save: '保存本机钥匙',
   pending: '已保存，等待连接车辆确认', link: '开始本机蓝牙连接', confirm: '核验车端确认结果',
-  ready: '已完成连接和设置确认', cancel: '已取消或切换车辆', timeout: '等待超时', failed: '未完成',
+  ready: '已完成连接和设置确认', settingsPending: '钥匙已认证，自动解闭锁设置待确认',
+  cancel: '已取消或切换车辆', timeout: '等待超时', failed: '未完成',
 };
 const errors = {
   upstream_auth: '后端登录失效', studio_auth: '魔搭访问受限', unauthorized: '配对失效',
@@ -93,7 +96,7 @@ export function startKeyTrace(account: string, vin: string, purpose: Operation) 
     const label = phase === 'failed' && typeof code === 'string' && Object.prototype.hasOwnProperty.call(errors, code)
       ? errors[code as keyof typeof errors] : phases[phase];
     run.events.push({ ms: Math.max(0, Math.round(performance.now() - start)), label });
-    done = ['ready', 'pending', 'failed', 'cancel', 'timeout', 'permission'].includes(phase);
+    done = ['ready', 'pending', 'settingsPending', 'failed', 'cancel', 'timeout', 'permission'].includes(phase);
   }
   note('start');
   return note;
