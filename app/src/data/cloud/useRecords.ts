@@ -1,6 +1,6 @@
 import { noteRecording, recordingScope, recordingJournalScope } from '../recordingDiagnostics';
 import { hasBackgroundRecorder, recorder } from '../../platform/recorder';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { queryOptions, useQuery, useQueryClient } from '@tanstack/react-query';
 import { readDataset, updateDataset } from '../localDatabase';
 import { CloudFrameStore } from './frameStore';
@@ -29,23 +29,32 @@ export function useCloudRecords(key: string, vehicle: string, client: Pick<LiveV
   const [saved, setSaved] = useState<{ key: string; frames: Frame[] }>();
   const [issue, setIssue] = useState('');
   const writing = useRef(Promise.resolve());
-  const blocked = useRef(false);
+  const blocked = useMemo(() => ({ current: false }), [frameKey]);
   const parking = useMemo(() => new RepeatedReportParking(), [frameKey, recording]);
 
-  const scope = useRef(frameKey);
-  scope.current = frameKey;
-  const includeLocation = useRef(location);
-  includeLocation.current = location;
+  // Tie each callback to one committed grant. A later visit to the same
+  // vehicle must never revive a queued callback from an earlier account.
+  const owner = useMemo<{ signal?: AbortSignal }>(() => ({}), [frameKey, vehicle, vin, location]);
+  useLayoutEffect(() => {
+    const controller = new AbortController();
+    owner.signal = controller.signal;
+    return () => controller.abort();
+  }, [owner]);
+
   const importFrames = useCallback((batch: Frame[]) => {
+    const signal = owner.signal;
     const commit = writing.current.catch(() => {}).then(async () => {
-      if (blocked.current || scope.current !== frameKey) throw new Error('记录范围已变更');
-      if (!includeLocation.current) batch = batch.map(frameWithoutLocation);
-      const frames = await frameStore.append(batch);
-      if (!blocked.current && scope.current === frameKey) setSaved({ key: frameKey, frames });
+      if (!readable || !signal || blocked.current) throw new Error('记录范围已变更');
+      signal.throwIfAborted();
+      const frames = await frameStore.append(location ? batch : batch.map(frameWithoutLocation), signal);
+      // The journal can retry an interrupted import, even if cancellation
+      // arrived after commit but before we could acknowledge its cursor.
+      signal.throwIfAborted();
+      if (!blocked.current) setSaved({ key: frameKey, frames });
     });
     writing.current = commit;
     return commit;
-  }, [frameKey, frameStore]);
+  }, [owner, readable, location, frameKey, frameStore]);
 
   const queue = useMemo(() => {
     const android = hasBackgroundRecorder() && !!key;
@@ -142,6 +151,9 @@ export function useCloudRecords(key: string, vehicle: string, client: Pick<LiveV
 
   const chargeQuery = useMemo(() => queryOptions({ queryKey: ['cloud', 'charges', key, location], staleTime: chargeCacheTime, retry: false,
     queryFn: async ({ signal }) => {
+      const access = owner.signal;
+      if (!access || !readable) throw new Error('记录范围已变更');
+      access.throwIfAborted();
       const at = Date.now(), from = dayStart(at) - 89 * 86_400_000;
       const rows = await client!.getCharges(vehicle, signal, location).catch(error => {
         if (!signal.aborted && hasBackgroundRecorder()) noteRecording(key, ['officialFailed'], { error });
@@ -149,11 +161,14 @@ export function useCloudRecords(key: string, vehicle: string, client: Pick<LiveV
       });
       signal.throwIfAborted();
       if (hasBackgroundRecorder()) noteRecording(key, ['officialRead']);
+      access.throwIfAborted();
       const result = await updateDataset<ChargeCache>(chargeKey, prior => ({ at, rows: [...new Map([
         ...(prior?.rows ?? []).filter(row => row.startedAt < from), ...rows,
-      ].map(row => [row.id, row])).values()] })).catch(() => ({ rows }));
+      ].map(row => [row.id, row])).values()] }), access).catch(() => ({ rows }));
+      access.throwIfAborted();
+      signal.throwIfAborted();
       return result.rows;
-    } }), [client, vehicle, key, location, chargeKey]);
+    } }), [client, vehicle, key, location, chargeKey, owner, readable]);
   const charges = useQuery({ ...chargeQuery, enabled: recording, refetchInterval: chargeCacheTime });
   const loadCharges = useCallback(async () => {
     if (readable && client) await queries.fetchQuery(chargeQuery);
@@ -231,14 +246,18 @@ export function useCloudRecords(key: string, vehicle: string, client: Pick<LiveV
     }
   }, [recording, key, state?.charging, refetch]);
   async function clear() {
+    const access = owner.signal;
+    if (!access || access.aborted) return;
     blocked.current = true;
     await queue.reset();
     await writing.current.catch(() => {});
     try {
       if (key && hasBackgroundRecorder()) await recorder.clearScope({ scope: recordingJournalScope(key, vin) });
       if (key) await frameStore.clear([chargeKey, 'cloud-energy:' + key]);
-      if (scope.current === frameKey) setSaved({ key: frameKey, frames: empty });
-    } finally { if (scope.current === frameKey) blocked.current = false; }
+      // The same dataset may now be viewed under a different location grant.
+      // Mirror its committed clear without touching another vehicle's snapshot.
+      setSaved(prior => prior?.key === frameKey ? { key: frameKey, frames: empty } : prior);
+    } finally { blocked.current = false; }
   }
   return { trips: completedTrips, charges: rows, frames, activeTrip, activeCharge, endTrip, loading: readable && (cachedCharges.isLoading || charges.isFetching),
     awaitingOfficialCharges: readable && !!client && charges.isPending && !charges.isPaused,

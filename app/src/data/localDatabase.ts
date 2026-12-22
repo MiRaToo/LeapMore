@@ -80,7 +80,7 @@ export async function consumeDataset(source: string, keys: string[],
   } catch (error) { throw reason ?? error; }
 }
 
-export async function updateDataset<T>(key: string, update: (value: T | undefined) => T): Promise<T> {
+export async function updateDataset<T>(key: string, update: (value: T | undefined) => T, signal?: AbortSignal): Promise<T> {
   let value: T;
   await mutate(store => {
     const request = store.get(key);
@@ -88,7 +88,7 @@ export async function updateDataset<T>(key: string, update: (value: T | undefine
       value = update(request.result as T | undefined);
       store.put(value, key);
     };
-  });
+  }, signal);
   return value!;
 }
 
