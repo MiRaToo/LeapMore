@@ -9,9 +9,9 @@
   <meta name="description" content="零基础也能跟着做。复制魔搭创空间、接入已有 Home Assistant 或部署 Docker，用短信登录零跑子账号，配对 LeapMore 并核对行程和充电记录。">
   <link rel="canonical" href="https://leapmore.mirato66.cloud/deploy/">
   <link rel="icon" type="image/png" href="../assets/app-icon.png">
-  <link rel="stylesheet" href="../style.css?v=020guide1">
-  <link rel="stylesheet" href="./guide.css?v=1">
-  <script src="./guide.js?v=1" defer></script>
+  <link rel="stylesheet" href="../style.css?v=5ea189cf30a1">
+  <link rel="stylesheet" href="./guide.css?v=c30d9d6c841e">
+  <script src="./guide.js?v=e6ce63b13ace" defer></script>
 </head>
 <body class="guide">
   <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
@@ -138,7 +138,7 @@
                 <li>进入<strong>自己的空间 → 内容</strong>。在「管理员密文」里粘贴之前保存的管理员密文值，点「进入管理台」。</li>
                 <li>显示「模拟环境」和示例车就说明服务已启动。此时没有短信登录框，模拟车也不会变成你的车。</li>
               </ol>
-              <figure><img width="940" height="562" src="./unlock.png" alt="管理台解锁界面，管理员密文输入框位于进入管理台按钮上方"><figcaption>管理台示例 · 粘贴管理员密文的值</figcaption></figure>
+              <figure><img width="940" height="562" src="./unlock.png?v=5e45373b9d0e" alt="管理台解锁界面，管理员密文输入框位于进入管理台按钮上方"><figcaption>管理台示例 · 粘贴管理员密文的值</figcaption></figure>
             </div>
             <details><summary>仍然只看到「生成两份密文」？</summary><p>先核对空间所有者。如果是自己的副本，到「空间管理 → 部署设置」补齐两条运行时密文变量，保存后重新部署。已有档案要沿用原数据密钥。</p></details>
             <p class="tip">接入真车前请确认空间非公开、车主已授权，且你愿意让该平台托管车辆会话、位置和记录。免费空间可能休眠，停机期间可能漏记。</p>
@@ -181,8 +181,8 @@
                 <p data-use="full">新配对从「其他方式」里的大按钮进入。下方「连接 Home Assistant」是原来的 HA 入口。</p>
                 <p data-use="records">点带有「保留手机登录」说明的那一行。下方「HA 同步」是原来的同步入口。</p>
               </div>
-              <figure data-use="full"><img loading="lazy" src="./phone-entry.png" width="688" height="364" alt="登录页的其他方式区域，第一行蓝色文字按钮为连接个人后端"><figcaption>登录页 · 点「连接个人后端」</figcaption></figure>
-              <figure data-use="records"><img loading="lazy" src="./phone-records.png" width="724" height="664" alt="记录方式下的仅同步记录入口，位于 HA 同步上方"><figcaption>记录与数据源 · 点「仅同步记录」</figcaption></figure>
+              <figure data-use="full"><img loading="lazy" src="./phone-entry.png?v=8297ca46a480" width="688" height="364" alt="登录页的其他方式区域，第一行蓝色文字按钮为连接个人后端"><figcaption>登录页 · 点「连接个人后端」</figcaption></figure>
+              <figure data-use="records"><img loading="lazy" src="./phone-records.png?v=5d853a63341a" width="724" height="664" alt="记录方式下的仅同步记录入口，位于 HA 同步上方"><figcaption>记录与数据源 · 点「仅同步记录」</figcaption></figure>
             </div>
             <ol>
               <li data-via="https">选<strong>「Home Assistant → HTTPS」</strong>，点「授权 Home Assistant」。用能在手机浏览器正常打开的 HTTPS 地址，在自己的 HA 页面完成管理员授权，再返回 LeapMore。</li>
@@ -272,7 +272,7 @@ docker compose ps</code><button type="button" data-copy>复制命令</button></d
                 <li>用浏览器打开自己的服务地址。在「管理员密文」填 <code>LEAPMORE_ADMIN_TOKEN</code> 等号右侧的值，点「进入管理台」。</li>
                 <li>看到「模拟环境」就说明服务在运行。确认只有自己和可信设备能访问它，再接入真实车辆。</li>
               </ol>
-              <figure><img width="940" height="562" src="./unlock.png" alt="管理员密文输入框及进入管理台按钮"><figcaption>管理台示例 · 密文来自 .env</figcaption></figure>
+              <figure><img width="940" height="562" src="./unlock.png?v=5e45373b9d0e" alt="管理员密文输入框及进入管理台按钮"><figcaption>管理台示例 · 密文来自 .env</figcaption></figure>
             </div>
             <p>在 <code>.env</code> 里把 <code>LEAPMORE_SIMULATE=1</code> 改为 <strong><code>LEAPMORE_SIMULATE=0</code></strong>，其他密钥保持不变。保存文件，在原目录执行以下命令。</p>
             <div class="commands"><code>docker compose up -d</code><button type="button" data-copy>复制命令</button></div>
@@ -288,7 +288,7 @@ docker compose ps</code><button type="button" data-copy>复制命令</button></d
                 <p>在「在后端登录零跑子账号」输入子账号手机号，点<strong>「发送验证码」</strong>。把收到的短信验证码填回同一个网页，点<strong>「完成登录」</strong>。</p>
                 <p>如果已经能看到自己的车，直接核对车辆尾号。</p>
               </div>
-              <figure><img width="940" height="618" src="./sms.png" alt="同一个网页里，上方输入手机号并发送验证码，下方填短信验证码并完成登录"><figcaption>管理台示例 · 短信码只填在这里</figcaption></figure>
+              <figure><img width="940" height="618" src="./sms.png?v=17b9ab96bde4" alt="同一个网页里，上方输入手机号并发送验证码，下方填短信验证码并完成登录"><figcaption>管理台示例 · 短信码只填在这里</figcaption></figure>
             </div>
             <div class="illustrated">
               <div>
@@ -296,7 +296,7 @@ docker compose ps</code><button type="button" data-copy>复制命令</button></d
                 <p>找到「后台记录」，勾选<strong>「后台采集车况并保存记录」</strong>，点<strong>「保存」</strong>。多辆车要分别保存。</p>
                 <p>电池容量不确定时保留默认值。它影响后端后续能耗估算，不会改写历史或手机上的设置。</p>
               </div>
-              <figure><img width="940" height="902" src="./collect.png" alt="示例车辆的后台记录选项已勾选，右下角有保存按钮"><figcaption>保存前示例 · 电池容量以自己的车为准</figcaption></figure>
+              <figure><img width="940" height="902" src="./collect.png?v=ffc0a758230b" alt="示例车辆的后台记录选项已勾选，右下角有保存按钮"><figcaption>保存前示例 · 电池容量以自己的车为准</figcaption></figure>
             </div>
             <p class="checkpoint">车辆尾号一致。保存后可先显示「等待采集」，收到车况后会显示「采集中」或「行程中」。</p>
             <details><summary>收不到短信，或没有看到车辆？</summary><p>没有手机号输入框时，先检查模拟模式是否已关闭、服务是否已重新部署。收不到短信时，核对手机号和短信拦截设置，避免连续发送。登录后没车，先确认已接受车辆共享，再点「更新车辆」。提示「未授予里程权限」时，先由车主补充授权。</p></details>
@@ -325,8 +325,8 @@ docker compose ps</code><button type="button" data-copy>复制命令</button></d
                 <p data-use="full">新配对从「其他方式」里的大按钮进入。下方「连接 Home Assistant」是原来的 HA 入口。</p>
                 <p data-use="records">点带有「保留手机登录」说明的那一行。下方「HA 同步」是原来的同步入口。</p>
               </div>
-              <figure data-use="full"><img loading="lazy" src="./phone-entry.png" width="688" height="364" alt="登录页的其他方式区域，第一行蓝色文字按钮为连接个人后端"><figcaption>登录页 · 点「连接个人后端」</figcaption></figure>
-              <figure data-use="records"><img loading="lazy" src="./phone-records.png" width="724" height="664" alt="记录方式下的仅同步记录入口，位于 HA 同步上方"><figcaption>记录与数据源 · 点「仅同步记录」</figcaption></figure>
+              <figure data-use="full"><img loading="lazy" src="./phone-entry.png?v=8297ca46a480" width="688" height="364" alt="登录页的其他方式区域，第一行蓝色文字按钮为连接个人后端"><figcaption>登录页 · 点「连接个人后端」</figcaption></figure>
+              <figure data-use="records"><img loading="lazy" src="./phone-records.png?v=5d853a63341a" width="724" height="664" alt="记录方式下的仅同步记录入口，位于 HA 同步上方"><figcaption>记录与数据源 · 点「仅同步记录」</figcaption></figure>
             </div>
             <h3>在管理台生成配对码</h3>
             <p>为了方便复制，可以在自己手机的浏览器里打开管理台，然后切回 App 粘贴。</p>
@@ -368,13 +368,13 @@ docker compose ps</code><button type="button" data-copy>复制命令</button></d
                 </div>
               </div>
               <div class="form-preview">
-                <figure data-for="modelscope" data-use="full"><img src="./studio-form.png" width="724" height="862" alt="魔搭配对表单，上方粘贴配对链接，中间填魔搭访问令牌，下方核对配对码" loading="lazy"><figcaption>魔搭 · 完整连接</figcaption></figure>
-                <figure data-for="modelscope" data-use="records"><img src="./studio-records.png" width="724" height="972" alt="魔搭的仅同步记录表单，下方可核对示例车尾号和配对并同步记录按钮" loading="lazy"><figcaption>魔搭 · 仅同步记录</figcaption></figure>
-                <figure data-for="docker" data-use="full"><img src="./docker-form.png" width="724" height="562" alt="Docker 的服务器地址和一次性配对码输入框，下方为验证并查看车辆按钮" loading="lazy"><figcaption>Docker · 完整连接</figcaption></figure>
-                <figure data-for="docker" data-use="records"><img src="./docker-records.png" width="724" height="674" alt="Docker 的服务器地址和一次性配对码输入框，下方仅配对并同步记录" loading="lazy"><figcaption>Docker · 仅同步记录</figcaption></figure>
-                <figure data-via="https"><img src="./ha-https.png" width="724" height="456" alt="后端类型选 Home Assistant，再选 HTTPS" loading="lazy"><figcaption>HA · 先选 HTTPS，再完成管理员授权</figcaption></figure>
-                <figure data-via="lan" data-use="full"><img src="./ha-http.png" width="724" height="562" alt="局域网 HTTP 模式，HA 局域网地址下方为长码输入框" loading="lazy"><figcaption>HA · 局域网 HTTP 完整连接</figcaption></figure>
-                <figure data-via="lan" data-use="records"><img src="./ha-records.png" width="724" height="672" alt="局域网 HTTP 的记录专用长码输入框，按钮为配对并同步记录" loading="lazy"><figcaption>HA · 局域网 HTTP 仅同步记录</figcaption></figure>
+                <figure data-for="modelscope" data-use="full"><img src="./studio-form.png?v=46b7e3d99f5b" width="724" height="862" alt="魔搭配对表单，上方粘贴配对链接，中间填魔搭访问令牌，下方核对配对码" loading="lazy"><figcaption>魔搭 · 完整连接</figcaption></figure>
+                <figure data-for="modelscope" data-use="records"><img src="./studio-records.png?v=45b7eeb7d64b" width="724" height="972" alt="魔搭的仅同步记录表单，下方可核对示例车尾号和配对并同步记录按钮" loading="lazy"><figcaption>魔搭 · 仅同步记录</figcaption></figure>
+                <figure data-for="docker" data-use="full"><img src="./docker-form.png?v=4a23ea8a22c3" width="724" height="562" alt="Docker 的服务器地址和一次性配对码输入框，下方为验证并查看车辆按钮" loading="lazy"><figcaption>Docker · 完整连接</figcaption></figure>
+                <figure data-for="docker" data-use="records"><img src="./docker-records.png?v=2b1ca631aa81" width="724" height="674" alt="Docker 的服务器地址和一次性配对码输入框，下方仅配对并同步记录" loading="lazy"><figcaption>Docker · 仅同步记录</figcaption></figure>
+                <figure data-via="https"><img src="./ha-https.png?v=93a5ad1a84ae" width="724" height="456" alt="后端类型选 Home Assistant，再选 HTTPS" loading="lazy"><figcaption>HA · 先选 HTTPS，再完成管理员授权</figcaption></figure>
+                <figure data-via="lan" data-use="full"><img src="./ha-http.png?v=367282b4a806" width="724" height="562" alt="局域网 HTTP 模式，HA 局域网地址下方为长码输入框" loading="lazy"><figcaption>HA · 局域网 HTTP 完整连接</figcaption></figure>
+                <figure data-via="lan" data-use="records"><img src="./ha-records.png?v=97333369c1cc" width="724" height="672" alt="局域网 HTTP 的记录专用长码输入框，按钮为配对并同步记录" loading="lazy"><figcaption>HA · 局域网 HTTP 仅同步记录</figcaption></figure>
               </div>
             </div>
             <p data-use="full" class="tip">从手机直连切换时，「确认连接」会退出本机零跑登录、停止直连采集并暂停直连蓝牙钥匙。若要保留直连和原有控车方式，先返回，改选「仅同步记录」。</p>
