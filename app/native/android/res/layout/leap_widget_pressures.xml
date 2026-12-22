@@ -1,0 +1,13 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1.9"
+    android:orientation="vertical" android:gravity="end">
+    <TextView android:id="@+id/widget_label" style="@style/LeapWidgetLabel"
+        android:layout_width="match_parent" android:gravity="end" android:textSize="10sp"
+        android:autoSizeTextType="uniform" android:autoSizeMinTextSize="8sp" android:autoSizeMaxTextSize="10sp" android:autoSizeStepGranularity="1sp" />
+    <TextView android:id="@+id/widget_front_tires" style="@style/LeapWidgetLabel"
+        android:layout_width="match_parent" android:gravity="end" android:layout_marginTop="2dp" android:textSize="10sp"
+        android:autoSizeTextType="uniform" android:autoSizeMinTextSize="8sp" android:autoSizeMaxTextSize="11sp" android:autoSizeStepGranularity="1sp" />
+    <TextView android:id="@+id/widget_rear_tires" style="@style/LeapWidgetLabel"
+        android:layout_width="match_parent" android:gravity="end" android:textSize="10sp"
+        android:autoSizeTextType="uniform" android:autoSizeMinTextSize="8sp" android:autoSizeMaxTextSize="11sp" android:autoSizeStepGranularity="1sp" />
+</LinearLayout>

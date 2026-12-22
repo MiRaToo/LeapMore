@@ -1,4 +1,4 @@
-import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { widgetVectorSvg } from './widget-vector.mjs';
 
@@ -12,6 +12,20 @@ const info = { author: 'xcode', version: 1 };
 const themes = JSON.parse(readFileSync('src/data/widgetPalette.json', 'utf8'));
 const colors = Object.entries(themes).flatMap(([theme, roles]) => Object.entries(roles).map(([role, value]) =>
   ({ name: 'widget_' + role + '_' + theme, value })));
+// Never pick up a local vehicle render from a previous review build.
+const localCars = process.env.LEAPMORE_LOCAL_CAR_ASSETS === '1';
+const androidArt = 'android/app/src/main/res/drawable-nodpi';
+if (platform === 'android') mkdirSync(androidArt, { recursive: true });
+else mkdirSync(destination, { recursive: true });
+for (const [model, file] of [['c10', 'c10-widget'], ['b10', 'b10']]) {
+  const name = 'widget_vehicle_' + model;
+  const source = 'public/assets/' + file + '.png';
+  const target = ios ? iosImage(name, '.png') : platform === 'android' ?
+    join(androidArt, 'leap_' + name + '.png') : join(destination, name + '.png');
+  // The native layouts reference both resource names even in builds with no local cars.
+  copyFileSync(localCars && existsSync(source) ? source : '../icons/brand/leaplink-icon-simple.png', target);
+}
+
 // Generate the same location illustration for both native widgets. GPS and addresses stay in the app.
 if (ios || platform === 'android') {
   const roads = JSON.parse(readFileSync('src/data/roadIllustration.json', 'utf8'));
@@ -43,7 +57,6 @@ if (platform === 'android') {
     colors.map(({ name, value }) => `  <color name="${name}">${value}</color>`).join('\n') + '\n</resources>\n');
   process.exit(0);
 }
-mkdirSync(destination, { recursive: true });
 if (ios) {
   writeFileSync(join(destination, 'Contents.json'), JSON.stringify({ info }));
   for (const { name, value } of colors) {

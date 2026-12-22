@@ -15,6 +15,9 @@ if (localDemo) {
     const source = resolve(root, 'prototype/assets', name);
     if (existsSync(source)) copyFileSync(source, resolve(app, 'public/assets', name));
   }
+  const widget = resolve(root, 'prototype/assets/c10-widget.png');
+  const car = existsSync(widget) ? widget : resolve(root, 'prototype/assets/c10.png');
+  if (existsSync(car)) copyFileSync(car, resolve(app, 'public/assets/c10-widget.png'));
   const studio = resolve(app, 'public/car3d-demo');
   const model = resolve(root, 'prototype/car3d');
   if (existsSync(model)) {

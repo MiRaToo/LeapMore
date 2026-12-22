@@ -4,7 +4,7 @@ import { focusManager, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Capacitor } from '@capacitor/core';
 import widgetPalette from '../../data/widgetPalette.json';
 import { useMatch, useNavigate, useSearchParams } from 'react-router-dom';
-import { Row, Section, Seg, Sheet, Switch, stamp, value } from '../../ui/components';
+import { Row, Section, Seg, Sheet, Switch, asset, clock, hasLocalCarAssets, stamp, value } from '../../ui/components';
 import { Icon } from '../../ui/Icon';
 import { useModelContext } from '../context';
 import { ControlNotice } from './commands';
@@ -23,8 +23,20 @@ import { AmapView, homeMapAnchor } from './AmapView';
 import { mapPoint } from './mapPoint';
 import { widgetMapSnapshot } from './widgetMap';
 import { useAmapKey } from './AmapKey';
+import { isPressureReading, tireSummary } from '../../data/tirePressure';
+import { isReviewC10 } from '../appearance/c10Review';
+import { pressureBar } from './homeSummary';
 
 type WidgetSize = 'small' | 'medium' | 'large';
+function widgetVehicleArt(model: ReturnType<typeof useModelContext>) {
+  if (!hasLocalCarAssets || model.expired || !model.vehicle) return;
+  if (model.simulated) {
+    if (model.vehicle.model === 'B10') return 'b10' as const;
+    if (model.vehicle.model === 'C10') return 'c10' as const;
+  }
+  if (model.mode === 'backend' && isReviewC10(__LEAPMORE_C10_REVIEW__, model.backendInfo, model.vehicle)) return 'c10' as const;
+}
+
 function useWidgetData() {
   const model = useModelContext();
   const commands = useVehicleControls();
@@ -40,7 +52,18 @@ function useWidgetData() {
   ] as const;
   const rangeLabel = current.rangeLabel === '续航' ? '剩余续航' : current.rangeLabel;
   const power = current.charging === 'charging' && current.power !== null ? value(current.power, 1) + ' kW' : '';
-  return { model, current, commands, controls, range, state, rangeLabel, power };
+  const pressures = tireSummary(current.tires, model.tireRange);
+  const details = {
+    vehicleArt: widgetVehicleArt(model),
+    reportTime: model.simulated ? model.debug.updated ? clock(model.debug.updated) : '20:35' :
+      current.reportedAt ? stamp(current.reportedAt) : undefined,
+    tireBars: pressures.lowest === null ? undefined : Array.from({ length: 4 }, (_, index) => {
+      const reading = current.tires[index];
+      return pressureBar(isPressureReading(reading) ? reading : null);
+    }),
+    tireAlert: pressures.alert || undefined,
+  };
+  return { model, current, commands, controls, range, state, rangeLabel, power, details };
 }
 const widgetVehicle = (model: ReturnType<typeof useModelContext>) => model.live ? model.cloudKey : model.mode + ':' + model.vehicleId;
 const widgetDirectScope = (model: ReturnType<typeof useModelContext>) =>
@@ -51,7 +74,7 @@ function useSurfacePin(surface: ControlSurface, scope: string) {
 }
 
 export function PublishWidget() {
-  const { current, range, state, model, commands, controls, rangeLabel, power } = useWidgetData();
+  const { current, range, state, model, commands, controls, rangeLabel, power, details } = useWidgetData();
   const pin = useSurfacePin('widget', widgetDirectScope(model));
   const direct = !!model.vehicle?.vin && !!widgetDirectScope(model) && pin.data === true;
   const location = current.location;
@@ -73,6 +96,7 @@ export function PublishWidget() {
   const summary = model.vehicle && !model.expired ? {
     vehicle: widgetVehicle(model),
     vehicleName: model.name.trim() || '我的车辆',
+    ...details,
     // An unchanged report must not refresh the direct-control time limit.
     ...(Capacitor.getPlatform() === 'ios' && current.reportedAt && {
       reportPeriod: Math.floor(current.reportedAt / 300_000),
@@ -351,7 +375,7 @@ export function WidgetPreview() {
   const [width, setWidth] = useState<4 | 5>(4);
   const [params] = useSearchParams();
   const guide = useMatch('/widgets/guide');
-  const { current, range, state, model, commands, controls, rangeLabel, power } = useWidgetData();
+  const { current, range, state, model, commands, controls, rangeLabel, power, details } = useWidgetData();
   const colors = Object.fromEntries(Object.entries(widgetPalette[model.colorScheme]).map(([role, color]) => ['--widget-' + role, color]));
   const fromMine = params.get('from') === 'mine';
   const scope = widgetDirectScope(model);
@@ -360,7 +384,10 @@ export function WidgetPreview() {
       <li key={title}><span>{index + 1}</span><div><b>{title}</b><p>{text}</p></div></li>)}</ol>
   </SettingsPage>;
   const columns = phone === 'android' ? width : 4;
+  const small = size === 'small';
   const large = size === 'large';
+  const showMap = large && model.canSee('location');
+  const { vehicleArt, reportTime, tireBars, tireAlert } = details;
   const soc = value(current.soc) + (current.soc === null ? '' : '%');
   const fuel = value(current.fuel) + (current.fuel === null ? '' : '%');
   const available = !model.expired && model.scenario !== 'offline' && model.scenario !== 'stale';
@@ -371,12 +398,16 @@ export function WidgetPreview() {
         <header className="widget-head">
           <div className="widget-vehicle"><b>{model.name}</b></div>
           <div className="widget-state" data-stale={!available || undefined}>
-            {commands.sentryActive && <SentryIndicator />}<span>{state}</span>
+            {commands.sentryActive && <SentryIndicator />}<span className="widget-condition">{state}</span>
+            {!small && reportTime && <time aria-label={'车况上报时间 ' + reportTime}>{reportTime}</time>}
           </div>
         </header>
         <div className="widget-main">
           <div className="widget-range">
-            <div className="widget-stat"><span>{rangeLabel}</span><strong className="num">{value(range)}<small> km</small></strong></div>
+            <div className="widget-stat">
+              <span className={rangeLabel === '剩余续航' ? 'sr-only' : undefined}>{rangeLabel}</span>
+              <strong className="num">{value(range)}<small> km</small></strong>
+            </div>
             <div className="widget-telemetry">
               <div className="widget-levels">
                 <span className="widget-energy widget-level battery" aria-label={'电量 ' + soc}>
@@ -390,8 +421,16 @@ export function WidgetPreview() {
                 {power || commands.chargeLabel}
               </span>
             </div>
+            {large && tireBars && <div className="widget-pressures" data-alert={tireAlert}>
+              <div>{tireAlert ? '胎压异常' : '胎压'} <small>bar</small></div>
+              {['左前', '右前', '左后', '右后'].map((position, i) =>
+                <span key={position}>{position}<b>{tireBars[i]}</b></span>)}
+            </div>}
           </div>
-          {large && model.canSee('location') && <WidgetLocation />}
+          {(vehicleArt || showMap) && <div className="widget-visual">
+            {vehicleArt && <img alt="" className="widget-car" src={asset(vehicleArt === 'c10' ? 'c10-widget.png' : 'b10.png')} />}
+            {showMap && <WidgetLocation />}
+          </div>}
         </div>
         {large && <dl className="widget-metrics">
           <div><dt>车门</dt><dd>{commands.locked === null ? '—' : commands.locked ? '已锁' : '未锁'}</dd></div>
@@ -400,9 +439,9 @@ export function WidgetPreview() {
             {current.odometer?.toLocaleString('zh-CN', { maximumFractionDigits: 0 }) ?? '—'} <small>km</small>
           </dd></div>}
         </dl>}
-        <div className="widget-actions" role="group" aria-label="快捷控车">{(size === 'small' ? controls.slice(0, 2) : controls).map(c =>
+        <div className="widget-actions" role="group" aria-label="快捷控车">{(small ? controls.slice(0, 2) : controls).map(c =>
           <button key={c.id} className={'widget-action' + (c.active ? ' on' : '')} disabled={!c.enabled} onClick={c.invoke} aria-label={c.title}>
-            <Icon name={c.icon} size={18} /><span>{c.label}</span></button>)}</div>
+            <i><Icon name={c.icon} size={small ? 16 : 20} /></i><span>{c.label}</span></button>)}</div>
       </section>
       <figcaption>LeapMore</figcaption>
     </figure>

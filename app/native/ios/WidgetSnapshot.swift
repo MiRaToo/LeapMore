@@ -2,6 +2,10 @@ import Foundation
 
 struct WidgetSnapshot: Decodable {
     var vehicleName: String? = nil
+    var vehicleArt: String? = nil
+    var reportTime: String? = nil
+    var tireBars: [String]? = nil
+    var tireAlert: Bool? = nil
     var soc: String? = nil
     var range: String? = nil
     var rangeLabel: String? = nil

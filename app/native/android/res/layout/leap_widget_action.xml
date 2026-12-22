@@ -1,5 +1,7 @@
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:id="@+id/widget_action"
-    android:layout_width="0dp" android:layout_height="48dp" android:layout_weight="1" android:orientation="vertical" android:gravity="center">
-    <ImageView android:id="@+id/widget_icon" style="@style/LeapWidgetIcon" android:layout_width="20dp" android:layout_height="20dp" />
-    <TextView android:id="@+id/widget_label" style="@style/LeapWidgetLabel" android:layout_marginTop="3dp" android:textSize="10sp" />
+    android:layout_width="0dp" android:layout_height="wrap_content" android:minHeight="48dp"
+    android:layout_weight="1" android:orientation="vertical" android:gravity="center">
+    <ImageView android:id="@+id/widget_icon" style="@style/LeapWidgetIcon"
+        android:layout_width="32dp" android:layout_height="32dp" android:padding="6dp" />
+    <TextView android:id="@+id/widget_label" style="@style/LeapWidgetLabel" android:layout_marginTop="2dp" android:textSize="10sp" />
 </LinearLayout>

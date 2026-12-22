@@ -12,7 +12,7 @@ private struct VehicleEntry: TimelineEntry {
 }
 private struct Provider: TimelineProvider {
     func placeholder(in context: Context) -> VehicleEntry {
-        let value = WidgetSnapshot(vehicleName: "我的 C10", soc: "42%", range: "195 km", rangeLabel: "剩余续航",
+        let value = WidgetSnapshot(vehicleName: "我的 C10", reportTime: "07:17", tireBars: ["2.31", "2.29", "2.30", "2.31"], soc: "42%", range: "195 km", rangeLabel: "剩余续航",
                              state: "已驻车", charging: "未插枪", inside: "24℃", locked: "已锁", odometer: "12,345 km",
                              simulated: true, canLocate: true, canLock: true, canControl: true, canTrunk: true, canFind: true)
         let now = Date.now
@@ -70,21 +70,23 @@ private struct Card: View {
     }
 
     @ViewBuilder
-    private func actionLabel(_ title: String, iconName: String) -> some View {
+    private func actionLabel(_ title: String, iconName: String, active: Bool) -> some View {
+        let badge = icon(iconName, size: small ? 16 : 20)
+            .frame(width: small ? 26 : 34, height: small ? 26 : 34)
+            .background(active ? selected : color("tile"), in: Circle())
         if small {
-            HStack(spacing: 4) { icon(iconName, size: 16); Text(title) }
+            HStack(spacing: 3) { badge; Text(title) }
         } else {
-            VStack(spacing: 3) { icon(iconName, size: 19); Text(title) }
+            VStack(spacing: 3) { badge; Text(title) }
         }
     }
 
     @ViewBuilder
     private func action(_ title: String, iconName: String, key: String, permitted: Bool?, active: Bool = false) -> some View {
-        let label = actionLabel(title, iconName: iconName)
-            .font(.system(size: small ? 10 : 11)).lineLimit(1).minimumScaleFactor(0.75)
+        let label = actionLabel(title, iconName: iconName, active: active)
+            .font(.system(size: large ? 11 : 10)).lineLimit(1).minimumScaleFactor(0.75)
             .foregroundStyle(active ? accent : ink)
             .frame(maxWidth: .infinity, minHeight: 44)
-            .background(active ? selected : .clear, in: RoundedRectangle(cornerRadius: 9))
             .contentShape(Rectangle())
         if #available(iOSApplicationExtension 17.0, *), permitted == true, !entry.stale,
            let action = item.directActions?[key], !action.isEmpty, let target = item.directTarget {
@@ -113,18 +115,22 @@ private struct Card: View {
     private var header: some View {
         HStack(spacing: small ? 3 : 5) {
             Text(item.vehicleName ?? "LeapMore")
-                .font(.system(size: small ? 11 : 14, weight: .semibold)).minimumScaleFactor(0.8)
+                .font(.system(size: small ? 11 : large ? 15 : 13, weight: .semibold)).minimumScaleFactor(0.8)
                 .frame(maxWidth: .infinity, alignment: .leading)
             if sentryActive {
-                Text("• 哨兵模式").fontWeight(.medium).foregroundStyle(color("sentry"))
+                Text("• 哨兵模式").fontWeight(.medium).foregroundStyle(color("sentry")).layoutPriority(2)
             }
             if !small || !sentryActive || item.directFeedback != nil {
                 Circle().fill(["已驻车", "行驶中"].contains(state) ? powerColor : muted)
                     .frame(width: 5, height: 5).accessibilityHidden(true)
-                Text(state).foregroundStyle(muted).minimumScaleFactor(0.8)
+                Text(state).foregroundStyle(muted).minimumScaleFactor(0.8).layoutPriority(1)
+            }
+            if !small, item.directFeedback == nil, let time = item.reportTime {
+                Text(time).monospacedDigit().foregroundStyle(muted).minimumScaleFactor(0.8)
+                    .accessibilityLabel("车况上报时间 " + time)
             }
         }
-        .font(.system(size: small ? 9 : 11)).lineLimit(1)
+        .font(.system(size: small ? 9 : 10)).lineLimit(1)
     }
 
     private var battery: some View {
@@ -144,10 +150,17 @@ private struct Card: View {
         .accessibilityElement(children: .ignore).accessibilityLabel("电量 " + (item.soc ?? "—"))
     }
 
+    @ViewBuilder
+    private func readings<Content: View>(stacked: Bool, spacing: CGFloat, align: HorizontalAlignment = .leading,
+                                         baseline: VerticalAlignment = .center, @ViewBuilder content: () -> Content) -> some View {
+        if stacked { VStack(alignment: align, spacing: spacing, content: content) }
+        else { HStack(alignment: baseline, spacing: spacing, content: content) }
+    }
+
     private var telemetry: some View {
         let charging = item.chargeStatus == "charging"
         let power = charging ? item.power.flatMap { $0.isEmpty ? nil : $0 } : nil
-        return VStack(alignment: large ? .leading : .trailing, spacing: small ? 4 : 6) {
+        return readings(stacked: small || large, spacing: small ? 1 : large ? 3 : 8, align: small ? .trailing : .leading) {
             HStack(spacing: 9) {
                 battery
                 if large, let fuel = item.fuel, !fuel.isEmpty {
@@ -157,12 +170,12 @@ private struct Card: View {
                     }.accessibilityElement(children: .ignore).accessibilityLabel("油量 " + fuel)
                 }
             }
-            .font(.system(size: small ? 11 : 14, weight: .medium)).monospacedDigit()
+            .font(.system(size: small ? 11 : 12, weight: .medium)).monospacedDigit()
             HStack(spacing: 3) {
                 if !small { icon(charging ? "bolt" : "plug", size: 13) }
                 Text(power ?? item.charging ?? "状态未知")
             }
-            .font(.system(size: small ? 10 : 11))
+            .font(.system(size: large ? 11 : 10))
             .foregroundStyle(charging || item.chargeStatus == "done" ? accent : muted)
         }.lineLimit(1).minimumScaleFactor(0.75)
     }
@@ -170,26 +183,45 @@ private struct Card: View {
     private var rangeLine: some View {
         let value = item.range ?? "— km"
         let hasUnit = value.hasSuffix("km")
-        return HStack(spacing: 5) {
-            VStack(alignment: .leading, spacing: 1) {
-                Text(item.rangeLabel ?? "剩余续航").font(.system(size: small ? 10 : 11)).foregroundStyle(muted)
-                HStack(alignment: .firstTextBaseline, spacing: 4) {
-                    Text(hasUnit ? String(value.dropLast(2)).trimmingCharacters(in: .whitespaces) : value)
-                        .font(.system(size: small ? 29 : 38, weight: .medium)).tracking(small ? -1.2 : -1.7)
-                        .monospacedDigit().minimumScaleFactor(0.58)
-                    if hasUnit { Text("km").font(.system(size: small ? 10 : 12)).foregroundStyle(muted) }
+        let caption = item.rangeLabel ?? "剩余续航"
+        return readings(stacked: small, spacing: small ? 0 : 4, baseline: .firstTextBaseline) {
+            HStack(alignment: .firstTextBaseline, spacing: 3) {
+                Text(hasUnit ? String(value.dropLast(2)).trimmingCharacters(in: .whitespaces) : value)
+                    .font(.system(size: small ? 24 : 34, weight: .semibold)).tracking(small ? -0.9 : -1.2)
+                    .monospacedDigit().minimumScaleFactor(0.58)
+                if hasUnit { Text("km").font(.system(size: small ? 10 : 12)).foregroundStyle(muted) }
+            }.layoutPriority(1)
+            if caption != "剩余续航" {
+                Text(caption).font(.system(size: small ? 9 : 11)).foregroundStyle(muted).minimumScaleFactor(0.75)
+            }
+        }.lineLimit(1).accessibilityElement(children: .ignore).accessibilityLabel(caption + " " + value)
+    }
+
+    @ViewBuilder
+    private var tireReadings: some View {
+        if let readings = item.tireBars, readings.count == 4 {
+            let alert = item.tireAlert == true
+            VStack(alignment: .leading, spacing: 3) {
+                Text(alert ? "胎压异常 · bar" : "胎压 · bar").foregroundStyle(alert ? color("sentry") : muted)
+                ForEach(0..<2, id: \.self) { row in
+                    HStack(spacing: 9) {
+                        ForEach(0..<2, id: \.self) { column in
+                            let i = row * 2 + column
+                            HStack(spacing: 2) {
+                                Text(["左前", "右前", "左后", "右后"][i]).foregroundStyle(muted)
+                                Spacer(minLength: 0)
+                                Text(readings[i]).font(.system(size: 12, weight: .semibold)).monospacedDigit()
+                            }.accessibilityElement(children: .combine)
+                        }
+                    }
                 }
-            }
-            if !large {
-                Spacer(minLength: 0)
-                telemetry
-            }
-        }.lineLimit(1)
+            }.font(.system(size: 10)).frame(maxWidth: 160, alignment: .leading).lineLimit(1).minimumScaleFactor(0.75)
+        }
     }
 
     private func metric(_ title: String, value: String, unit: String = "") -> some View {
         let hasUnit = !unit.isEmpty && value.hasSuffix(unit)
-        return VStack(alignment: .leading, spacing: 4) {
+        return VStack(alignment: .leading, spacing: 2) {
             Text(title).font(.system(size: 11)).foregroundStyle(muted)
             HStack(alignment: .firstTextBaseline, spacing: 3) {
                 Text(hasUnit ? String(value.dropLast(unit.count)).trimmingCharacters(in: .whitespaces) : value)
@@ -235,22 +267,48 @@ private struct Card: View {
         .accessibilityLabel("查看车辆位置")
     }
 
+    private var art: String? {
+        guard let model = item.vehicleArt, model == "c10" || model == "b10" else { return nil }
+        return "widget_vehicle_" + model
+    }
+
+    private func carImage(_ name: String) -> some View {
+        Image(name).renderingMode(.original).resizable().scaledToFit()
+            .frame(maxWidth: .infinity, maxHeight: .infinity).accessibilityHidden(true)
+    }
+
+    private var overview: some View {
+        HStack(spacing: 7) {
+            VStack(alignment: .leading, spacing: large ? 7 : 4) {
+                rangeLine
+                telemetry
+                if large { tireReadings }
+            }.frame(maxWidth: .infinity, alignment: .leading)
+            if art != nil || (large && item.canLocate == true) {
+                VStack(spacing: 4) {
+                    if let art { carImage(art) }
+                    if large && item.canLocate == true {
+                        location.frame(maxWidth: .infinity, minHeight: 62, maxHeight: .infinity)
+                    }
+                }.frame(maxWidth: .infinity)
+            }
+        }.frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
     private var vehicle: some View {
         VStack(spacing: 0) {
             header
+            if small {
+                HStack(spacing: 3) {
+                    rangeLine
+                    Spacer(minLength: 0)
+                    telemetry
+                }.frame(maxHeight: art == nil ? .infinity : nil)
+                if let art { carImage(art) }
+            } else {
+                overview.padding(.top, large ? 8 : 2).padding(.bottom, 5)
+            }
             if large {
-                HStack(spacing: 12) {
-                    VStack(alignment: .leading, spacing: 11) {
-                        rangeLine
-                        telemetry
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    if item.canLocate == true {
-                        location.frame(maxWidth: .infinity, maxHeight: .infinity)
-                    }
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .padding(.vertical, 12)
                 HStack(spacing: 5) {
                     metric("车门", value: item.locked == "锁状态未知" ? "—" : item.locked ?? "—")
                     metric("车内温度", value: item.inside ?? "—", unit: "℃")
@@ -259,16 +317,12 @@ private struct Card: View {
                     }
                 }
                 .padding(.bottom, 9)
-            } else {
-                Spacer(minLength: 2)
-                rangeLine
-                Spacer(minLength: 2)
             }
             divider.frame(height: 1)
-            actions.padding(.top, small ? 2 : 4)
+            actions.padding(.top, small ? 0 : 6)
         }
-        .padding(.horizontal, small ? 11 : 14)
-        .padding(.top, small ? 11 : 13).padding(.bottom, small ? 4 : 6)
+        .padding(.horizontal, small ? 10 : 14)
+        .padding(.top, small ? 10 : large ? 15 : 11).padding(.bottom, small ? 4 : 7)
     }
 
     private var pending: some View {

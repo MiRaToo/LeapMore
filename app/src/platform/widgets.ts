@@ -4,6 +4,10 @@ import { Capacitor, registerPlugin } from '@capacitor/core';
 interface DesktopState {
   vehicle: string;
   vehicleName: string;
+  vehicleArt?: 'c10' | 'b10';
+  reportTime?: string;
+  tireBars?: string[];
+  tireAlert?: boolean;
   directTarget?: string;
   directActions?: Record<string, string>;
   soc: string;

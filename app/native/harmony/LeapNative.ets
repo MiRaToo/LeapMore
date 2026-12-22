@@ -542,6 +542,7 @@ export class LeapNet extends CapacitorPlugin {
 }
 
 export interface VehicleSummary {
+  vehicleName?: string; vehicleArt?: string; reportTime?: string; tireBars?: string[]; tireAlert?: boolean;
   range?: string; rangeLabel?: string; soc?: string; fuel?: string; charging?: string; chargeStatus?: string;
   colorScheme?: string; climateOn?: boolean; trunkOpen?: boolean; sentry?: boolean;
   state?: string; power?: string; locked?: string; inside?: string; odometer?: string;
@@ -572,6 +573,11 @@ export function widgetData(prefs: preferences.Preferences, dimension: number, sy
     dimension: dimension,
     stale: stale,
     sentry: !stale && value.sentry === true,
+    vehicleName: value.vehicleName ?? '',
+    vehicleArt: value.vehicleArt === 'c10' || value.vehicleArt === 'b10' ? value.vehicleArt : '',
+    reportTime: value.reportTime ?? '',
+    tireBars: value.tireBars ?? [],
+    tireAlert: value.tireAlert === true,
     range: value.range ?? '— km',
     rangeLabel: value.rangeLabel ?? '续航',
     colorScheme: value.colorScheme ?? (systemMode === ConfigurationConstant.ColorMode.COLOR_MODE_DARK ? 'dark' : 'light'),
