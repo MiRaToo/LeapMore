@@ -7,10 +7,11 @@ import {
 } from '../src/data/ha/backend.ts';
 import { studioAddress, studioOrigin } from '../src/data/backend/studio.ts';
 import { invalidateHAWork, testConnection, withHAToken } from '../src/data/ha/client.ts';
-import { syncArchive, archivePointer } from '../src/data/ha/archive.ts';
+import { syncArchive } from '../src/data/ha/archive.ts';
+import { archiveReader, archiveHead, type ArchiveSnapshot } from '../src/data/ha/archiveStore.ts';
 import { HA_KEY, type HAConfig } from '../src/data/ha/schema.ts';
 import { secureGet, secureRemove, secureSet } from '../src/platform/secure.ts';
-import { saveSetting } from '../src/data/localDatabase.ts';
+import { readDataset, saveSetting } from '../src/data/localDatabase.ts';
 import type { Vehicle } from '../src/data/types.ts';
 
 const url = 'https://backend.invalid/root';
@@ -388,22 +389,16 @@ test('HA history authenticates once and uses one socket for consecutive pages', 
   assert.deepEqual(sent,['auth',...['v1/info','v1/bootstrap','v1/pull'].map(x=>'leapmotor/app/v1/history/'+x)]);
 });
 
-test('restricted archive omits coordinates and commits the cursor only after all pages and membership checks pass',async () => {
-  const db = new Map<string,unknown>();
-  const writes:string[][] = [];
-  Object.defineProperty(globalThis,'indexedDB',{value:{open(){
-    const request:any = {result:{transaction(){
-      const batch:string[] = [];
-      const tx:any = {objectStore:()=>({
-        get(k:string) {const handle:any={result:structuredClone(db.get(k))};queueMicrotask(()=>handle.onsuccess());return handle;},
-        put(value:unknown,k:string) {batch.push(k);db.set(k,structuredClone(value));},
-      })};
-      queueMicrotask(()=>{if(batch.length)writes.push(batch);tx.oncomplete?.();});
-      return tx;
-    }}};
-    queueMicrotask(()=>request.onsuccess());
-    return request;
-  }}});
+test('restricted archive omits coordinates and commits the cursor only after all pages and membership checks pass',async t => {
+  await import('fake-indexeddb/auto');
+  const writes = new Map<IDBTransaction, IDBValidKey[]>();
+  const put = IDBObjectStore.prototype.put;
+  t.mock.method(IDBObjectStore.prototype, 'put', function(this: IDBObjectStore, value: unknown, key: IDBValidKey) {
+    const batch = writes.get(this.transaction) ?? [];
+    batch.push(key);
+    writes.set(this.transaction, batch);
+    return put.call(this, value, key);
+  });
   await secureSet(recordKey,device);
   const config={...ha,backendScope:device.accountScope,localScope:device.accountScope+':no-position',
     backendVehicle:car.id,recordKey,hideLocation:true};
@@ -431,23 +426,36 @@ test('restricted archive omits coordinates and commits the cursor only after all
       observation_ids:['sample'],has_more:false,vehicle_id:phase==='bad'?'other':'archive-car'};
   });
   const sync=()=>syncArchive(config,scope.vehicle_id,new AbortController().signal);
+  const sample = async (snapshot:ArchiveSnapshot) => (await archiveReader(snapshot).observations().next()).value!.sample;
   const initial=await sync();
-  assert.deepEqual(initial.observations.sample.signals_raw,{'1182':0});
-  assert.deepEqual(initial.observations.sample.source_timestamps,{sts:10});
-  assert.equal(initial.observations.sample.coordinate_system,'unknown');
-  assert.ok(!initial.observations.sample.legacy_record);
-  const pointer=archivePointer(config,scope.vehicle_id);
-  const key=db.get(pointer) as string;
-  assert.deepEqual(writes,[[key,pointer]]);
+  const first=await sample(initial);
+  assert.deepEqual(first.signals_raw,{'1182':0});
+  assert.deepEqual(first.source_timestamps,{sts:10});
+  assert.equal(first.coordinate_system,'unknown');
+  assert.ok(!first.legacy_record);
+  const head=archiveHead(config,scope.vehicle_id);
+  assert.deepEqual(await readDataset(head),initial);
+  assert.equal(writes.size,2);
+  const [reservation] = writes.keys();
+  assert.deepEqual(writes.get(reservation), [head + ':staging']);
+  writes.delete(reservation);
   phase='bad';
   await assert.rejects(sync(),{code:'scope'});
   phase='old';
   await assert.rejects(sync(),{code:'unsupported'});
-  assert.equal(writes.length,1);
-  assert.equal((db.get(key) as {cursor:string}).cursor,'c1');
+  assert.equal(writes.size,1);
+  assert.equal((await readDataset<ArchiveSnapshot>(head))?.cursor,'c1');
+  assert.deepEqual((await sample(initial)).signals_raw,{'1182':0});
   phase='ok';
   const advanced=await sync();
   assert.equal(advanced.cursor,'c2');
-  assert.deepEqual(advanced.observations.sample.signals_raw,{'1204':55});
-  assert.deepEqual(writes,[[key,pointer],[key,pointer]]);
+  assert.deepEqual((await sample(advanced)).signals_raw,{'1204':55});
+  assert.deepEqual(await readDataset(head),advanced);
+  assert.equal(writes.size,2);
+  for (const keys of writes.values()) {
+    // Every update must publish the observations, relation and cursor in one transaction.
+    assert.ok(keys.some(key=>Array.isArray(key) && key[1]==='observations'));
+    assert.ok(keys.some(key=>Array.isArray(key) && key[1]==='record'));
+    assert.equal(keys.at(-1),head);
+  }
 });

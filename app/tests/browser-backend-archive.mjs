@@ -129,15 +129,24 @@ async function monitor(phone, base, vehicle) {
 async function stored(scope, hidden, cursor, keys) {
   const {loadBackend} = await import('/src/data/ha/backend.ts');
   const {readDataset} = await import('/src/data/localDatabase.ts');
-  const {archivePointer, archiveKey, ledgerKey} = await import('/src/data/ha/cacheKeys.ts');
+  const {archiveKey, ledgerKey} = await import('/src/data/ha/cacheKeys.ts');
+  const {archiveHead, archiveReader} = await import('/src/data/ha/archiveStore.ts');
   const connection = await loadBackend();
   if (!connection || connection.vehicles.length !== 1) return;
   const [vehicle] = connection.vehicles;
-  const config = {url: connection.url, localScope: connection.accountScope + (hidden ? ':no-position' : ''), days:30};
+  const config = {url: connection.url, localScope: connection.accountScope + (hidden ? ':no-position' : ''),
+    backendVehicle:vehicle.id,hideLocation:hidden,days:30};
   const key = archiveKey(config, scope.source_id, scope.dataset_id, scope.vehicle_id);
-  if (await readDataset(archivePointer(config, scope.vehicle_id)) !== key) return;
-  const archive = await readDataset(key);
-  if (archive?.cursor !== cursor) return;
+  const snapshot = await readDataset(archiveHead(config, scope.vehicle_id));
+  if (snapshot?.scope !== key || snapshot.cursor !== cursor) return;
+  const archive = {observations:{},records:{},membership:{}};
+  const reader = archiveReader(snapshot);
+  for await (const block of reader.observations()) Object.assign(archive.observations,block);
+  for await (const group of reader.records()) for (const row of group) {
+    archive.records[row.key]=row.record;
+    archive.membership[row.key]=row.membership;
+  }
+  await reader.verify();
   const ledger = await readDataset(ledgerKey(config, vehicle.vin));
   if (!ledger) return;
   const frames = Object.values(archive.observations);

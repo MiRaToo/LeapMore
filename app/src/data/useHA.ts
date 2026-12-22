@@ -3,7 +3,8 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { currentEntities, invalidateHAWork, testConnection } from './ha/client';
 import { projectActiveTrip } from './ha/liveTrip';
 import { historyKey, mergeSamples, syncHistory } from './ha/history';
-import { ArchiveError, archivePointer, archiveVehicles, entityRegistry, syncArchive, vehicleLedger } from './ha/archive';
+import { archiveReader, clearArchive } from './ha/archiveStore';
+import { ArchiveError, archiveVehicles, entityRegistry, syncArchive, vehicleLedger } from './ha/archive';
 import { haChargeSessions, haOlderChargeSessions, haTripHistory, ledgerKeys, readLedger, readSavedLedger, syncLedger } from './ha/ledger';
 import { periodStart, type RecordPeriod } from './recordPeriod';
 import { chargeWindowStart } from './tariff';
@@ -184,7 +185,7 @@ export function useHA({ backend, recordsOnly, reloadRecords, shareDeadline, vehi
     queryFn: async () => (await readDataset<History>(historyKey(config!, vehicleId, vin))) ?? null,
   });
   const archiveOptions = (id: string) => ({
-    queryKey: ['ha', 'archive', querySource, id], meta: syncMeta,
+    queryKey: ['ha', 'archive', querySource, id, config?.localScope], meta: syncMeta,
     queryFn: ({ signal }: { signal: AbortSignal }) => syncArchive(config!, id, signal),
   });
   const archive = useQuery({
@@ -333,12 +334,7 @@ export function useHA({ backend, recordsOnly, reloadRecords, shareDeadline, vehi
       if (cacheVin) await Promise.all([deleteDatasetsWithPrefix(trackPrefix(config, cacheVin)),
         ...[historyKey(config, vehicleId, cacheVin), ...ledgerKeys(config, cacheVin)].map(deleteDataset)]);
       const linkedId = archiveId || cachedBinding?.archiveId;
-      if (linkedId) {
-        const pointer = archivePointer(config, linkedId);
-        const archiveKey = await readDataset<string>(pointer);
-        if (archiveKey) await deleteDataset(archiveKey);
-        await deleteDataset(pointer);
-      }
+      if (linkedId) await clearArchive(config, linkedId);
     }
     qc.removeQueries({ queryKey: ['ha'], predicate: q => q.queryKey[1] !== 'states' });
   }
@@ -397,7 +393,7 @@ export function useHA({ backend, recordsOnly, reloadRecords, shareDeadline, vehi
       signal.throwIfAborted();
       config?.checkHistoryAccess?.();
       if (!data?.cursor) throw new ArchiveError('archive_unavailable');
-      return { data, vehicle: target.vehicle_id, migration: target.migration_status };
+      return { data: archiveReader(data, signal, config?.checkHistoryAccess), vehicle: target.vehicle_id, migration: target.migration_status };
     },
   } : undefined;
   return {
