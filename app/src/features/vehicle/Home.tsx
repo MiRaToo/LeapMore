@@ -117,7 +117,7 @@ export function Home({ active, modelSlot, basicState, tires, toggleTires }: {
           aria-label={pressure.lowest === null ? '胎压，暂未上报' : '最低胎压 ' + pressureBar(pressure.lowest) + ' bar'}
           data-pressure-alert={pressure.alert || undefined} aria-description={pressure.alert ? '胎压异常' : undefined}
           onClick={toggleTires}>
-          <Icon name="tirePressure" size={19} /><span>{pressureBar(pressure.lowest)} bar</span>
+          <span>{pressureBar(pressure.lowest)}</span>
         </button>
       </header>
       <div className="hero-metrics">

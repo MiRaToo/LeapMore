@@ -56,11 +56,11 @@ html[data-theme="dark"] .home {
 .fleet-rename .field { margin-top: 8px; }
 .fleet-rename p { font-size: 13px; color: var(--text2); margin: 0 0 18px; }
 .hero-tire {
-  display: inline-flex; flex-direction: column; flex: none; align-items: center; justify-content: center;
-  gap: 2px; height: var(--tap-size); min-width: var(--tap-size);
-  position: relative; padding: 0 4px; margin: -3px 0 -11px; border: 0; border-radius: 12px;
-  font: 500 11px/14px var(--numeric); font-variant-numeric: tabular-nums; white-space: nowrap;
-  background: transparent; color: var(--home-ink);
+  display: inline-grid; place-items: center; flex: none;
+  height: var(--tap-size); min-width: var(--tap-size); position: relative;
+  padding: 0 5px; margin-block: calc((30px - var(--tap-size)) / 2);
+  border: 0; border-radius: 12px; background: transparent; color: var(--home-ink);
+  font: 600 16px/1 var(--numeric); font-variant-numeric: tabular-nums; letter-spacing: -.35px;
 }
 .hero-tire:active { background: #7289a61c; }
 .hero-tire[aria-expanded=true] { background: #6085aa20; }

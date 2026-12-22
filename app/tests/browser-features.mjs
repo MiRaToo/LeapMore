@@ -134,7 +134,7 @@ try {
     await route('/home');
     assert.equal(await b.run("window.checkedHomeViewer === document.querySelector('.home-model iframe') && window.checkedHomeViewerLoads === 0"), true);
   }
-  assert.equal(await b.run('document.querySelector(".hero-tire span").textContent'), '2.30 bar');
+  assert.equal(await b.run('document.querySelector(".hero-tire span").textContent'), '2.30');
   await b.click('.hero-tire');
   assert.equal(await b.run('!!document.querySelector(".hero .tire-diagram") && !document.querySelector("dialog[open]")'), true);
   assert.equal(await b.run('document.querySelector(".hero-tire").ariaExpanded'), 'true');
@@ -187,7 +187,7 @@ try {
   assert.equal(await b.run(`(() => {
     const label = document.querySelector('.hero-tire[data-pressure-alert] span');
     const marker = document.querySelector('.hero-tire[data-pressure-alert]');
-    return label.textContent === '2.30 bar' && getComputedStyle(label).color === getComputedStyle(marker,'::after').backgroundColor;
+    return label.textContent === '2.30' && getComputedStyle(label).color === getComputedStyle(marker,'::after').backgroundColor;
   })()`), true);
   const warning = await b.run("document.querySelector('[data-night-sky] .hero-tire') ? 'rgb(255, 174, 167)' : 'rgb(174, 48, 39)'");
   assert.equal(await b.run("getComputedStyle(document.querySelector('.hero-tire'), '::after').backgroundColor"), warning);
@@ -492,13 +492,13 @@ try {
   await route('/location');
   await match(/车辆位置/);
   const marker = await b.run(`(() => {
-    const map = document.querySelector('.location-map .amap-view').getBoundingClientRect();
+    const map = document.querySelector('.location-window').getBoundingClientRect();
     const button = document.querySelector('.location-map .amap-car');
     const pin = button.getBoundingClientRect(), icon = button.querySelector('svg').getBoundingClientRect();
     const center = rect => [rect.x + rect.width / 2, rect.y + rect.height / 2];
     return { width: pin.width, pin: center(pin), map: center(map), icon: center(icon) };
   })()`);
-  assert.equal(marker.width, 26);
+  assert.ok(marker.width >= 44);
   assert.ok(marker.pin.every((value, i)=>Math.abs(value-marker.map[i])<1 && Math.abs(value-marker.icon[i])<1));
   assert.equal(await b.run(`document.querySelector('.location-page .hint').classList.contains('warn')`),false);
   await b.click('.location-page details summary');
@@ -512,7 +512,7 @@ try {
     assert.equal(await b.run('document.querySelector("[aria-label=在地图显示' + label + ']").getAttribute("aria-pressed")'), 'true');
   }
   const pins = await b.run(`(() => {
-    const view = document.querySelector('.location-map .amap-view').getBoundingClientRect();
+    const view = document.querySelector('.location-window').getBoundingClientRect();
     return [...document.querySelectorAll('.amap-favorite')].filter(pin => {
       const box = pin.getBoundingClientRect();
       return box.left >= view.left && box.right <= view.right && box.top >= view.top && box.bottom <= view.bottom;
@@ -536,10 +536,11 @@ try {
   const assertCentered = async (selector, label) => {
     const focus = await b.run(`(() => {
       const view = document.querySelector('.location-map .amap-view');
+      const area = document.querySelector('.location-window');
       const pin = view.querySelector(${JSON.stringify(selector)});
       if (!pin) return null;
       return { label: pin.ariaLabel || pin.textContent, dx: parseFloat(pin.style.left) - view.clientWidth / 2,
-        dy: parseFloat(pin.style.top) - view.clientHeight / 2 };
+        dy: parseFloat(pin.style.top) - area.offsetTop - area.offsetHeight / 2 };
     })()`);
     assert.equal(focus?.label, label);
     assert.ok(Math.hypot(focus.dx, focus.dy) < 1, label + ' 应在地图中心');

@@ -300,8 +300,10 @@ try {
   assert.ok(await tab.run(`(() => {
     const pin = document.querySelector('.location-map .amap-car').getBoundingClientRect();
     const frame = document.querySelector('.location-map .apple-map-image').getBoundingClientRect();
+    const area = document.querySelector('.location-window').getBoundingClientRect();
     return Math.abs(pin.left + pin.width / 2 - frame.left - frame.width / 2) < 1 &&
-      Math.abs(pin.top + pin.height / 2 - frame.top - frame.height / 2) < 1;
+      Math.abs(pin.top + pin.height / 2 - area.top - area.height / 2) < 1 &&
+      frame.top <= area.top && frame.bottom >= area.bottom;
   })()`));
   await checkMapSizes(true);
   await route('/amap');

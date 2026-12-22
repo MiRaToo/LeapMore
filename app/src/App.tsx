@@ -199,7 +199,7 @@ function Screen() {
   useSystemBars(platform, path, scene, dark, nightSky);
   const atEnergy = path === '/energy';
   const navigationHidden = usePageScroll(body, scrollingPage, {
-    hideNavigation: path === '/records', rebound: !atHome, restoredTop, restoredHidden: savedView?.navigationHidden,
+    hideNavigation: path === '/records', rebound: !atHome && path !== '/location', restoredTop, restoredHidden: savedView?.navigationHidden,
   });
   const compact = useSyncExternalStore(watchSize, compactSize);
   const tab = tabs.findIndex(t => t[0] === path);

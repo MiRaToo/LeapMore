@@ -254,8 +254,6 @@ button.vcard { appearance: none; font: inherit; text-align: left; color: inherit
 .preheat-week button { min-height: 40px; padding: 0; border: 1px solid var(--line); border-radius: var(--r-xs); background: var(--card-2); color: var(--text); }
 .preheat-week button[aria-pressed='true'] { background: color-mix(in srgb, var(--accent) 17%, var(--card)); border-color: var(--accent); }
 .preheat-week button:disabled { opacity: .55; }
-.location-map .amap-car { width: 26px; height: 26px; padding: 0; border: 1px solid white; border-radius: 50%; }
-.location-map-empty { display: grid; place-items: center; height: 100%; margin: 0; padding: 16px; color: var(--text2); text-align: center; }
 .location-favorites .row .v { flex: none; white-space: nowrap; }
 .location-favorites { touch-action: pan-y; touch-action: pan-y pinch-zoom; }
 .location-favorites .row .t { overflow-wrap: anywhere; }

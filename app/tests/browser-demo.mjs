@@ -105,8 +105,12 @@ try{
  for (const [path, selector] of Object.entries(surfaceRoutes)) { await page(path); await sameSurfaces(darkSurface, selector); }
  await page('/mine/appearance'); await click('浅色');
  await page('/location');
- const mapRatio = await b.run('(() => {const box = document.querySelector(".location-map").getBoundingClientRect(); return box.width / box.height})()');
- assert.ok(Math.abs(mapRatio - 1.58) < .01, '车辆位置地图随屏幕等比缩放');
+ const fullMap = await b.run(`(() => {
+   const map = document.querySelector('.location-map').getBoundingClientRect();
+   const screen = document.querySelector('.app-view').getBoundingClientRect();
+   return ['left', 'right', 'top', 'bottom'].every(side => Math.abs(map[side] - screen[side]) < 1);
+ })()`);
+ assert.ok(fullMap, '车辆位置地图应铺满整个页面');
  assert.equal(await b.run('document.querySelector(".appbar .title").textContent'),'车辆位置');
  const navigationWidths = await b.run('Array.from(document.querySelectorAll(".loc-actions .btn"), el => el.getBoundingClientRect().width)');
  assert.equal(navigationWidths.length, 3);

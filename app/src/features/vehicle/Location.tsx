@@ -58,7 +58,7 @@ function VehicleLocation({ active }: { active: boolean }) {
   const command = useCommands();
   const markers = useMemo(() => m.favorites.flatMap(place => place.locationPin ? [{ place, point: place.locationPin }] : []), [m.favorites]);
   const [target, setTarget] = useState<FavoriteMarker | 'vehicle'>();
-  const map = useRef<HTMLDivElement>(null);
+  const mapWindow = useRef<HTMLDivElement>(null);
   const [configureKey, setConfigureKey] = useState(false);
   const [panel, setPanel] = useState<'walk' | 'photo'>();
   const navigationJob = useRef<AbortController | null>(null);
@@ -93,7 +93,6 @@ function VehicleLocation({ active }: { active: boolean }) {
       // A slow geocode may still add its pin, but must not steal the camera.
       if (request !== lastRequest.current) return;
       setTarget(action === 'focus' ? { place: fav, point: { lat, lon } } : undefined);
-      map.current?.scrollIntoView({ block: 'nearest', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' });
     } catch {
       if (!job.signal.aborted) m.setToast('找不到这个地址，请重新选择地点。');
     } finally { if (resolving.current.get(fav) === job) resolving.current.delete(fav); }
@@ -142,31 +141,36 @@ function VehicleLocation({ active }: { active: boolean }) {
   const updated = raw ? positionAge(m, raw.at) : '';
   const addressResult = useAmapAddress(active && m.canResolveVehicleAddress ? point : null, !m.simulated, amapVehicleScope(m.profileScope, m.vehicle));
   const demoAddress = m.simulated && point;
-  const addressLabel = demoAddress ? '上海市浦东新区花木路 · 精度约 15 米' : addressResult.data;
-  return <>{active && <AppBar title="车辆位置" back="/home" returnToOrigin className="location-bar" />}<div hidden={!active} className="page no-nav location-page">
-    {!permitted ? <div className="card grant-card"><div className="confirm-ic"><Icon name="locate" /></div><b>车辆定位未授权</b>
-      <ChildPageLink className="link" to="/vehicle-access">查看车辆授权</ChildPageLink></div> :
-      <>
-        {active && <ControlNotice />}
-        <div ref={map} className="card location-card location-map">
-          {point ? <VehicleMap active={active} lat={point.lat} lon={point.lon} height="100%" name="车辆位置" favorites={markers}
-            locationTarget={target} onLocateVehicle={returnToVehicle} illustrated={m.simulated} /> :
-            <p className="location-map-empty">{raw ? '坐标系未知，暂无法在地图定位。' : '尚未读取到车辆定位。'}</p>}
+  const address = demoAddress ? '世纪公园 · 花木路' : addressResult.data;
+  const speed = m.current.driving && m.current.speedKmh != null ? Math.round(m.current.speedKmh) + ' km/h' : '';
+  if (!permitted) return active ? <>
+    <AppBar title="车辆位置" back="/home" returnToOrigin />
+    <div className="page no-nav"><div className="card grant-card"><div className="confirm-ic"><Icon name="locate" /></div><b>车辆定位未授权</b>
+      <ChildPageLink className="link" to="/vehicle-access">查看车辆授权</ChildPageLink></div></div>
+  </> : null;
+  return <div hidden={!active} className="location-page">
+    {active && <AppBar title={<>车辆位置{speed && <span> · {speed}</span>}</>} back="/home" returnToOrigin className="location-bar"
+      sub={<span className="location-position" title={address || formatted}>{address || formatted}</span>}
+      action={updated && <div className="location-updated">
+        {m.simulated && m.scenario === 'offline' ? updated : raw?.at || demoAddress ? <><span>更新于</span><strong>{updated}</strong></> : updated}
+      </div>} />}
+    <div className="location-window" ref={mapWindow}>
+      {!point && <p className="location-map-empty">{raw ? '坐标系未知，暂无法在地图定位。' : m.mode === 'ha' ?
+        '等待车辆位置更新，可检查定位实体映射。' : m.mode === 'backend' ?
+          '等待车辆上报位置，可在后端检查定位授权。' : '等待车辆上报位置。'}</p>}
+    </div>
+    {point && <div className="location-map">
+      <VehicleMap active={active} lat={point.lat} lon={point.lon} height="100%" name="车辆位置" favorites={markers}
+        mapWindow={mapWindow} locationTarget={target} onLocateVehicle={returnToVehicle} illustrated={m.simulated} />
+    </div>}
+    {active && <>
+      <section className="card location-card" aria-label="车辆位置操作">
+        <ControlNotice />
+        <div className="loc-actions">
+          <button type="button" className="btn ink-button" disabled={!point || !m.simulated && !ready} onClick={walkToCar}><Icon name="route" size={19} />步行到车</button>
+          <button type="button" className="btn secondary" disabled={!!reason('find')} onClick={find}><Icon name="carHorn" size={20} />鸣笛寻车</button>
+          <button type="button" className="btn secondary" onClick={() => setPanel('photo')}><Icon name="camera" size={19} />驻车照片</button>
         </div>
-        {active && <><section className="location-position">
-          <div className="parking-heading">
-            <h2>{demoAddress ? '世纪公园' : addressLabel ? '车辆位置' : raw ? '坐标位置' : '暂无定位'}</h2>
-            {m.current.driving && m.current.speedKmh != null ? <span>{Math.round(m.current.speedKmh)} km/h</span> : updated && <span>{updated}</span>}
-          </div>
-          <p className="parking-description">{addressLabel || (raw ? formatted : m.mode === 'ha' ?
-            '等待车辆位置更新，可检查定位实体映射。' : m.mode === 'backend' ?
-              '等待车辆上报位置，可在后端检查定位授权。' : '等待车辆上报位置。')}</p>
-          <div className="loc-actions">
-            <button type="button" className="btn ink-button" disabled={!point || !m.simulated && !ready} onClick={walkToCar}><Icon name="route" size={19} />步行到车</button>
-            <button type="button" className="btn secondary" disabled={!!reason('find')} onClick={find}><Icon name="carHorn" size={19} />鸣笛寻车</button>
-            <button type="button" className="btn secondary" onClick={() => setPanel('photo')}><Icon name="camera" size={19} />驻车照片</button>
-          </div>
-        </section>
         {!key && !appleMaps && !m.simulated && <Hint>未配置高德 Key，当前位置仅显示坐标。<button className="link" onClick={() => setConfigureKey(true)}>去配置</button></Hint>}
         {addressResult.isError && <Hint kind="warn" icon="alert">地址解析失败，当前显示坐标。<button className="link" onClick={() => setConfigureKey(true)}>{appleMaps ? '地图设置' : '检查高德 Key'}</button></Hint>}
         <FavoriteAddresses blocked={loadingDestination || !!reason('navigation')} navigateTo={navigateTo}
@@ -181,15 +185,16 @@ function VehicleLocation({ active }: { active: boolean }) {
             if (target && target !== 'vehicle' && target.place === fav) setTarget(undefined);
           }} />
         <details className="inline-details"><summary>定位说明</summary>
+          {address && <p>{demoAddress ? '上海市浦东新区花木路 · 精度约 15 米' : address}</p>}
           <p>{raw && '坐标 ' + formatted + '。'}地库或弱信号时，请留意最近的定位时间。</p>
           {m.simulated && !key && <Hint>当前使用示意地图。<button className="link" onClick={() => setConfigureKey(true)}>去配置</button></Hint>}
         </details>
-        {panel === 'photo' && <ParkingPhoto key={'photo:' + m.profileScope + ':' + m.vehicleId} close={() => setPanel(undefined)} />}
-        {panel === 'walk' && m.simulated && <DemoWalk close={() => setPanel(undefined)} />}
-        </>}
-      </>}
-    {active && configureKey && <AmapKeySheet close={() => setConfigureKey(false)} />}
-  </div></>;
+      </section>
+      {panel === 'photo' && <ParkingPhoto key={'photo:' + m.profileScope + ':' + m.vehicleId} close={() => setPanel(undefined)} />}
+      {panel === 'walk' && m.simulated && <DemoWalk close={() => setPanel(undefined)} />}
+      {configureKey && <AmapKeySheet close={() => setConfigureKey(false)} />}
+    </>}
+  </div>;
 }
 
 function IconPicker({ value, choose }: { value: FavoriteIcon; choose: (icon: FavoriteIcon) => void }) {
@@ -217,7 +222,9 @@ function FavoriteAddresses({ blocked, navigateTo, mapAvailable, showFavorite, re
   const newIcon = icon ?? favoriteIcon({ name: name.trim() });
   function start() { setSelected(undefined); setName(''); setIcon(undefined); setStep('search'); }
   return <>
-    <Section className="location-favorites" title={<>常用地址<button type="button" className="iconbtn more" aria-label={editing ? '完成' : '管理常用地址'} aria-pressed={editing}
+    <Section className="location-favorites" title={<>常用地址
+      <button type="button" className="iconbtn more favorite-add" aria-label="新增地址" onClick={start}><Icon name="plus" size={19} /></button>
+      <button type="button" className="iconbtn" aria-label={editing ? '完成' : '管理常用地址'} aria-pressed={editing}
       onClick={() => setEditing(!editing)}>{editing ? '完成' : <Icon name="edit" size={18} />}</button></>}>
       {m.favorites.map((fav, i) => {
         const active = !!fav.locationPin;
@@ -241,8 +248,6 @@ function FavoriteAddresses({ blocked, navigateTo, mapAvailable, showFavorite, re
             </div>}
         </div>;
       })}
-      {!m.favorites.length && <p className="tiny muted">暂无常用地址</p>}
-      <button type="button" className="favorite-add" aria-label="新增地址" onClick={start}><Icon name="plus" size={17} /></button>
       {editing && Object.keys(readSetting<Record<string, Favorite[]>>('favorites', {})).length > 0 &&
         <p className="tiny muted">旧版常用地址未记录所属账号，请为当前账号重新添加。</p>}
     </Section>
