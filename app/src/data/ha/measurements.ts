@@ -2,6 +2,7 @@ import type { ChargeSession, EnergyDay, TripSummary } from '../types.ts';
 import { entityIdOf } from './schema.ts';
 import type { Field, Mapping, Sample } from './schema.ts';
 import type { Archive } from './archive.ts';
+import { closedRuns } from '../cloud/replay.ts';
 import { estimateSocEnergy, socPercent } from '../vehicleEnergy.ts';
 
 export type Point = { at: number; lat: number; lon: number; coordinate: 'gcj02' | 'wgs84' | 'unknown'; gapBefore?: boolean };
@@ -106,25 +107,20 @@ export function position(lat: number | null, lon: number | null, at: number, coo
 // session counts; HA carries previous entity values through unrelated updates.
 export function withChargePositions(charges: Charge[], frames: Frame[]): Charge[] {
   if (!charges.length || !frames.length) return charges;
-  const points = frames.flatMap(f => {
-    const p = f.data.position;
-    if (!p || p.at !== f.at || drivingOf(f.data) === true ||
-      !f.changed.some(key => key === 'tracker' || key === 'latitude' || key === 'longitude')) return [];
-    return [p];
-  });
-  if (!points.length) return charges;
   return charges.map(row => {
     if (row.position && row.position.coordinate !== 'unknown') return row;
-    let lo = 0, hi = points.length;
+    let lo = 0, hi = frames.length;
     while (lo < hi) {
       const mid = (lo + hi) >>> 1;
-      if (points[mid].at < row.startedAt) lo = mid + 1;
+      if (frames[mid].at < row.startedAt) lo = mid + 1;
       else hi = mid;
     }
     const end = row.endedAt ?? row.powerTimeline?.at(-1)?.at ?? row.startedAt;
     let fallback = row.position;
-    for (let i = lo; i < points.length && points[i].at <= end; i++) {
-      const p = points[i];
+    for (let i = lo; i < frames.length && frames[i].at <= end; i++) {
+      const f = frames[i], p = f.data.position;
+      if (!p || p.at !== f.at || drivingOf(f.data) === true ||
+        !f.changed.some(key => key === 'tracker' || key === 'latitude' || key === 'longitude')) continue;
       if (p.at === end && row.endedAt !== null && end !== row.startedAt) break;
       if (p.coordinate !== 'unknown') return { ...row, position: p };
       fallback ??= p;
@@ -219,8 +215,9 @@ const pluggedIn = (frame: Frame) => ['charging', 'plugged', 'done'].includes(Str
 
 // Replay the LeapToHA trip lifecycle from this vehicle's stored reports. Sample gaps
 // break a trace, whereas confirmed parking, plugging in and the frozen watchdog end a trip.
-function splitCloudTrips(frames: Frame[], now?: number): Segment[] {
+function splitCloudTrips(frames: Frame[], now?: number, runs?: ReturnType<typeof closedRuns<Segment>>): Segment[] {
   const trips: Segment[] = [];
+  const checkpoint = runs?.(frames, trips);
   let active: Segment | undefined;
   let previous: Frame | undefined;
   let baseline: Frame | undefined;
@@ -239,7 +236,8 @@ function splitCloudTrips(frames: Frame[], now?: number): Segment[] {
     parkedSince = undefined;
   }
 
-  for (let frame of frames) {
+  for (let i = 0; i < frames.length; i++) {
+    let frame = frames[i];
     if (frame.tripBoundary === 'manual') {
       if (active && active.start === frame.tripStartedAt) {
         active.manuallyEnded = true;
@@ -315,6 +313,13 @@ function splitCloudTrips(frames: Frame[], now?: number): Segment[] {
     if (km !== null && km >= 0) baseline = frame;
     else if (plugged) baseline = undefined;
     previous = frame;
+    // At this point the next drive always sets lastMovingAt. There is no
+    // active/parking state or outlier count carried across the checkpoint.
+    if (checkpoint && !active && baseline === frame && frame === frames[i] && !outliers) {
+      i = checkpoint(i);
+      previous = baseline = frames[i];
+      meter = numberOf(previous.data.odometer);
+    }
   }
   if (now !== undefined && active?.expiresAt !== undefined && now >= active.expiresAt) finish(true);
   if (active) trips.push({ ...active, partial: true });
@@ -448,10 +453,28 @@ function chargeFrom(segment: Segment, id: string, source: 'ha' | 'phone' = 'ha')
     kwh, gridKwh: null, cost: null, socStart: numberOf(first.soc), socEnd: numberOf(last.soc), partial: segment.partial || kwh === null, powers,
   };
 }
+// One replay per recording scope, location permission and capacity. The full
+// computation below remains the reference path for cold imports and tests.
+export function liveTripReplay(capacityKwh: number | null) {
+  const runs = closedRuns<Segment>();
+  const summaries = new WeakMap<Segment, Trip>();
+  return (frames: Frame[], now: number) => liveTrips(splitCloudTrips(frames, now, runs), capacityKwh, summaries);
+}
+
+function liveTrips(segments: Segment[], capacityKwh: number | null, summaries?: WeakMap<Segment, Trip>) {
+  return segments.map(segment => {
+    const prior = summaries?.get(segment);
+    if (prior) return prior;
+    const id = segment.reconstructed ? 'live-gap-' + segment.start + '-' + segment.end : 'live-' + segment.start;
+    const trip = tripFrom(segment, id, 'live', capacityKwh);
+    if (segment.end !== null) summaries?.set(segment, trip);
+    return trip;
+  }).filter(t => t.endedAt === null || t.manuallyEnded || t.distanceKm === null || t.distanceKm >= .2).reverse();
+}
+
 export function deriveTrips(frames: Frame[], source: 'ha' | 'phone' | 'live', capacityKwh: number | null = null, now?: number) {
-  const segments = source === 'live' ? splitCloudTrips(frames, now) : split(frames, 'trip');
-  const trips = segments.map(s => tripFrom(s, s.reconstructed ? 'live-gap-' + s.start + '-' + s.end : source + '-' + s.start, source, capacityKwh));
-  return (source === 'live' ? trips.filter(t => t.endedAt === null || t.manuallyEnded || t.distanceKm === null || t.distanceKm >= .2) : trips).reverse();
+  if (source === 'live') return liveTrips(splitCloudTrips(frames, now), capacityKwh);
+  return split(frames, 'trip').map(s => tripFrom(s, source + '-' + s.start, source, capacityKwh)).reverse();
 }
 export function deriveHistory(frames: Frame[], source: 'ha' | 'phone' = 'ha') {
   return {

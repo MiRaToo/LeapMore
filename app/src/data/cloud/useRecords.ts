@@ -2,14 +2,15 @@ import { noteRecording, recordingScope, recordingJournalScope } from '../recordi
 import { hasBackgroundRecorder, recorder } from '../../platform/recorder';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { queryOptions, useQuery, useQueryClient } from '@tanstack/react-query';
-import { deleteDataset, readDataset, updateDataset } from '../localDatabase';
+import { readDataset, updateDataset } from '../localDatabase';
+import { CloudFrameStore } from './frameStore';
 import type { CarState } from '../types';
 import type { Charge, Frame } from '../ha/measurements';
-import { deriveTrips, numberOf, withChargePositions } from '../ha/measurements';
+import { liveTripReplay, numberOf, withChargePositions } from '../ha/measurements';
 import { mapState, type LiveVehicleClient } from './LiveClient';
-import { appendCloudFrame, cloudFrame, dayStart, frameWithoutLocation, mergeTripFrames, RepeatedReportParking } from './records';
+import { cloudFrame, dayStart, frameWithoutLocation, RepeatedReportParking } from './records';
 import { backendRecordingState } from '../backend/protocol';
-import { reconcileCharges, sampledCharges } from './charges';
+import { reconcileCharges, liveChargeReplay } from './charges';
 import type { VehicleEnergySettings } from '../vehicleEnergy';
 
 import { FrameQueue } from './frameQueue';
@@ -23,6 +24,7 @@ export function useCloudRecords(key: string, vehicle: string, client: Pick<LiveV
   const readable = !!key;
   const queries = useQueryClient();
   const frameKey = 'cloud-frames:' + key;
+  const frameStore = useMemo(() => new CloudFrameStore(frameKey), [frameKey]);
   const chargeKey = 'cloud-charges:' + key;
   const [saved, setSaved] = useState<{ key: string; frames: Frame[] }>();
   const [issue, setIssue] = useState('');
@@ -38,16 +40,12 @@ export function useCloudRecords(key: string, vehicle: string, client: Pick<LiveV
     const commit = writing.current.catch(() => {}).then(async () => {
       if (blocked.current || scope.current !== frameKey) throw new Error('记录范围已变更');
       if (!includeLocation.current) batch = batch.map(frameWithoutLocation);
-      const frames = await updateDataset<Frame[]>(frameKey, prior => {
-        const existing = prior ?? [];
-        if (batch.length === 1 && (!existing.length || batch[0].at > existing[existing.length - 1].at)) return appendCloudFrame(existing, batch[0]);
-        return mergeTripFrames(existing, batch);
-      });
+      const frames = await frameStore.append(batch);
       if (!blocked.current && scope.current === frameKey) setSaved({ key: frameKey, frames });
     });
     writing.current = commit;
     return commit;
-  }, [frameKey]);
+  }, [frameKey, frameStore]);
 
   const queue = useMemo(() => {
     const android = hasBackgroundRecorder() && !!key;
@@ -117,7 +115,7 @@ export function useCloudRecords(key: string, vehicle: string, client: Pick<LiveV
       await writing.current.catch(() => {});
       if (!current || blocked.current) return;
       try {
-        const frames = await readDataset<Frame[]>(frameKey);
+        const frames = await frameStore.read();
         if (!current || blocked.current) return;
         setSaved(previous => previous?.key === frameKey ? previous : { key: frameKey, frames: frames ?? empty });
         setIssue('');
@@ -131,7 +129,7 @@ export function useCloudRecords(key: string, vehicle: string, client: Pick<LiveV
     }
     void restore();
     return () => { current = false; clearTimeout(retry); };
-  }, [readable, key, frameKey]);
+  }, [readable, key, frameKey, frameStore]);
 
   useEffect(() => {
     if (!recording || nativeSampling || blocked.current || !state || state.vehicleId !== vehicle) return;
@@ -162,10 +160,19 @@ export function useCloudRecords(key: string, vehicle: string, client: Pick<LiveV
   }, [readable, client, chargeQuery, queries]);
   const cachedCharges = useQuery({ queryKey: ['cloud', 'cached-charges', key], enabled: readable, networkMode: 'always', staleTime: Infinity,
     queryFn: () => readDataset<ChargeCache>(chargeKey).then(value => value ?? null) });
+  const projectFrame = useMemo(() => {
+    const projected = new WeakMap<Frame, Frame>();
+    return (frame: Frame) => {
+      let safe = projected.get(frame);
+      if (!safe) { safe = frameWithoutLocation(frame); projected.set(frame, safe); }
+      return safe;
+    };
+  }, [frameKey, location]);
   const frames = useMemo(() => !readable || saved?.key !== frameKey ? empty :
-    location ? saved.frames : saved.frames.map(frameWithoutLocation), [saved, readable, frameKey, location]);
-  const localCharges = useMemo(() => sampledCharges(frames, settings.capacityKwh, Date.now()),
-    [frames, settings.capacityKwh, observedAt]);
+    location ? saved.frames : saved.frames.map(projectFrame), [saved, readable, frameKey, location, projectFrame]);
+  const replayCharges = useMemo(() => liveChargeReplay(settings.capacityKwh), [frameKey, location, settings.capacityKwh]);
+  const replayTrips = useMemo(() => liveTripReplay(settings.capacityKwh), [frameKey, location, settings.capacityKwh]);
+  const localCharges = useMemo(() => replayCharges(frames, Date.now()), [frames, replayCharges, observedAt]);
   const { latestFrame, tripFrame } = useMemo(() => {
     let latestFrame: Frame | undefined;
     for (let i = frames.length - 1; i >= 0; i--) {
@@ -177,7 +184,7 @@ export function useCloudRecords(key: string, vehicle: string, client: Pick<LiveV
     return { latestFrame, tripFrame: undefined };
   }, [frames, manualTrips]);
   const [tripClock, setTripClock] = useState(0);
-  const trips = useMemo(() => deriveTrips(frames, 'live', settings.capacityKwh, Date.now()), [frames, settings.capacityKwh, tripClock]);
+  const trips = useMemo(() => replayTrips(frames, Date.now()), [frames, replayTrips, tripClock]);
   const completedTrips = useMemo(() => trips.filter(record => record.endedAt !== null), [trips]);
   const liveTripFrame = tripFrame && Date.now() - tripFrame.at <= 90_000 ? tripFrame : undefined;
   const liveFrame = latestFrame && Date.now() - latestFrame.at <= 90_000 ? latestFrame : undefined;
@@ -229,7 +236,7 @@ export function useCloudRecords(key: string, vehicle: string, client: Pick<LiveV
     await writing.current.catch(() => {});
     try {
       if (key && hasBackgroundRecorder()) await recorder.clearScope({ scope: recordingJournalScope(key, vin) });
-      if (key) await Promise.all([deleteDataset(frameKey), deleteDataset(chargeKey), deleteDataset('cloud-energy:' + key)]);
+      if (key) await frameStore.clear([chargeKey, 'cloud-energy:' + key]);
       if (scope.current === frameKey) setSaved({ key: frameKey, frames: empty });
     } finally { if (scope.current === frameKey) blocked.current = false; }
   }

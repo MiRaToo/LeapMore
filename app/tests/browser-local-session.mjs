@@ -2295,8 +2295,8 @@ sessionTests: try {
     await until(tab, '!!document.querySelector(".hero-tools button:not(:disabled)")');
     await tab.click('[aria-label="刷新"]');
     await until(tab, `(async () => {
-      const { readDataset } = await import('/src/data/localDatabase.ts');
-      return (await readDataset('cloud-frames:fixture-account:fixture-car'))?.at(-1)?.at === ${reportedAt};
+      const { readCloudFrames } = await import('/src/data/cloud/frameStore.ts');
+      return (await readCloudFrames('cloud-frames:fixture-account:fixture-car'))?.at(-1)?.at === ${reportedAt};
     })()`);
     if (speed) {
       await tab.run('location.hash="/location"');
@@ -2773,7 +2773,7 @@ sessionTests: try {
     await click(tab, '清除记录');
     await text(tab, /本车本地记录已清理/);
     assert.equal(await tab.run("JSON.parse(localStorage.getItem('leapmore.source'))"), 'off');
-    const readFrames = "import('/src/data/localDatabase.ts').then(db=>db.readDataset('cloud-frames:fixture-account:fixture-car'))";
+    const readFrames = "import('/src/data/cloud/frameStore.ts').then(db=>db.readCloudFrames('cloud-frames:fixture-account:fixture-car'))";
     assert.equal(await tab.run(readFrames + '.then(rows=>rows?.length ?? 0)'), 0);
     await until(tab, sourceIs(false, false));
     await until(tab, `!!document.querySelector(${JSON.stringify(phoneSwitch + ':enabled')})`);

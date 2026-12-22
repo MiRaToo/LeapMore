@@ -718,7 +718,7 @@ try {
   await until('recordingViews.at(-1)?.active === false');
   assert.equal(await b.run('recordingViews.at(-1).id'), androidView);
   await b.reload();
-  await until(`import('/src/data/localDatabase.ts').then(async db => (await db.readDataset('cloud-frames:' +
+  await until(`import('/src/data/cloud/frameStore.ts').then(async db => (await db.readCloudFrames('cloud-frames:' +
     sessionStorage.getItem('trip-fixture-account') + ':review-c10'))?.some(frame => frame.data.odometer === 5101))`);
   assert.equal(await b.run('tripCounts().web["review-c10"]'), webBeforeNative);
   await b.run('androidForeground()');
@@ -788,7 +788,10 @@ try {
       return [1,3,5].includes(i) ? [row, { at: row.at + 1, changed: [], data: {} }] : [row];
     });
     frames.push({...frames.at(-1),at:frames.at(-1).at + 60000});
-    await saveDataset('cloud-frames:' + sessionStorage.getItem('trip-fixture-account') + ':review-c10', frames);
+    const key = 'cloud-frames:' + sessionStorage.getItem('trip-fixture-account') + ':review-c10';
+    const { CloudFrameStore } = await import('/src/data/cloud/frameStore.ts');
+    await new CloudFrameStore(key).clear();
+    await saveDataset(key, frames);
   })()`);
   await route('/records?tab=trips'); await b.reload();
   await revealFixtureRecord();

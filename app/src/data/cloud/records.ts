@@ -97,8 +97,14 @@ export function appendCloudFrame(previous: Frame[], frame: Frame): Frame[] {
   const anchor = previous.at(-2);
   const compact = last && anchor && frame.at - anchor.at <= cloudSampleGap && frame.data.motion === 'parked' &&
     ['done', 'plugged', 'unplugged'].includes(String(frame.data.charge)) && sameIdle(last) && sameIdle(previous.at(-2));
-  const history = compact ? previous.slice(0, -1) : previous;
-  return [...history.filter(f => f.at >= frame.at - 90 * DAY), frame].slice(-40_000);
+  // The history is chronological. Trim at its edges, never filter and
+  // rebuild the whole retained window for a single new observation.
+  const end = compact ? previous.length - 1 : previous.length;
+  let start = Math.max(0, end - 39_999);
+  while (start < end && previous[start].at < frame.at - 90 * DAY) start++;
+  const next = previous.slice(start, end);
+  next.push(frame);
+  return next;
 }
 
 // The native queue can replay a committed batch, or deliver it behind newer foreground charge samples.

@@ -2,6 +2,7 @@ import { mergeTemperatureSamples, numberOf } from '../ha/measurements.ts';
 import type { Charge, Frame, MetricSample } from '../ha/measurements.ts';
 import { defaultChargeEfficiency, estimateSocEnergy, socPercent } from '../vehicleEnergy.ts';
 import type { VehicleEnergySettings } from '../vehicleEnergy.ts';
+import { closedRuns } from './replay.ts';
 
 const maxGap = 15 * 60_000;
 const matchTolerance = 30 * 60_000;
@@ -16,8 +17,15 @@ type Charging = {
   partial: boolean;
 };
 
-export function sampledCharges(frames: Frame[], capacityKwh: number | null, now: number): Charge[] {
+export function liveChargeReplay(capacityKwh: number | null) {
+  const runs = closedRuns<Charge>();
+  return (frames: Frame[], now: number) => sampledCharges(frames, capacityKwh, now, runs);
+}
+
+export function sampledCharges(frames: Frame[], capacityKwh: number | null, now: number,
+  runs?: ReturnType<typeof closedRuns<Charge>>): Charge[] {
   const charges: Charge[] = [];
+  const checkpoint = runs?.(frames, charges);
   let active: Charging | undefined;
   let previous: boolean | null = null;
   function finish(session: Charging, ended: boolean, partial: boolean) {
@@ -33,7 +41,8 @@ export function sampledCharges(frames: Frame[], capacityKwh: number | null, now:
       powerTimeline: session.timeline, powers: session.timeline.flatMap(({ at, value }) => value === null ? [] : [{ at, value }]),
     });
   }
-  for (const frame of frames) {
+  for (let i = 0; i < frames.length; i++) {
+    const frame = frames[i];
     if (frame.chargeBoundary) {
       if (active) finish(active, true, true);
       active = undefined;
@@ -71,6 +80,7 @@ export function sampledCharges(frames: Frame[], capacityKwh: number | null, now:
       active = undefined;
     }
     previous = status;
+    if (status === false && checkpoint) i = checkpoint(i);
   }
   if (active) {
     const expired = now - active.timeline.at(-1)!.at > maxGap;
