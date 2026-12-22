@@ -13,8 +13,8 @@
   <meta property="og:image:height" content="630">
   <title>LeapMore App 与零跑 HA · 开源控车 App</title>
   <link rel="icon" type="image/png" href="./assets/app-icon.png">
-  <link rel="stylesheet" href="./style.css?v=39ce6ad35a92">
-  <script src="./app.js?v=39ce6ad35a92" defer></script>
+  <link rel="stylesheet" href="./style.css?v=020guide1">
+  <script src="./app.js?v=020guide1" defer></script>
 </head>
 <body>
   <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
@@ -53,7 +53,7 @@
           <button type="button" data-product="app" aria-pressed="true"><svg class="icon" aria-hidden="true"><use href="#i-phone"/></svg>LeapMore App</button>
           <button type="button" data-product="ha" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="#i-ha"/></svg>零跑 HA</button>
         </div>
-      <nav class="wide-nav" aria-label="主导航"><a href="#features">产品功能</a><a href="#automation">车家联动</a><a href="#sync">数据同步</a><a href="#download">下载安装</a></nav>
+      <nav class="wide-nav" aria-label="主导航"><a href="#features">产品功能</a><a href="#automation">车家联动</a><a href="#sync">数据同步</a><a href="./deploy/">后端部署</a><a href="#download">下载安装</a></nav>
       <div class="head-actions">
         <a class="source-link" data-source href="https://github.com/MiRaToo/LeapMore"><svg class="icon" aria-hidden="true"><use href="#i-github"/></svg>GitHub<svg class="icon" aria-hidden="true"><use href="#i-out"/></svg></a>
         <details class="support-menu">
@@ -69,7 +69,7 @@
         <details class="mobile-menu">
           <summary aria-label="导航菜单"><svg class="icon" aria-hidden="true"><use href="#i-menu"/></svg></summary>
           <nav aria-label="移动导航">
-            <a href="#features">产品功能</a><a href="#automation">车家联动</a><a href="#sync">数据同步</a><a href="#download">下载安装</a>
+            <a href="#features">产品功能</a><a href="#automation">车家联动</a><a href="#sync">数据同步</a><a href="./deploy/">后端部署</a><a href="#download">下载安装</a>
             <a class="source-link" data-source href="https://github.com/MiRaToo/LeapMore"><svg class="icon" aria-hidden="true"><use href="#i-github"/></svg>GitHub<svg class="icon" aria-hidden="true"><use href="#i-out"/></svg></a>
             <a data-mirror href="https://gitcode.com/MiraRato/LeapMore/releases">GitCode 镜像</a>
           </nav>
@@ -184,13 +184,11 @@
     <section class="sync-section section" id="sync" aria-labelledby="sync-title">
       <div class="wrap sync-layout">
         <div class="sync-intro">
-          <div class="pair"><svg class="icon" aria-hidden="true"><use href="#i-phone"/></svg>LeapMore App <span>+</span> <svg class="icon" aria-hidden="true"><use href="#i-ha"/></svg>零跑 HA</div>
+          <div class="pair"><svg class="icon" aria-hidden="true"><use href="#i-phone"/></svg>LeapMore App <span>+</span> <svg class="icon" aria-hidden="true"><use href="#i-cloud"/></svg>个人后端</div>
           <h2 id="sync-title">两端记录，一份行车日志</h2>
-          <p>手机暂停采样时，家里持续运行的 HA 仍能记录行程和充电。打开 LeapMore，选择「手机记录 + HA 同步」，就能把同一辆车的历史合在一起，重叠里程只算一次。</p>
-          <details class="setup"><summary>如何连接两端<svg class="icon" aria-hidden="true"><use href="#i-next"/></svg></summary>
-            <p>先在 HA 添加零跑汽车集成，启用历史记录。在 LeapMore「记录」页点右上角的齿轮，选择「HA 同步」或「手机记录 + HA 同步」。填入 HA 服务器地址，登录并授权，返回后 App 会识别车辆并同步记录。</p>
-            <button type="button" class="text-link" data-screen="data-sources" aria-haspopup="dialog">查看设置截图<svg class="icon" aria-hidden="true"><use href="#i-out"/></svg></button>
-          </details>
+          <p>关掉 App 后，运行中的后端仍能记录行程和充电。没有服务器可以复制魔搭模板，家里已有 Home Assistant 或 Docker 也能用。</p>
+          <p>只在后端登录零跑，手机配对即可。手机已登录，也可以只同步同一辆车的记录。</p>
+          <a class="button secondary setup" href="./deploy/">查看后端部署教程<svg class="icon" aria-hidden="true"><use href="#i-next"/></svg></a>
         </div>
         <div class="sync-demo">
           <div class="sync-head"><b>同一辆车的行程</b><span>合并演示</span></div>
@@ -206,9 +204,9 @@
     <section class="section wrap install-section" id="download" aria-labelledby="download-title">
       <div class="install-intro">
         <h2 id="download-title">下载与安装</h2>
-        <p class="for-app">LeapMore 免费开源。登录零跑账号选车，或点「使用演示账号」先体验。页面截图来自开发版，实际功能以安装版本、车型和账号权限为准。</p>
+        <p class="for-app">LeapMore 免费开源。可在手机上登录零跑账号，也可以连接自己的后端。页面截图来自开发版，实际功能以安装版本、车型和账号权限为准。</p>
         <p class="for-ha">安装零跑汽车 Home Assistant 集成后，建议使用单独的零跑子账号登录，避免影响官方 App 的登录状态。</p>
-        <div class="install-links">
+        <div class="install-links"><a class="text-link for-app" href="./deploy/">后端部署教程</a><a class="text-link for-ha" href="./deploy/#ha">手机配对教程</a>
           <a class="text-link" data-releases href="https://github.com/MiRaToo/LeapMore/releases">全部版本<svg class="icon" aria-hidden="true"><use href="#i-out"/></svg></a>
           <a class="text-link" data-mirror href="https://gitcode.com/MiraRato/LeapMore/releases">GitCode 镜像<svg class="icon" aria-hidden="true"><use href="#i-out"/></svg></a>
         </div>

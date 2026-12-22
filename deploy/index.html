@@ -1,0 +1,449 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#06090b">
+  <meta name="referrer" content="no-referrer">
+  <title>后端部署教程 · 魔搭、Home Assistant 和 Docker | LeapMore</title>
+  <meta name="description" content="零基础也能跟着做。复制魔搭创空间、接入已有 Home Assistant 或部署 Docker，用短信登录零跑子账号，配对 LeapMore 并核对行程和充电记录。">
+  <link rel="canonical" href="https://leapmore.mirato66.cloud/deploy/">
+  <link rel="icon" type="image/png" href="../assets/app-icon.png">
+  <link rel="stylesheet" href="../style.css?v=020guide1">
+  <link rel="stylesheet" href="./guide.css?v=1">
+  <script src="./guide.js?v=1" defer></script>
+</head>
+<body class="guide">
+  <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <symbol id="cloud" viewBox="0 0 24 24"><path d="M7 18a4.5 4.5 0 0 1-.4-9A6 6 0 0 1 18 9.5 4 4 0 0 1 17.5 18H7Z"/><path d="M9.5 13l1.7 1.7L15 11"/></symbol>
+    <symbol id="home" viewBox="0 0 24 24"><path d="M3 10.5 12 3l9 7.5V20H3Z"/><path d="M12 20v-8m-3 2 3 3 3-3"/><circle cx="12" cy="10.5" r="1.2"/></symbol>
+    <symbol id="server" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="6" rx="2"/><rect x="3" y="14" width="18" height="6" rx="2"/><path d="M7 7h.1M7 17h.1M12 7h5M12 17h5"/></symbol>
+    <symbol id="go" viewBox="0 0 24 24"><path d="M4 12h16m-7-7 7 7-7 7"/></symbol>
+    <symbol id="out" viewBox="0 0 24 24"><path d="M6 18 18 6M7 6h11v11"/></symbol>
+    <symbol id="check" viewBox="0 0 24 24"><path d="m5 12 4 4 10-10"/></symbol>
+  </svg>
+  <a class="skip" href="#guide">跳至操作步骤</a>
+  <header class="site-head">
+    <div class="guide-wrap head-inner">
+      <a class="brand" href="../" aria-label="LeapMore 首页"><svg viewBox="0 0 36 34" fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="5" aria-hidden="true"><path d="M11 3 3.6 26Q2.5 31 7 31H28"/><path d="M26 3v14m-7-7h14" stroke="var(--accent)"/></svg><span>LeapMore</span></a>
+      <a class="back-site" href="../">返回首页</a>
+      <a class="button secondary" href="../#download">下载 App<svg class="icon" aria-hidden="true"><use href="#go"/></svg></a>
+    </div>
+  </header>
+  <main class="guide-wrap">
+    <div class="intro" id="options">
+      <div>
+        <h1>后端部署教程</h1>
+        <p>后端是帮你记录行程和充电的服务。只要它正常运行，关掉 App 也能记录。<br>只想用手机的用户可以跳过部署，直接在 LeapMore 登录零跑账号。</p>
+      </div>
+      <svg class="diagram" viewBox="0 0 270 92" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round">
+        <path d="M59 46h47m61 0h56" opacity=".72" stroke-dasharray="2 6"/>
+        <g class="node"><rect x="2" y="20" width="54" height="52" rx="16"/><rect x="108" y="20" width="54" height="52" rx="16"/><rect x="214" y="20" width="54" height="52" rx="16"/></g>
+        <path d="M16 49v-4l3-3 3-6h14l3 6 3 3v7H16zm3-7h20m-19 5h3m12 0h3m-19 6v3m20-3v3"/>
+        <use href="#cloud" width="32" height="32" x="119" y="30" stroke-width="1.45"/>
+        <rect x="233" y="33" width="16" height="26" rx="4"/><path d="M239 55h4"/>
+      </svg>
+    </div>
+    <div class="choices">
+      <p class="question" id="choose">选一个适合你的部署方式</p>
+      <nav class="options" aria-labelledby="choose">
+        <a href="#modelscope" data-source="modelscope">
+          <svg class="icon" aria-hidden="true"><use href="#cloud"/></svg>
+          <span><b>魔搭创空间 <em>新手推荐</em></b><small>没有服务器，在线复制模板</small></span>
+        </a>
+        <a href="#ha" data-source="ha">
+          <svg class="icon" aria-hidden="true"><use href="#home"/></svg>
+          <span><b>Home Assistant</b><small>家里已经装了 HA</small></span>
+        </a>
+        <a href="#docker" data-source="docker">
+          <svg class="icon" aria-hidden="true"><use href="#server"/></svg>
+          <span><b>Docker</b><small>有 NAS 或服务器，会配置 HTTPS</small></span>
+        </a>
+      </nav>
+      <div class="setting interactive">
+        <span id="how">手机怎么连接？</span>
+        <div role="group" aria-labelledby="how" class="switch">
+          <button type="button" data-mode="full" aria-pressed="true">完整连接</button>
+          <button type="button" data-mode="records" aria-pressed="false">仅同步记录</button>
+        </div>
+        <p data-use="full">零跑账号只在后端登录。手机配对后，就能按授权看车况、控车和同步记录。</p>
+        <p data-use="records">保留手机登录和控车。后端用另一个获授权的零跑账号，只同步同一辆车的历史。</p>
+      </div>
+      <div class="setting interactive" data-for="ha">
+        <span id="which-ha">HA 地址怎么开头？</span>
+        <div role="group" aria-labelledby="which-ha" class="switch">
+          <button type="button" data-net="https" aria-pressed="true">https://</button>
+          <button type="button" data-net="lan" aria-pressed="false">http://</button>
+        </div>
+        <p data-via="https">有受信任的 HTTPS 地址就选这个。手机先用 HA 管理员账号授权，再填 12 位配对码。</p>
+        <p data-via="lan">仅限可信的家庭网络。手机和 HA 需在同一局域网，使用私网 IP、实际端口和长码。</p>
+      </div>
+    </div>
+    <noscript><p>下面显示所有方案。按每步上方的设备名称和你的连接方式阅读即可。开启 JavaScript 可以一次只看一种方案。</p></noscript>
+    <div class="walkthrough" id="guide">
+      <aside class="toc interactive">
+        <div class="toc-title"><strong id="route-title"></strong><button id="view" type="button" aria-expanded="false">展开全部</button></div>
+        <nav aria-label="操作步骤" id="chapters"></nav>
+        <label class="jump">跳到某一步<select aria-label="跳到某一步" id="jump"></select></label>
+      </aside>
+      <div class="reader">
+        <div id="steps">
+          <section class="step" id="modelscope" data-for="modelscope" data-label="准备两份密文">
+            <p class="step-meta">电脑 · 魔搭公开模板</p>
+            <h2>打开模板，保存两份密文</h2>
+            <p>准备一个魔搭账号、一部装有 <a href="../#download">LeapMore 0.2.0 或更新版</a> 的手机，以及能接收短信、已获得车辆共享权限的零跑子账号。</p>
+            <details><summary>什么是零跑子账号？怎样拿到车辆授权？</summary>
+              <p>用另一个手机号注册零跑账号。请车主在零跑官方 App 的「我的 → 我的车辆 → 车辆共享 / 授权用车」邀请这个手机号，接收方接受邀请。先确认能看到这辆车，再到后端登录。不同版本的菜单名称可能略有区别。</p>
+              <p data-use="full">完整连接只需后端登录这个子账号。后续请勿在其他设备重复登录同一个账号，以免把后端挤下线。</p>
+              <p data-use="records">保留手机直连时，给后端另一个已共享同一辆车的账号。两边反复登录同一账号可能互相挤下线。</p>
+            </details>
+            <a class="button primary" href="https://modelscope.cn/studios/Sumitt/leapmore-backend" target="_blank" rel="noopener noreferrer">打开魔搭部署模板<svg class="icon" aria-hidden="true"><use href="#out"/></svg></a>
+            <ol>
+              <li>在新打开的魔搭页面登录，进入模板的<strong>「内容」</strong>。这里仅用来准备自己的副本，不在公开模板登录零跑。</li>
+              <li>点<strong>「生成两份密文」</strong>。密文是自动生成的长密码。分别点「复制」，按下面的名称存进自己的密码管理器。</li>
+            </ol>
+            <dl class="mapping">
+              <div><dt>数据密钥 <code>LEAPMORE_DATA_KEY</code></dt><dd>用来读取档案。丢失后无法用原备份恢复记录。</dd></div>
+              <div><dt>管理员密文 <code>LEAPMORE_ADMIN_TOKEN</code></dt><dd>用于进入自己空间里的管理台。登录管理台时只填它的值。</dd></div>
+            </dl>
+            <p class="tip">先保存再离开。刷新模板后无法找回原值。两份密文都不要填进手机 App，也不要发给别人。</p>
+            <p class="checkpoint">已分别保存两个不同的值。保留模板页面，继续复制空间。</p>
+          </section>
+          <section class="step" data-for="modelscope" data-label="复制非公开空间">
+            <p class="step-meta">电脑 · 魔搭复制表单</p>
+            <h2>把模板复制到自己的账号</h2>
+            <p>点模板里的「复制到我的魔搭」，或直接打开下面的表单。无需下载或上传文件。</p>
+            <a class="button primary" href="https://modelscope.cn/studios/fork?target=Sumitt/leapmore-backend" target="_blank" rel="noopener noreferrer">打开复制表单<svg class="icon" aria-hidden="true"><use href="#out"/></svg></a>
+            <ol>
+              <li>空间名称用英文，例如 <code>my-leapmore</code>。<strong>先把可见性改成「非公开」</strong>，再填密文。</li>
+              <li>选 <strong>Docker</strong> 和<strong>免费 CPU</strong>。如需填写端口，填 <code>7860</code>。核对费用为 0，只有付费资源时先停在这里。</li>
+              <li>找到<strong>「密文变量」</strong>，逐行添加下面两项。左栏填变量名，右栏粘贴上一步保存的对应值。不能放进普通环境变量或公开文件。</li>
+            </ol>
+            <div class="example">
+              <div class="example-title">密文变量填写示意 <span>这里只复制名称</span></div>
+              <div class="copy-row"><code>LEAPMORE_DATA_KEY</code><button type="button" data-copy>复制名称</button></div>
+              <p>值填刚才保存的「数据密钥」</p>
+              <div class="copy-row"><code>LEAPMORE_ADMIN_TOKEN</code><button type="button" data-copy>复制名称</button></div>
+              <p>值填刚才保存的「管理员密文」</p>
+            </div>
+            <p>首次保留模拟模式，<code>LEAPMORE_SIMULATE</code> 的默认值为 <code>1</code>。点<strong>「复制创空间」</strong>，等待构建完成。</p>
+            <p class="checkpoint">空间属于你本人，可见性为「非公开」，状态为「运行中」。</p>
+            <details><summary>只有「排队中」或「构建中」怎么办？</summary><p>等待资源分配和首次构建。先别重复复制或切换付费资源。若显示失败，打开构建日志，核对 Docker、端口、变量名称和免费资源余量。</p></details>
+          </section>
+          <section class="step" data-for="modelscope" data-label="从模拟车切到真车">
+            <p class="step-meta">电脑 · 自己的魔搭创空间</p>
+            <h2>先打开管理台，再切换到真实车辆</h2>
+            <div class="illustrated">
+              <ol>
+                <li>进入<strong>自己的空间 → 内容</strong>。在「管理员密文」里粘贴之前保存的管理员密文值，点「进入管理台」。</li>
+                <li>显示「模拟环境」和示例车就说明服务已启动。此时没有短信登录框，模拟车也不会变成你的车。</li>
+              </ol>
+              <figure><img width="940" height="562" src="./unlock.png" alt="管理台解锁界面，管理员密文输入框位于进入管理台按钮上方"><figcaption>管理台示例 · 粘贴管理员密文的值</figcaption></figure>
+            </div>
+            <details><summary>仍然只看到「生成两份密文」？</summary><p>先核对空间所有者。如果是自己的副本，到「空间管理 → 部署设置」补齐两条运行时密文变量，保存后重新部署。已有档案要沿用原数据密钥。</p></details>
+            <p class="tip">接入真车前请确认空间非公开、车主已授权，且你愿意让该平台托管车辆会话、位置和记录。免费空间可能休眠，停机期间可能漏记。</p>
+            <p>准备好后，进入<strong>「空间管理 → 部署设置」</strong>，在普通环境变量里添加或修改这一项。名称和值分两栏填写。</p>
+            <div class="example">
+              <div class="copy-row"><code>LEAPMORE_SIMULATE</code><button type="button" data-copy>复制名称</button></div>
+              <p>值填数字 <strong>0</strong>，保留原来的两份密文。</p>
+            </div>
+            <p>保存并重新部署。等状态回到「运行中」，重新打开「内容」，用原管理员密文再次进入。</p>
+            <p class="checkpoint">首次登录时可见「在后端登录零跑子账号」。原来的模拟配对不会带到真实环境。</p>
+          </section>
+          <section class="step" id="ha" data-for="ha" data-label="接入零跑汽车">
+            <p class="step-meta">电脑 · Home Assistant</p>
+            <h2>让 HA 先看到你的车</h2>
+            <p>准备好 HA 管理员账号和 <a href="../#download">LeapMore 0.2.0 或更新版</a>。已有 LeapToHA 0.4.0 或更新版、车况也能刷新，可直接看下一步。</p>
+            <details><summary>什么是零跑子账号？怎样拿到车辆授权？</summary>
+              <p>用另一个手机号注册零跑账号。请车主在零跑官方 App 的「我的 → 我的车辆 → 车辆共享 / 授权用车」邀请这个手机号，接收方接受邀请。先确认能看到这辆车，再到后端登录。不同版本的菜单名称可能略有区别。</p>
+              <p data-use="full">完整连接只需后端登录这个子账号。后续请勿在其他设备重复登录同一个账号，以免把后端挤下线。</p>
+              <p data-use="records">保留手机直连时，给后端另一个已共享同一辆车的账号。两边反复登录同一账号可能互相挤下线。</p>
+            </details>
+            <ol>
+              <li>在 HA 的「设置 → 应用市场（Marketplace）」搜索 <code>ha-leapmotor-cn</code>，点「零跑汽车 → 安装」。如提示重启，按提示完成重启。</li>
+              <li>打开配置向导。没有弹出时，去<strong>「设置 → 设备与服务 → 添加集成」</strong>搜索「零跑汽车」。</li>
+              <li>输入已获得共享权限的零跑子账号手机号，提交后把短信验证码填回 HA。已有条目若提示登录失效，在原条目点「重新认证」。</li>
+            </ol>
+            <details><summary>没有应用市场，或搜不到零跑汽车？</summary>
+              <p>先备份 HA。<a href="https://github.com/MiRaToo/ha-leapmotor-cn/releases/download/v0.4.0/LeapToHA-v0.4.0-HomeAssistant.zip">下载 HA 集成 0.4.0</a> 并解压。把里面的 <code>custom_components/leapmotor</code> 文件夹复制到 HA 配置目录的 <code>custom_components</code> 里，没有就新建。</p>
+              <p>最终文件应位于 <code>/config/custom_components/leapmotor/manifest.json</code>，别多套一层目录。重启 HA，回到上面的第 2 项。升级请保留原配置条目和历史文件。<a href="https://github.com/MiRaToo/ha-leapmotor-cn/blob/v0.4.0/docs/SETUP.md" target="_blank" rel="noopener noreferrer">查看安装说明</a></p>
+            </details>
+            <p class="checkpoint">在「设置 → 设备与服务 → 零跑汽车」能找到自己的车，电量等车况能正常更新。</p>
+          </section>
+          <section class="step" data-for="ha" data-label="准备手机和地址">
+            <p class="step-meta">手机 · LeapMore</p>
+            <h2>按你平常访问 HA 的地址连接</h2>
+            <p>看浏览器里 HA 地址最开头的几个字母。如果和下方不同，在<a href="#options" data-options>页面顶部切换地址类型</a>。</p>
+            <div class="illustrated entrance">
+              <div>
+                <h3>先找对手机入口</h3>
+                <p><span data-use="full">打开 LeapMore 登录页，点<strong>「连接个人后端」</strong>。已有手机登录时，进入「我的 → 连接个人后端」，选「切换到后端」。</span><span data-use="records">保留手机登录，打开 LeapMore 的<strong>「我的 → 记录与数据源 → 仅同步记录」</strong>。</span></p>
+                <p data-use="full">新配对从「其他方式」里的大按钮进入。下方「连接 Home Assistant」是原来的 HA 入口。</p>
+                <p data-use="records">点带有「保留手机登录」说明的那一行。下方「HA 同步」是原来的同步入口。</p>
+              </div>
+              <figure data-use="full"><img loading="lazy" src="./phone-entry.png" width="688" height="364" alt="登录页的其他方式区域，第一行蓝色文字按钮为连接个人后端"><figcaption>登录页 · 点「连接个人后端」</figcaption></figure>
+              <figure data-use="records"><img loading="lazy" src="./phone-records.png" width="724" height="664" alt="记录方式下的仅同步记录入口，位于 HA 同步上方"><figcaption>记录与数据源 · 点「仅同步记录」</figcaption></figure>
+            </div>
+            <ol>
+              <li data-via="https">选<strong>「Home Assistant → HTTPS」</strong>，点「授权 Home Assistant」。用能在手机浏览器正常打开的 HTTPS 地址，在自己的 HA 页面完成管理员授权，再返回 LeapMore。</li>
+              <li data-via="lan">让手机连上家里的 Wi-Fi，允许 App 访问本地网络。选<strong>「Home Assistant → 局域网 HTTP」</strong>，在「HA 局域网地址」填写 HA 直接监听的私网地址和端口。</li>
+              <li data-via="lan">例如 <code>http://192.168.1.10:8123</code>。请换成自己的 IP 和实际端口，只填到端口为止。安卓上如有「检查地址」可先点一下，不会用掉配对码。iPhone 可直接继续。</li>
+            </ol>
+            <p class="tip" data-via="https">只给自己的 HA 授权。HA 管理员账号本身仍有管理权限。这里登录的是 Home Assistant，零跑短信登录只在集成中完成。</p>
+            <p class="tip" data-via="lan">仅在可信家庭网络使用。App 的专用接口会加密车辆请求与回复，但 HTTP 网页中的账号和配对码仍可能泄露。请勿把 HTTP 端口开放到公网。</p>
+            <details data-via="lan"><summary>填了 :8123 还是不通？</summary><p>确认端口确实是 8123。只用直连的 10.*、192.168.* 或 172.16.* 至 172.31.* 地址。不要填域名、跳转地址、代理端口或仪表盘路径。检查路由器是否开启访客网络隔离。外出后无法直连时，改用受信任的 HTTPS 地址并重新配对。</p></details>
+            <p class="checkpoint" data-via="https">已回到 LeapMore，能看到「一次性配对码」。保留此页面。</p>
+            <p class="checkpoint" data-via="lan">手机显示「局域网加密配对码」输入框。保留此页，下一步去 HA 取长码。</p>
+          </section>
+          <section class="step" data-for="ha" data-label="给这部手机授权">
+            <p class="step-meta">手机浏览器或电脑 · Home Assistant</p>
+            <h2>为这辆车打开 LeapMore 接入</h2>
+            <p>需要把配对码粘贴到手机时，建议直接在这部手机的浏览器里打开自己的 HA。取码后切回 LeapMore 即可。</p>
+            <p>在「设置 → 设备与服务 → 零跑汽车」找到目标车，打开<strong>「配置」</strong>（齿轮）。逐项核对后再提交。</p>
+            <div class="example checks">
+              <div class="example-title">配置选项示意 <span>请在 HA 中勾选</span></div>
+              <p>允许 LeapMore 接入这辆车</p>
+              <p>生成一次性配对码</p>
+              <p data-use="full" class="off">仅允许同步记录</p>
+              <p data-use="records">仅允许同步记录</p>
+              <p data-via="https" class="off">本次使用局域网加密配对（HTTP）</p>
+              <p data-via="lan">本次使用局域网加密配对（HTTP）</p>
+            </div>
+            <p data-use="full">完整连接请<strong>留空「仅允许同步记录」</strong>。在「额外授权」核对里程与历史、位置、车图、远程控制和蓝牙等选项。首次设置预选可用权限，已有配置会沿用原选择。</p>
+            <p data-use="records">只补记录时，<strong>勾选「仅允许同步记录」</strong>，确保已允许「里程、历史记录与能耗」。想看路线还要勾选「仅同步记录时包含历史轨迹」。</p>
+            <p>点<strong>「提交」</strong>，下一页会显示配对码。先别关闭窗口。</p>
+            <p class="checkpoint" data-via="https">应看到 12 位配对码。下一步复制后，还要再提交一次。</p>
+            <p class="checkpoint" data-via="lan">应看到以 <code>lmi1.</code> 开头的长码。如果只有 12 位，请返回核对 HTTP 选项。</p>
+          </section>
+          <section class="step" data-for="ha" data-label="复制配对码并提交">
+            <p class="step-meta">手机浏览器或电脑 · Home Assistant</p>
+            <h2>复制配对码，再点一次「提交」</h2>
+            <p data-via="https">核对车和权限，复制完整的 <strong>12 位配对码</strong>。这是本次给手机用的码，与之前的短信验证码不同。</p>
+            <p data-via="lan">从 <code>lmi1.</code> 开始复制<strong>整条长码</strong>，包括前缀和小数点。不要手打、截屏或发到群里。</p>
+            <div class="sequence" aria-label="复制后再提交">
+              <b>复制<span data-via="lan">完整长码</span><span data-via="https">12 位码</span></b><span aria-hidden="true">→</span><b>点「提交」</b><span aria-hidden="true">→</span><b>回到手机</b>
+            </div>
+            <p class="tip"><strong>只复制就关掉弹窗，配对码不会生效。</strong> 在显示配对码的同一个窗口点「提交」。等待车辆条目重新加载完再配对。</p>
+            <p class="checkpoint">提交后 5 分钟内使用，只能成功配对一次。过期、用过、HA 重启或重新发码后，请使用新码。</p>
+          </section>
+          <section class="step" id="docker" data-for="docker" data-label="在主机启动服务">
+            <p class="step-meta">电脑或 NAS · 终端</p>
+            <h2>下载 Docker 包，先用模拟车启动</h2>
+            <p>这条路线需要一台能长期开机的主机、<a href="https://docs.docker.com/compose/gettingstarted/" target="_blank" rel="noopener noreferrer">Docker 和 Compose</a>、Python 3，以及手机信任的 HTTPS 地址。如果不熟悉这些工具，建议<a href="#modelscope" data-source-link>改用魔搭</a>。</p>
+            <details><summary>什么是零跑子账号？怎样拿到车辆授权？</summary>
+              <p>用另一个手机号注册零跑账号。请车主在零跑官方 App 的「我的 → 我的车辆 → 车辆共享 / 授权用车」邀请这个手机号，接收方接受邀请。先确认能看到这辆车，再到后端登录。不同版本的菜单名称可能略有区别。</p>
+              <p data-use="full">完整连接只需后端登录这个子账号。后续请勿在其他设备重复登录同一个账号，以免把后端挤下线。</p>
+              <p data-use="records">保留手机直连时，给后端另一个已共享同一辆车的账号。两边反复登录同一账号可能互相挤下线。</p>
+            </details>
+            <a class="button primary" href="https://github.com/MiRaToo/ha-leapmotor-cn/releases/download/v0.4.0/LeapMore-v0.4.0-Docker.zip">下载 Docker 部署包 · 0.4.0</a>
+            <ol>
+              <li>解压到固定目录，找到 <code>compose.yaml</code>。在这个目录打开终端。使用 NAS 时，请在 NAS 主机上运行命令。</li>
+              <li>首次安装依次执行下面三行。第一行创建配置文件，第二行构建并启动服务，第三行查看状态。</li>
+            </ol>
+            <div class="commands"><code>python3 tools/create_service_env.py
+docker compose up -d --build
+docker compose ps</code><button type="button" data-copy>复制命令</button></div>
+            <p>打开同一目录的 <code>.env</code> 文件（可能需要显示隐藏文件）。把 <code>LEAPMORE_DATA_KEY</code> 和 <code>LEAPMORE_ADMIN_TOKEN</code> 等号右侧的值分别保存到密码管理器。前者用来读取档案，后者用来解锁管理台。</p>
+            <p class="tip">已有实例请保留原项目目录、数据卷和原密钥，切勿覆盖 <code>.env</code> 或上传它。升级前先下载加密备份。</p>
+            <p class="checkpoint">看到 leapmore 服务状态为 Up 或 running。先保留模拟模式。</p>
+            <details><summary>提示找不到命令或配置文件？</summary><p>先执行 <code>python3 --version</code> 和 <code>docker compose version</code> 检查安装。确认 Docker 正在运行、终端所在目录能看到 <code>compose.yaml</code> 和 <code>tools</code>。如果提示已有 .env，请保留原文件。</p></details>
+          </section>
+          <section class="step" data-for="docker" data-label="准备手机能访问的地址">
+            <p class="step-meta">电脑或 NAS · 网络设置</p>
+            <h2>让手机通过 HTTPS 找到服务</h2>
+            <p>有浏览器的部署主机可以打开 <code>http://127.0.0.1:7860/</code> 检查管理台。<strong>手机不能填这个地址</strong>，手机上的 127.0.0.1 指手机自己。</p>
+            <ol>
+              <li>在主机设置反向代理，也就是让你的 HTTPS 域名把请求转给本机服务。用有效证书，限制为可信设备或网络可访问。手机需要能解析并打开这个域名。</li>
+              <li>参考下方填写转发规则。完整转发请求路径、POST 和授权头，不记录请求正文或密钥。请勿把管理端口直接暴露到公网。</li>
+            </ol>
+            <dl class="mapping">
+              <div><dt>来源 · 手机访问</dt><dd>HTTPS，端口 443，你自己的域名，例如 <code>car.example.com</code>。示例域名不可直接使用。</dd></div>
+              <div><dt>目标 · 同一台主机上的代理</dt><dd>HTTP，地址 <code>127.0.0.1</code>，端口 <code>7860</code>。若代理在独立容器中，它的 127.0.0.1 并非宿主机。默认部署请用宿主机上的代理。</dd></div>
+            </dl>
+            <p>编辑 <code>.env</code>，把 <code>LEAPMORE_PUBLIC_URL</code> 的值改成自己的完整 HTTPS 地址，例如 <code>https://car.example.com</code>。不加账号、密码、参数或路径。保存后执行下面的命令。</p>
+            <div class="commands"><code>docker compose up -d</code><button type="button" data-copy>复制命令</button></div>
+            <p class="checkpoint">在手机浏览器用自己的 HTTPS 地址打开，能看见「解锁管理台」，没有证书警告。此处仅需确认能打开。</p>
+          </section>
+          <section class="step" data-for="docker" data-label="切换到真实车辆">
+            <p class="step-meta">电脑或 NAS · 部署目录</p>
+            <h2>检查管理台，关闭模拟模式</h2>
+            <div class="illustrated">
+              <ol>
+                <li>用浏览器打开自己的服务地址。在「管理员密文」填 <code>LEAPMORE_ADMIN_TOKEN</code> 等号右侧的值，点「进入管理台」。</li>
+                <li>看到「模拟环境」就说明服务在运行。确认只有自己和可信设备能访问它，再接入真实车辆。</li>
+              </ol>
+              <figure><img width="940" height="562" src="./unlock.png" alt="管理员密文输入框及进入管理台按钮"><figcaption>管理台示例 · 密文来自 .env</figcaption></figure>
+            </div>
+            <p>在 <code>.env</code> 里把 <code>LEAPMORE_SIMULATE=1</code> 改为 <strong><code>LEAPMORE_SIMULATE=0</code></strong>，其他密钥保持不变。保存文件，在原目录执行以下命令。</p>
+            <div class="commands"><code>docker compose up -d</code><button type="button" data-copy>复制命令</button></div>
+            <p class="checkpoint">刷新网页，重新用管理员密文解锁。首次登录时应能看到零跑手机号输入框，真实车辆需重新配对。</p>
+          </section>
+          <section class="step" data-for="modelscope docker" data-label="短信登录和开启记录">
+            <p class="step-meta">电脑 · 自己的后端管理台</p>
+            <h2>登录零跑，开启后台记录</h2>
+            <p data-use="records" class="tip">后端使用另一个已获这辆车共享权限的零跑账号。手机原有登录保持不变。</p>
+            <div class="illustrated">
+              <div>
+                <h3>先登录零跑子账号</h3>
+                <p>在「在后端登录零跑子账号」输入子账号手机号，点<strong>「发送验证码」</strong>。把收到的短信验证码填回同一个网页，点<strong>「完成登录」</strong>。</p>
+                <p>如果已经能看到自己的车，直接核对车辆尾号。</p>
+              </div>
+              <figure><img width="940" height="618" src="./sms.png" alt="同一个网页里，上方输入手机号并发送验证码，下方填短信验证码并完成登录"><figcaption>管理台示例 · 短信码只填在这里</figcaption></figure>
+            </div>
+            <div class="illustrated">
+              <div>
+                <h3>再给每辆车开启记录</h3>
+                <p>找到「后台记录」，勾选<strong>「后台采集车况并保存记录」</strong>，点<strong>「保存」</strong>。多辆车要分别保存。</p>
+                <p>电池容量不确定时保留默认值。它影响后端后续能耗估算，不会改写历史或手机上的设置。</p>
+              </div>
+              <figure><img width="940" height="902" src="./collect.png" alt="示例车辆的后台记录选项已勾选，右下角有保存按钮"><figcaption>保存前示例 · 电池容量以自己的车为准</figcaption></figure>
+            </div>
+            <p class="checkpoint">车辆尾号一致。保存后可先显示「等待采集」，收到车况后会显示「采集中」或「行程中」。</p>
+            <details><summary>收不到短信，或没有看到车辆？</summary><p>没有手机号输入框时，先检查模拟模式是否已关闭、服务是否已重新部署。收不到短信时，核对手机号和短信拦截设置，避免连续发送。登录后没车，先确认已接受车辆共享，再点「更新车辆」。提示「未授予里程权限」时，先由车主补充授权。</p></details>
+          </section>
+          <section class="step" data-for="modelscope" data-label="准备魔搭只读令牌">
+            <p class="step-meta">手机 · 魔搭账号设置</p>
+            <h2>给自己的手机准备只读令牌</h2>
+            <p>私有空间会先核对访问者身份。令牌是魔搭给你的访问凭证，和两份管理台密文分开保管。先准备好它，再去生成有时限的配对码。</p>
+            <a class="button primary" href="https://modelscope.cn/my/settings/token" target="_blank" rel="noopener noreferrer">打开魔搭令牌设置<svg class="icon" aria-hidden="true"><use href="#out"/></svg></a>
+            <ol>
+              <li>用<strong>刚才复制空间的魔搭账号</strong>登录。新建访问令牌，名称可填 <code>LeapMore</code>，权限选<strong>「仅读权限」</strong>，无需写权限。</li>
+              <li>复制以 <code>ms-</code> 开头的完整令牌，暂存到自己的密码管理器。稍后在 LeapMore 的「魔搭访问令牌」一栏粘贴。</li>
+            </ol>
+            <p class="tip">只读令牌也可能读取你账号下的其他私有资源。只在自己的手机上使用。请勿粘贴到模板、创空间变量、网址或聊天里，也不要借给家人。</p>
+            <p data-use="full">「只读」指魔搭账号的权限。车辆能否控制由零跑共享权限和这次手机配对授权决定。</p>
+            <p class="checkpoint">已经单独保存自己的魔搭令牌。后续配对时不需要把空间改成公开。</p>
+          </section>
+          <section class="step" data-for="modelscope docker" data-label="生成手机配对码">
+            <p class="step-meta">自己的后端管理台 · 配对新手机</p>
+            <h2>选车并生成一次性配对码</h2>
+            <p>手机先装好 <a href="../#download">LeapMore 0.2.0 或更新版</a>。准备好 App 后再取码，避免超时。</p>
+            <div class="illustrated entrance">
+              <div>
+                <h3>先找对手机入口</h3>
+                <p><span data-use="full">打开 LeapMore 登录页，点<strong>「连接个人后端」</strong>。已有手机登录时，进入「我的 → 连接个人后端」，选「切换到后端」。</span><span data-use="records">保留手机登录，打开 LeapMore 的<strong>「我的 → 记录与数据源 → 仅同步记录」</strong>。</span></p>
+                <p data-use="full">新配对从「其他方式」里的大按钮进入。下方「连接 Home Assistant」是原来的 HA 入口。</p>
+                <p data-use="records">点带有「保留手机登录」说明的那一行。下方「HA 同步」是原来的同步入口。</p>
+              </div>
+              <figure data-use="full"><img loading="lazy" src="./phone-entry.png" width="688" height="364" alt="登录页的其他方式区域，第一行蓝色文字按钮为连接个人后端"><figcaption>登录页 · 点「连接个人后端」</figcaption></figure>
+              <figure data-use="records"><img loading="lazy" src="./phone-records.png" width="724" height="664" alt="记录方式下的仅同步记录入口，位于 HA 同步上方"><figcaption>记录与数据源 · 点「仅同步记录」</figcaption></figure>
+            </div>
+            <h3>在管理台生成配对码</h3>
+            <p>为了方便复制，可以在自己手机的浏览器里打开管理台，然后切回 App 粘贴。</p>
+            <p data-for="modelscope">在魔搭登录后进入自己创空间的「内容」，用管理员密文解锁。保持魔搭内嵌的管理台页面打开。</p>
+            <ol>
+              <li>找到<strong>「配对新手机」</strong>，对照尾号勾选这辆车。</li>
+              <li data-use="full">完整连接请<strong>留空「仅允许同步记录」</strong>。默认选中车辆可用的全部权限。核对里程、位置、媒体、远程控车和蓝牙等选项，不需要的可取消。</li>
+              <li data-use="records"><strong>勾选「仅允许同步记录」</strong>。要在手机上补看行驶路线，再勾选「位置与轨迹」。手机原来的控车权限保持不变。</li>
+              <li data-for="modelscope">点「生成一次性配对码」，再点<strong>「复制配对链接」</strong>。请复制完整链接，里面已有地址和一次性码。不要复制浏览器地址栏或 <code>ms.show</code> 预览网址。</li>
+              <li data-for="docker">点「生成一次性配对码」，再点<strong>「复制配对码」</strong>。手机还需要刚才验证过的 HTTPS 地址。</li>
+            </ol>
+            <p class="tip">配对码只供本机使用。请勿转发、截图或粘贴到本教程。每部手机都要单独生成。</p>
+            <p class="checkpoint">配对码已复制，5 分钟内完成下一步。过期或已用过时，回这里重新生成。</p>
+          </section>
+          <section class="step" data-label="在手机完成配对">
+            <p class="step-meta">手机 · LeapMore</p>
+            <h2>回到手机，把配对信息填对</h2>
+            <p data-for="modelscope docker"><span data-use="full">打开 LeapMore 登录页，点<strong>「连接个人后端」</strong>。已有手机登录时，进入「我的 → 连接个人后端」，选「切换到后端」。</span><span data-use="records">保留手机登录，打开 LeapMore 的<strong>「我的 → 记录与数据源 → 仅同步记录」</strong>。</span></p>
+            <div class="illustrated phone-fields">
+              <div>
+                <div data-for="modelscope">
+                  <p>后端类型选<strong>「魔搭」</strong>。按下面的对应关系填写。</p>
+                  <dl class="mapping">
+                    <div><dt>创空间地址或配对链接</dt><dd>粘贴「复制配对链接」得到的整条链接。App 会识别地址并填入一次性配对码。</dd></div>
+                    <div><dt>魔搭访问令牌</dt><dd>粘贴自己保存的 <code>ms-</code> 开头的只读令牌。还没准备好时可点「去魔搭获取」。</dd></div>
+                  </dl>
+                  <p>这里不填零跑密码、数据密钥或管理员密文。复制链接后若配对码仍为空，检查是否复制了整条链接。</p>
+                </div>
+                <div data-for="docker">
+                  <p>后端类型选<strong>「Docker」</strong>。</p>
+                  <dl class="mapping">
+                    <div><dt>服务器地址</dt><dd>手机浏览器验证过的 HTTPS 地址。不要填 <code>127.0.0.1</code> 或本机的 HTTP 地址。</dd></div>
+                    <div><dt>一次性配对码</dt><dd>用「复制配对码」得到的值。无需魔搭令牌或管理员密文。</dd></div>
+                  </dl>
+                </div>
+                <div data-for="ha">
+                  <p data-via="https">回到已授权的「Home Assistant → HTTPS」，核对是同一个 HA 地址。在<strong>「一次性配对码」</strong>粘贴刚提交的 12 位码。</p>
+                  <p data-via="lan">回到「Home Assistant → 局域网 HTTP」，核对私网地址和端口。在<strong>「局域网加密配对码」</strong>粘贴以 <code>lmi1.</code> 开头的完整长码。</p>
+                </div>
+              </div>
+              <div class="form-preview">
+                <figure data-for="modelscope" data-use="full"><img src="./studio-form.png" width="724" height="862" alt="魔搭配对表单，上方粘贴配对链接，中间填魔搭访问令牌，下方核对配对码" loading="lazy"><figcaption>魔搭 · 完整连接</figcaption></figure>
+                <figure data-for="modelscope" data-use="records"><img src="./studio-records.png" width="724" height="972" alt="魔搭的仅同步记录表单，下方可核对示例车尾号和配对并同步记录按钮" loading="lazy"><figcaption>魔搭 · 仅同步记录</figcaption></figure>
+                <figure data-for="docker" data-use="full"><img src="./docker-form.png" width="724" height="562" alt="Docker 的服务器地址和一次性配对码输入框，下方为验证并查看车辆按钮" loading="lazy"><figcaption>Docker · 完整连接</figcaption></figure>
+                <figure data-for="docker" data-use="records"><img src="./docker-records.png" width="724" height="674" alt="Docker 的服务器地址和一次性配对码输入框，下方仅配对并同步记录" loading="lazy"><figcaption>Docker · 仅同步记录</figcaption></figure>
+                <figure data-via="https"><img src="./ha-https.png" width="724" height="456" alt="后端类型选 Home Assistant，再选 HTTPS" loading="lazy"><figcaption>HA · 先选 HTTPS，再完成管理员授权</figcaption></figure>
+                <figure data-via="lan" data-use="full"><img src="./ha-http.png" width="724" height="562" alt="局域网 HTTP 模式，HA 局域网地址下方为长码输入框" loading="lazy"><figcaption>HA · 局域网 HTTP 完整连接</figcaption></figure>
+                <figure data-via="lan" data-use="records"><img src="./ha-records.png" width="724" height="672" alt="局域网 HTTP 的记录专用长码输入框，按钮为配对并同步记录" loading="lazy"><figcaption>HA · 局域网 HTTP 仅同步记录</figcaption></figure>
+              </div>
+            </div>
+            <p data-use="full" class="tip">从手机直连切换时，「确认连接」会退出本机零跑登录、停止直连采集并暂停直连蓝牙钥匙。若要保留直连和原有控车方式，先返回，改选「仅同步记录」。</p>
+            <ol>
+              <li data-use="full">点<strong>「验证并查看车辆」</strong>。</li>
+              <li data-use="records">确认当前车辆和后端是同一辆，再点<strong>「配对并同步记录」</strong>。</li>
+              <li data-via="lan">在「使用局域网 HTTP？」弹窗里核对地址和风险。确认在可信网络后，点<strong>「确认并配对」</strong>。</li>
+              <li data-use="full">在「确认授权范围」检查车辆尾号、可用权限和记录状态。确认无误后点<strong>「确认连接」</strong>，不需要在手机登录零跑。</li>
+            </ol>
+            <p class="checkpoint" data-use="full">回到车辆页，能看到自己的车。「我的」里出现「管理个人后端」。</p>
+            <p class="checkpoint" data-use="records">提示「已连接记录后端，保留手机直连」，回到「记录与数据源」，可见「管理记录后端」。</p>
+          </section>
+          <section class="step" data-label="检查车况和记录">
+            <p class="step-meta">手机 · LeapMore</p>
+            <h2>怎么确认已经连好了？</h2>
+            <p>先用下面三项核对，全程无需解锁车辆、启动空调或申请蓝牙钥匙。</p>
+            <ol>
+              <li data-use="full"><strong>看车况。</strong>在「车辆」页核对电量、里程和上报时间。停车休眠时车辆可能沿用上次上报的数据。</li>
+              <li data-use="records"><strong>看连接。</strong>到「我的 → 记录与数据源 → 管理记录后端」核对车辆和同步状态。车况、蓝牙和控车仍由手机直连提供。</li>
+              <li data-for="modelscope docker"><strong>看采集。</strong>回到管理台「后台记录」，核对最近有效采样时间和采样次数。没有采样时先确认已勾选采集并保存。</li>
+              <li data-for="ha"><strong>看采集。</strong>在 HA 确认零跑汽车条目已加载、相应车辆能更新。确认已给这部手机开放里程和历史记录权限。</li>
+              <li><strong>看记录。</strong>打开「记录」，检查行程和充电。新部署没有历史很正常。等下一次正常行程或充电结束并归档后，再对照时间和里程。</li>
+            </ol>
+            <p data-use="full" class="checkpoint">车辆、权限和记录来源都对，就可以日常使用了。完整连接默认由后端记录，手机不必保持打开。</p>
+            <p data-use="records" class="checkpoint">手机仍是原来的登录，后端历史已进入同一辆车的记录。没有给后端配对额外的控车权限。</p>
+            <details data-for="modelscope docker"><summary>怎么备份？以后模板更新了怎么办？</summary><p>在自己的管理台打开「备份与恢复 → 下载加密备份」。另存原数据密钥。换机器或升级前先备份，保留数据目录和原密钥。恢复备份后需重新登录、配对和开启采集。</p>
+              <p data-for="modelscope">公开模板更新不会自动升级你的副本。免费空间可能休眠或重建，请定期下载备份，留意平台存储和运行状态。</p>
+            </details>
+            <details data-use="full"><summary>蓝牙钥匙需要再开一次吗？</summary><p>配对本身不会申请或替换钥匙。用同一部手机和同一账号在 LeapMore 开通过时，先到「车辆 → 控制 → 蓝牙钥匙」查看「续用本机钥匙」。仅在官方 App 开通过的钥匙不能直接当作 LeapMore 钥匙。申请和近车认证仍需车辆支持，请备好实体钥匙，结果不明时不要反复提交或卸载 App。</p></details>
+          </section>
+        </div>
+        <nav class="pager interactive" aria-label="翻页">
+          <a class="button secondary" id="prev" href="#options">上一步</a>
+          <a class="button primary" id="next" href="#help"><span>下一步</span><svg class="icon" aria-hidden="true"><use href="#go"/></svg></a>
+        </nav>
+        <div class="help" id="help">
+          <h2>遇到问题</h2>
+          <details data-for="modelscope"><summary>魔搭提示 401 或 403，要把空间改公开吗？</summary>
+            <p>保持非公开。确认空间仍在运行，重新从自己空间的管理台复制配对链接。不要用 <code>ms.show</code> 预览地址。核对令牌属于有权访问这个空间的账号，且令牌未过期或撤销。令牌只填在 LeapMore 的「魔搭访问令牌」。</p>
+          </details>
+          <details data-for="ha"><summary>HA 点了确认又回到输入页，或者提示配对码无效？</summary>
+            <p>检查手机和 HA 的日期、时间。核对选择的车辆、配对用途和连接方式。显示配对码的窗口必须再点「提交」。用过的码即使取消预览也可能失效，重新生成并提交后再试。</p>
+            <p data-via="lan">确认私网地址没有代理路径。安卓上如果有「检查地址」按钮，可先确认是否可达。复制含 <code>lmi1.</code> 前缀的完整长码，点「换新长码」。如果刚才超时，先核对 HA 已配对设备列表，撤销不用的授权。</p>
+            <p data-via="https">在手机重新授权同一个 HA，检查证书是否有效。如有反向代理，请确认 HA 能正确识别外部 HTTPS 请求。</p>
+          </details>
+          <details data-for="docker"><summary>电脑能打开，手机提示无法连接？</summary><p>先用手机浏览器打开自己的 HTTPS 地址。证书警告、只有本机可达、代理丢弃 POST 或授权头，都可能让手机配对失败。核对主机名称、证书、访问范围和 <code>LEAPMORE_PUBLIC_URL</code>，不要直接开放 7860 端口。<a href="https://github.com/MiRaToo/ha-leapmotor-cn/blob/v0.4.0/server/DOCKER.md" target="_blank" rel="noopener noreferrer">查看 Docker 说明</a></p></details>
+          <details data-use="records"><summary>两端都有车，为何匹配不到记录？</summary><p>需要完整车架号一致，只有车型或尾号一样不够。核对双方账号的共享车辆和里程权限。手机选「仅同步记录」，后端也要生成对应的只读配对码。暂时离线时，先等后端恢复再查看。若授权已撤销，需重新配对。</p></details>
+          <details data-use="full"><summary>连上了，为什么没有定位、车图或控制权限？</summary>
+            <p>先核对零跑账号的车辆共享权限和这部手机的授权。旧设备升级不会自动增加权限。误选「仅同步记录」时，需要改为完整连接并重新配对。</p>
+            <p data-for="ha">在「设置 → 设备与服务 → 零跑汽车 → 配置」里核对车辆权限，并按设备编号调整已配对设备的远程控制、位置或媒体选择，提交保存。</p>
+            <p data-for="modelscope docker">在管理台「已配对的手机」核对设备编号和车尾号，按需调整控车、位置和媒体权限。</p>
+            <p>回到 LeapMore「我的 → 车辆管理 → 车辆授权」，点「刷新授权」。远程控车仍受车辆能力、状态和操作密码限制。</p>
+          </details>
+          <details><summary>记录仍为空，怎么查看原因？</summary><p>确认后端在运行、账号登录有效、车辆有里程权限、记录已经归档。没有路线时再检查位置或历史轨迹授权。打开「我的 → 故障诊断与导出」，点「读取后端诊断」。反馈问题时只提供必要的脱敏错误信息，不要发送令牌、密文、短信码、配对码或完整车架号。</p></details>
+          <details><summary>短信验证码、配对码和操作密码有什么区别？</summary>
+            <p>短信验证码只在自己的后端登录零跑时用。配对码是后端临时生成的，填在 LeapMore。操作密码是车辆执行敏感操作时的验证，检查记录和配对都不需要它。</p>
+            <p data-for="modelscope docker">管理员密文用于进入网页管理台。数据密钥要自己备份，恢复档案时仍要使用原值。两者都不要填进 App。</p>
+            <p data-for="modelscope">魔搭只读令牌只填到自己手机上的「魔搭访问令牌」栏。若泄露，及时到魔搭账号设置撤销并更换。</p>
+          </details>
+        </div>
+        <div class="reading-links">
+          <a href="#options" data-options>重选部署方式 ↑</a>
+          <a href="https://github.com/MiRaToo/ha-leapmotor-cn/blob/v0.4.0/server/STUDIO.md" data-for="modelscope" target="_blank" rel="noopener noreferrer">魔搭详细说明 ↗</a>
+          <a href="https://github.com/MiRaToo/ha-leapmotor-cn/blob/v0.4.0/docs/LEAPMORE-HA.md" data-for="ha" target="_blank" rel="noopener noreferrer">HA 详细说明 ↗</a>
+          <a href="https://github.com/MiRaToo/ha-leapmotor-cn/blob/v0.4.0/server/DOCKER.md" data-for="docker" target="_blank" rel="noopener noreferrer">Docker 详细说明 ↗</a>
+        </div>
+      </div>
+    </div>
+  </main>
+  <div id="feedback" role="status" class="visually-hidden"></div>
+</body>
+</html>
