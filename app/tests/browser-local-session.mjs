@@ -1629,7 +1629,8 @@ sessionTests: try {
   await text(tab, /200–270 kPa/);
   assert.equal(await tab.run('document.querySelector(".tire-3")?.dataset.pressureState'), 'missing');
   assert.equal(await tab.run('document.querySelector(".tire-3")?.ariaLabel'), '右后轮，未上报');
-  await tab.click('dialog[open] [aria-label=关闭]');
+  assert.equal(await tab.run('!!document.querySelector(".hero .tire-diagram") && !document.querySelector("dialog[open]")'), true);
+  await tab.click('.hero-tire');
   assert.doesNotMatch(await tab.run('document.body.innerText'), /数据可能过期|上次车况/);
   collectedAt = reportedAt;
   await tab.click('.home [data-pull-refresh]');

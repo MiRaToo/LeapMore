@@ -5,6 +5,8 @@ import {
 } from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { applyLocalPaint, disposeLocalScene, parseLocalScene, sceneBounds } from './importedScene';
+import { frameImported, importedWheels, projectImportedWheels } from './importedTireView';
+import type { TireProjection, TireView } from './tireView';
 
 export { disposeLocalScene, parseLocalScene } from './importedScene';
 
@@ -17,6 +19,8 @@ type Props = {
   home: boolean;
   visible: boolean;
   quality: string;
+  tireView?: TireView;
+  onTireProjection?: (position: TireProjection | null) => void;
   onReady: () => void;
   onError: () => void;
 };
@@ -62,25 +66,15 @@ function studio(renderer: WebGLRenderer, scene: Scene) {
   }
 }
 
-function frame(camera: PerspectiveCamera, size: Vector3, width: number, height: number, home: boolean) {
-  // Bound every horizontal orientation, including a turn while in portrait.
-  const radius = Math.hypot(size.x, size.z) / 2;
-  const tangent = Math.tan(camera.fov * Math.PI / 360);
-  const aspect = width / height;
-  const distance = Math.max(radius / (.91 * aspect), (size.y * .5 + radius * .21) / (home ? .52 : .79)) / tangent;
-  camera.position.set(-.57 * distance, size.y * .5 + .21 * distance, .82 * distance);
-  camera.lookAt(0, size.y * .5, 0);
-  camera.far = distance * 2 + 10;
-  camera.setViewOffset(width, height, 0, home ? -.13 * height : 0, width, height);
-}
-
 export function ImportedModel(props: Props) {
-  const { bytes, format, config, visible, home, paint, quality } = props;
+  const { bytes, format, config, visible, home, paint, quality, tireView } = props;
   const canvas = useRef<HTMLCanvasElement>(null);
   const latest = useRef(props);
   const redraw = useRef<() => void>(() => {});
   const pointer = useRef<{ id: number; x: number } | null>(null);
   const rotation = useRef(0);
+  const turningLocked = useRef(false);
+  const reported = useRef('');
   latest.current = props;
 
   useEffect(() => {
@@ -95,7 +89,13 @@ export function ImportedModel(props: Props) {
     let observer: ResizeObserver | undefined;
     let frameId = 0, ready = false, disposed = false;
     let applied: string | undefined;
+    const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)');
+    let wheels: Vector3[] | null | undefined;
+    let view: TireView | undefined, previousFrame: number | undefined;
+    let progress = 0;
     rotation.current = 0;
+    turningLocked.current = false;
+    reported.current = '';
     pointer.current = null;
 
     function cleanup() {
@@ -103,7 +103,7 @@ export function ImportedModel(props: Props) {
       disposed = true;
       cancelAnimationFrame(frameId);
       observer?.disconnect();
-      document.removeEventListener('visibilitychange', schedule);
+      document.removeEventListener('visibilitychange', visibilityChanged);
       surface?.removeEventListener('webglcontextlost', fail);
       redraw.current = () => {};
       disposeLocalScene(scene);
@@ -117,7 +117,7 @@ export function ImportedModel(props: Props) {
       cleanup();
       latest.current.onError();
     }
-    function render() {
+    function render(now: number) {
       frameId = 0;
       if (!surface || !renderer || disposed || document.hidden) return;
       const { clientWidth: width, clientHeight: height } = surface;
@@ -132,9 +132,29 @@ export function ImportedModel(props: Props) {
           applyLocalPaint(car, options.paint);
           applied = options.paint;
         }
-        car.rotation.y = rotation.current;
-        frame(camera, size, width, height, options.home);
+        const request = options.tireView;
+        if (request && wheels === undefined) {
+          car.rotation.y = 0;
+          wheels = importedWheels(car, size);
+        }
+        const span = request ? request.bottom - request.top : 0;
+        const target = wheels && Number.isFinite(span) && span > 0 ? 1 : 0;
+        if (target) view = request;
+        // Reverse on the same curve without overwriting the user's orbit.
+        const step = !ready || reduced?.matches ? 1 : (now - (previousFrame ?? now)) / 460;
+        progress = target ? Math.min(1, progress + step) : Math.max(0, progress - step);
+        previousFrame = progress === target ? undefined : now;
+        turningLocked.current = progress > 0;
+        car.rotation.y = frameImported(camera, size, width, height, options.home, rotation.current, view, progress);
         renderer.render(scene, camera);
+        if (progress !== target) schedule();
+        else if (request && options.onTireProjection) {
+          const key = [width, height, request.top, request.bottom].join('/');
+          if (reported.current !== key) {
+            reported.current = key;
+            options.onTireProjection(target && wheels ? projectImportedWheels(camera, car, wheels, height, request) : null);
+          }
+        }
         if (!ready) {
           ready = true;
           latest.current.onReady();
@@ -145,6 +165,10 @@ export function ImportedModel(props: Props) {
     }
     function schedule() {
       if (!disposed && !frameId && !document.hidden) frameId = requestAnimationFrame(render);
+    }
+    function visibilityChanged() {
+      previousFrame = undefined;
+      schedule();
     }
 
     // Defer parsing through the first effect cleanup in development StrictMode.
@@ -163,7 +187,7 @@ export function ImportedModel(props: Props) {
       renderer.toneMapping = ACESFilmicToneMapping;
       environment = studio(renderer, scene);
       surface.addEventListener('webglcontextlost', fail);
-      document.addEventListener('visibilitychange', schedule);
+      document.addEventListener('visibilitychange', visibilityChanged);
       observer = new ResizeObserver(schedule);
       observer.observe(surface);
       redraw.current = schedule;
@@ -173,8 +197,14 @@ export function ImportedModel(props: Props) {
   }, [bytes, config, format, visible]);
 
   useEffect(() => redraw.current(), [home, quality, paint]);
+  useEffect(() => {
+    pointer.current = null;
+    if (!tireView) reported.current = '';
+    redraw.current();
+  }, [home, tireView?.top, tireView?.bottom]);
 
   function turn(by: number) {
+    if (turningLocked.current || latest.current.tireView) return;
     rotation.current = by ? (rotation.current + by) % (2 * Math.PI) : 0;
     redraw.current();
   }
@@ -186,11 +216,11 @@ export function ImportedModel(props: Props) {
       style={scenery ? { backgroundImage: 'url(' + import.meta.env.BASE_URL + 'viewer/hd-' + scenery + '.webp)' } : undefined} />
     <canvas className="imported-model" ref={canvas} aria-hidden="true"
       style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', pointerEvents: 'none' }} />
-    <div className={'model-orbit' + (home ? ' home-model-orbit' : '')} role="group" tabIndex={0}
+    {!tireView && <div className={'model-orbit' + (home ? ' home-model-orbit' : '')} role="group" tabIndex={0}
       style={{ touchAction: 'pan-y pinch-zoom', ...(!home && { insetInline: '20px' }) }}
       aria-label={home ? '旋转首页车模' : '旋转 3D 车模'} aria-description="水平拖动或使用左右方向键旋转，双击或按 Home 键复位。"
       onPointerDown={event => {
-        if (event.button !== 0 || !event.isPrimary || event.clientX < 24 || event.clientX > window.innerWidth - 24) return;
+        if (turningLocked.current || event.button !== 0 || !event.isPrimary || event.clientX < 24 || event.clientX > window.innerWidth - 24) return;
         pointer.current = { id: event.pointerId, x: event.clientX };
         event.currentTarget.setPointerCapture(event.pointerId);
       }}
@@ -202,6 +232,7 @@ export function ImportedModel(props: Props) {
         point.x = event.clientX;
       }}
       onLostPointerCapture={event => { if (pointer.current?.id === event.pointerId) pointer.current = null; }}
+      onPointerCancel={event => { if (pointer.current?.id === event.pointerId) pointer.current = null; }}
       onDoubleClick={() => turn(0)}
       onKeyDown={event => {
         if (event.key === 'ArrowLeft') turn(-.25);
@@ -209,6 +240,6 @@ export function ImportedModel(props: Props) {
         else if (event.key === 'Home') turn(0);
         else return;
         event.preventDefault();
-      }} />
+      }} />}
   </>;
 }

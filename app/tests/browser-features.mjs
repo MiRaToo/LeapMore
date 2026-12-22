@@ -136,22 +136,28 @@ try {
   }
   assert.equal(await b.run('document.querySelector(".hero-tire span").textContent'), '2.30 bar');
   await b.click('.hero-tire');
+  assert.equal(await b.run('!!document.querySelector(".hero .tire-diagram") && !document.querySelector("dialog[open]")'), true);
+  assert.equal(await b.run('document.querySelector(".hero-tire").ariaExpanded'), 'true');
   assert.deepEqual(await b.run(`Array.from(document.querySelectorAll('.tire-point'), point => point.ariaLabel)`),
     ['左前轮，240 kPa','右前轮，240 kPa','左后轮，230 kPa','右后轮，230 kPa']);
-  assert.equal(await b.run(`(() => {
+  if (process.env.LEAPMORE_TEST_3D === '1') {
+    await wait(850);
+    assert.equal(await b.run('document.querySelector(".tire-diagram").dataset.view'), 'model');
+    assert.equal(await b.run('window.checkedHomeViewer.contentWindow.viewer.controls.getPolarAngle() < .01'), true);
+  } else assert.equal(await b.run(`(() => {
     const wheels = document.querySelectorAll('.tire-car .tire-wheel');
     return wheels.length === 4 && [...document.querySelectorAll('.tire-point')].every((point, i) => {
-      const text = point.getBoundingClientRect(), wheel = wheels[i].getBoundingClientRect();
+      const text = point.querySelector('.tire-reading').getBoundingClientRect(), wheel = wheels[i].getBoundingClientRect();
       return Math.abs(text.top + text.height/2 - wheel.top - wheel.height/2) < 2 &&
         (i % 2 ? text.left > wheel.left : text.right < wheel.right);
     });
   })()`), true, '四轮读数要与对应车轮对齐');
-  await b.click('.tire-sheet [aria-label="设置范围"]');
+  await b.click('.hero [aria-label="设置范围"]');
   await b.click('.tire-range [aria-label="提高最低胎压"]');
   assert.equal(await b.run("document.querySelector('.pressure-field input').value"), '201');
   await b.click('dialog[open] .sheet-back');
   await match(/200–270 kPa/);
-  await b.click('.tire-sheet [aria-label="设置范围"]');
+  await b.click('.hero [aria-label="设置范围"]');
   await fill('最低胎压（kPa）','270');
   assert.ok(await b.run("document.querySelector('.tire-range button[type=submit]').disabled"));
   await fill('最低胎压（kPa）','230');
@@ -162,19 +168,21 @@ try {
   await match(/4 个轮胎将触发提醒/);
   await click('保存范围');
   await match(/231–239 kPa/);
-  for (const selector of ['.tire-point', '.tire-wheel']) {
+  for (const selector of process.env.LEAPMORE_TEST_3D === '1' ? ['.tire-point'] : ['.tire-point', '.tire-wheel']) {
     assert.deepEqual(await b.run(`Array.from(document.querySelectorAll('${selector}'), node => node.dataset.pressureState)`),
       ['high','high','low','low']);
   }
   assert.deepEqual(await b.run("Array.from(document.querySelectorAll('.tire-point small'), el => el.textContent)"),
     ['偏高','偏高','偏低','偏低']);
-  await b.click('.tire-sheet [aria-label="设置范围"]');
+  await b.click('.hero [aria-label="设置范围"]');
   await fill('最低胎压（kPa）','235');
   await fill('最高胎压（kPa）','245');
   await click('保存范围');
   await match(/235–245 kPa/);
   assert.equal(await b.run("document.querySelectorAll('.tire-diagram .tire[data-pressure-alert]').length"), 2);
-  await b.click('dialog[open] [aria-label=关闭]');
+  await b.click('.hero-tire');
+  assert.equal(await b.run('document.querySelector(".hero-tire").ariaExpanded'), 'false');
+  assert.equal(await b.run('!!document.querySelector(".tire-footer,.tire-diagram")'), false);
   assert.equal(await b.run("document.querySelector('.hero-tire').getAttribute('aria-description')"), '胎压异常');
   assert.equal(await b.run(`(() => {
     const label = document.querySelector('.hero-tire[data-pressure-alert] span');

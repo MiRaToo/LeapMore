@@ -10,6 +10,7 @@ import { failureFacts } from '../../data/serviceFailure';
 import { CarModelNotProvided, CarPictureOnly } from '../../data/cloud/LiveClient';
 import { demoPaintPreview } from './demoPaints';
 import { c10Pose, isReviewC10 } from './c10Review';
+import { tireProjection, type TireProjection, type TireView } from './tireView';
 import { cloud3DQueryKey, dropCloud3D } from '../../data/cloud/modelCache';
 import { startModelTrace } from '../../data/modelDiagnostics';
 import { asset, hasLocalCarAssets } from '../../ui/components';
@@ -363,10 +364,12 @@ function OrbitSurface({ home, send }: { home: boolean; send: (message: OrbitMess
     }} />;
 }
 
-export function VehicleModel({ visual, home = false, editingWrap = false, onStatus }: {
+export function VehicleModel({ visual, home = false, editingWrap = false, onStatus, tireView, onTireProjection }: {
   visual: ReturnType<typeof useVehicleVisual>; home?: boolean; editingWrap?: boolean; onStatus?: (status: ModelStatus) => void;
+  tireView?: TireView; onTireProjection?: (position: TireProjection | null) => void;
 }) {
   const frame = useRef<HTMLIFrameElement>(null);
+  const tireRequest = useRef(0);
   const wait = useRef<ReturnType<typeof viewerWait>>();
   const { scene: background, paintOverride, quality, wrap, cloud, visible, phase, setPhase, backendPreview } = visual;
   const viewer = visual.retryingModel ? '' : visual.viewer;
@@ -472,6 +475,31 @@ export function VehicleModel({ visual, home = false, editingWrap = false, onStat
     if (viewer && visible && !isolated && phase === 'full' && visual.pose)
       frame.current?.contentWindow?.postMessage(visual.pose, location.origin);
   }, [viewer, visible, isolated, phase, visual.pose]);
+  useEffect(() => {
+    const target = frame.current?.contentWindow;
+    if (!viewer || !target || !onTireProjection) return;
+    const origin = isolated ? '*' : location.origin;
+    if (!tireView && !tireRequest.current) return;
+    const id = ++tireRequest.current;
+    if (!tireView) {
+      target.postMessage({ t: 'tire-view', id, open: false }, origin);
+      return;
+    }
+    // Geometry only. A sandboxed model never receives tire readings or vehicle identifiers.
+    const timer = window.setTimeout(() => onTireProjection(null), 1800);
+    function receive(event: MessageEvent) {
+      if (event.source !== target || event.origin !== (isolated ? 'null' : location.origin)) return;
+      if (event.data?.t !== 'tire-projection' || event.data.id !== id) return;
+      window.clearTimeout(timer);
+      onTireProjection?.(tireProjection(event.data.wheels));
+    }
+    window.addEventListener('message', receive);
+    target.postMessage({ t: 'tire-view', id, open: true, ...tireView }, origin);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener('message', receive);
+    };
+  }, [viewer, isolated, tireView, onTireProjection]);
   let nativeUrl = viewer;
   if (!isolated && viewer) {
     const url = new URL(viewer, location.href);
@@ -484,7 +512,8 @@ export function VehicleModel({ visual, home = false, editingWrap = false, onStat
     {files.model && status !== 'unavailable' && <Suspense fallback={null}>
       <ImportedModel key={files.selection.model?.revision} format={files.model.format} bytes={files.model.bytes}
         config={files.model.config} paint={files.selection.model?.paint?.hex ?? files.model.defaultColor} home={home}
-        visible={visible} quality={quality} background={background} onReady={loaded} onError={failed} />
+        visible={visible} quality={quality} background={background} onReady={loaded} onError={failed}
+        tireView={tireView} onTireProjection={onTireProjection} />
     </Suspense>}
     {viewer && (status === 'loading' || status === 'full') &&
       <iframe key={trace?.id ?? viewer} ref={frame} title={home ? '首页 3D 车模' : '3D 车模'} tabIndex={-1} src={isolated ? undefined : nativeUrl} srcDoc={cloudAsset?.document}
@@ -511,7 +540,7 @@ export function VehicleModel({ visual, home = false, editingWrap = false, onStat
         status === 'missing' ? '零跑云暂未提供车模素材' : '3D 车模暂不可用'}</span>
       {visual.canRetryModel && <button className="link" onClick={visual.retryModel}>重新加载车模</button>}
     </div>}
-    {viewer && visible && status === 'full' && <OrbitSurface key={String(home)} home={home} send={sendOrbit} />}
+    {viewer && visible && status === 'full' && !tireView && <OrbitSurface key={String(home)} home={home} send={sendOrbit} />}
     {status === '2d' && <>
       {image ? <img className="static3d contain" data-landscape={visual.demoC10 || prototypePhoto || undefined} data-prototype={prototypePhoto || undefined} src={image} alt="车辆外观" referrerPolicy="no-referrer" onError={() => visual.failPicture(image)} /> :
         <div className="car-image-missing"><Icon name="car" size={72} />{!home && <><span role="status">{visual.pictureNote}</span>

@@ -1,4 +1,7 @@
 import { useId, useState } from 'react';
+import type { CSSProperties, RefObject } from 'react';
+import { isPressureReading } from '../../data/tirePressure';
+import type { TireProjection } from '../appearance/tireView';
 import { Icon } from '../../ui/Icon';
 import { Sheet, value } from '../../ui/components';
 import { useModelContext } from '../context';
@@ -24,20 +27,37 @@ function PressureStatus({ states, preview = false }: { states: PressureState[]; 
 }
 
 function TopView({ states }: { states: PressureState[] }) {
-  return <svg className="tire-car" viewBox="0 0 148 228" role="img" aria-label="车辆顶视图，车头朝上">
-    <g className="tire-body" fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round">
-      <path d="M67 11L74 5L81 11" strokeWidth="2" />
-      <path d="M74 19C42 19 27 28 27 57V182Q27 211 53 211H95Q121 211 121 182V57C121 28 106 19 74 19Z"
-        fill="var(--card)" fillOpacity=".55" strokeWidth="1.6" />
-      <path d="M38 68Q74 52 110 68L103 90Q74 82 45 90ZM45 163Q74 169 103 163L108 179Q74 190 40 179Z"
-        fill="currentColor" fillOpacity=".24" stroke="none" />
-      <path d="M38 93V155M110 93V155" strokeWidth="1.5" opacity=".55" />
-    </g>
+  const id = useId();
+  return <svg className="tire-car" viewBox="0 0 128 240" role="img" aria-label="车辆顶视图，车头朝上">
+    <defs>
+      <linearGradient id={id + '-body'}>
+        <stop stopColor="#889baa" /><stop offset=".09" stopColor="#d6e0e9" />
+        <stop offset=".25" stopColor="#f6f9fc" /><stop offset=".65" stopColor="#e7eef5" />
+        <stop offset=".9" stopColor="#c2cedb" /><stop offset="1" stopColor="#8597aa" />
+      </linearGradient>
+      <linearGradient id={id + '-glass'} x2=".48" y2="1">
+        <stop stopColor="#637d94" /><stop offset=".44" stopColor="#2d4357" /><stop offset="1" stopColor="#172b3f" />
+      </linearGradient>
+    </defs>
     {states.map((state, index) => <g key={index} className="tire-wheel" data-pressure-state={state}
-      transform={'translate(' + (index % 2 ? 126 : 22) + ' ' + (index < 2 ? 57 : 171) + ')'}>
-      <path d={index % 2 ? 'M5 0H21' : 'M-5 0H-21'} stroke="currentColor" opacity=".52" />
-      <rect x="-5" y="-15" width="10" height="30" rx="5" fill="currentColor" />
+      transform={'translate(' + (index % 2 ? 111 : 17) + ' ' + (index < 2 ? 60 : 180) + ')'}>
+      <rect x="-5" y="-16" width="10" height="32" rx="4" fill="currentColor" />
     </g>)}
+    <g strokeLinejoin="round" strokeLinecap="round">
+      <path fill="#44596b" d="M22 74Q10 75 6 84Q5 89 12 87L22 84M106 74Q118 75 122 84Q123 89 116 87L106 84"/>
+      <path fill={`url(#${id}-body)`} stroke="#8296a9" strokeWidth="1.4"
+        d="M64 6Q90 6 99 15Q108 24 109 48L111 188Q111 220 102 227Q95 234 64 234Q33 234 26 227Q17 220 17 188L19 48Q20 24 29 15Q38 6 64 6Z"/>
+      <path d="M27 31Q29 16 64 16Q99 16 101 31L88 22H40Z" fill="#53697d"/>
+      <path d="M28 26 39 20Q64 16 89 20L100 26" fill="none" stroke="#ecfcff" strokeWidth="3"/>
+      <path d="M32 35 38 56M96 35 90 56M26 91V164M102 91V164" stroke="#8296aa" opacity=".55" fill="none"/>
+      <path fill={`url(#${id}-glass)`} d="M26 70Q64 48 102 70L92 100Q64 94 36 100ZM36 174Q64 179 92 174L98 201Q64 210 30 201Z"/>
+      <path fill="#33485d" d="M25 79 33 104V165L25 187ZM103 79 95 104V165L103 187Z"/>
+      <rect x="37" y="102" width="54" height="68" rx="8" fill={`url(#${id}-glass)`}/>
+      <path d="M39 107Q39 104 46 104H89L39 142Z" fill="#c1daeb" opacity=".16"/>
+      <path d="M34 108V159M94 108V159M30 208Q64 214 98 208" stroke="#fff" strokeWidth="2" fill="none"/>
+      <path d="M26 213 36 219Q64 223 92 219L102 213" stroke="#944b53" strokeWidth="4" fill="none"/>
+      <path d="M27 212 37 218Q64 222 91 218L101 212" stroke="#ff9291" strokeWidth="2" fill="none"/>
+    </g>
   </svg>;
 }
 
@@ -59,18 +79,51 @@ function PressureField({ title, amount, invalid, update }: {
   </div>;
 }
 
-export function Tires({ close }: { close: () => void }) {
+export function Tires({ area, wheels }: {
+  area: RefObject<HTMLDivElement>; wheels: TireProjection | null | undefined;
+}) {
   const { current, tireRange, setTireRange } = useModelContext();
   const [draft, setDraft] = useState<{ min: string; max: string }>();
-  const min = draft ? Number(draft.min) : tireRange.min, max = draft ? Number(draft.max) : tireRange.max;
-  // Keep all four positions even when the vehicle has not reported its first frame.
-  const states = positions.map((_, i) => pressureState(current.tires[i] ?? null, min, max));
-  if (draft) {
-    const lowValid = Number.isSafeInteger(min) && min > 0;
-    const highValid = Number.isSafeInteger(max) && max > 0;
-    const valid = lowValid && highValid && min < max;
-    const changed = min !== tireRange.min || max !== tireRange.max;
-    return <Sheet key="range" title="胎压提醒范围" close={close} back={() => setDraft(undefined)} showClose>
+  const readings = positions.map((_, index) => {
+    const reading = current.tires[index];
+    return isPressureReading(reading) ? reading : null;
+  });
+  const states = readings.map(n => pressureState(n, tireRange.min, tireRange.max));
+  const min = Number(draft?.min), max = Number(draft?.max);
+  const lowValid = Number.isSafeInteger(min) && min > 0;
+  const highValid = Number.isSafeInteger(max) && max > 0;
+  const valid = lowValid && highValid && min < max;
+  const changed = min !== tireRange.min || max !== tireRange.max;
+  const close = () => setDraft(undefined);
+  // null means use the schematic. While the camera moves, keep the labels hidden.
+  const axes = wheels && {
+    '--axle-left': 100 * wheels.left + '%', '--axle-right': 100 * wheels.right + '%',
+    '--axle-front': 100 * wheels.front + '%', '--axle-rear': 100 * wheels.rear + '%',
+  } as CSSProperties;
+  const range = tireRange.min + '–' + tireRange.max + ' kPa';
+  return <section className="tire-overview" id="home-tires" aria-label="四轮胎压">
+    <div className="sr-only"><PressureStatus states={states} /></div>
+    <div className="tire-diagram" ref={area} style={axes || undefined}
+      data-view={wheels === null ? 'diagram' : wheels ? 'model' : 'moving'}>
+      {wheels === null && <TopView states={states} />}
+      {positions.map((label, index) => {
+        const reading = readings[index], state = states[index];
+        const alert = state === 'low' || state === 'high';
+        return <div className={'tire tire-point tire-' + index} key={label} data-pressure-state={state}
+          data-pressure-alert={alert || undefined} role="group" aria-label={label + '轮，' + (reading == null ?
+            '未上报' : value(reading) + ' kPa' + (alert ? '，' + labels[state] : ''))}>
+          <div className="tire-reading" aria-hidden="true">
+            {reading == null ? <span className="tire-unknown">未上报</span> :
+              <b className="num">{value(reading)}<span>kPa</span></b>}
+            {alert && <small>{labels[state]}</small>}
+          </div>
+        </div>;
+      })}
+    </div>
+    <button type="button" className="tire-footer" aria-label="设置范围" aria-description={range} aria-haspopup="dialog"
+      onClick={() => setDraft({ min: String(tireRange.min), max: String(tireRange.max) })}>
+      提醒范围<small>{range}</small><Icon name="edit" size={14} /></button>
+    {draft && <Sheet title="胎压提醒范围" close={close} back={close} showClose>
       <form className="tire-range" onSubmit={e => {
         e.preventDefault();
         if (valid && changed) { setTireRange({ min, max }); setDraft(undefined); }
@@ -79,35 +132,13 @@ export function Tires({ close }: { close: () => void }) {
           update={next => setDraft({ ...draft, min: next })} />
         <PressureField title="最高胎压" amount={draft.max} invalid={!highValid || lowValid && min >= max}
           update={next => setDraft({ ...draft, max: next })} />
-        {valid ? <PressureStatus states={states} preview /> :
+        {valid ? <PressureStatus states={readings.map(n => pressureState(n, min, max))} preview /> :
           <span className="pressure-status" data-pressure-state="high" role="status">
             <Icon name="alert" size={15} />{lowValid && highValid ? '最低胎压需小于最高胎压。' : '请输入大于零的整数。'}
           </span>}
+        <p className="tiny muted">以车辆铭牌标注的冷胎压力为准。</p>
         <button type="submit" className="btn ink-button" disabled={!valid || !changed}>保存范围</button>
       </form>
-    </Sheet>;
-  }
-  return <Sheet key="pressure" title="胎压" close={close} showClose className="tire-sheet">
-    <div className="tire-overview">
-      <div className="tire-summary"><span>四轮胎压 · kPa</span><PressureStatus states={states} /></div>
-      <div className="tire-diagram">
-        <TopView states={states} />
-        {positions.map((label, index) => {
-          const reading = current.tires[index], state = states[index];
-          const alert = state === 'low' || state === 'high';
-          return <div className={'tire tire-point tire-' + index} key={label} data-pressure-state={state}
-            data-pressure-alert={alert || undefined} role="group" aria-label={label + '轮，' + (reading == null ?
-              '未上报' : value(reading) + ' kPa' + (alert ? '，' + labels[state] : ''))}>
-            <span aria-hidden="true">{label}{alert && <small>{labels[state]}</small>}</span>
-            {reading == null ? <span className="tire-unknown" aria-hidden="true">未上报</span> :
-              <b className="num" aria-hidden="true">{value(reading)}</b>}
-          </div>;
-        })}
-      </div>
-    </div>
-    <button type="button" className="tire-footer" aria-label="设置范围" aria-description={min + '–' + max + ' kPa'}
-      onClick={() => setDraft({ min: String(min), max: String(max) })}>
-      提醒范围<small>{min}–{max} kPa</small><Icon name="edit" size={16} /></button>
-    <p className="tiny muted">以车辆铭牌标注的冷胎压力为准。</p>
-  </Sheet>;
+    </Sheet>}
+  </section>;
 }

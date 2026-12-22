@@ -1,5 +1,5 @@
-// 包装页只调用查看器能力，模型与查看器文件保持原样。版本与 car3d.py 同步。
-const WRAPPER_VERSION = 38;
+// App wrapper revision. Keep view.html in sync without modifying the model SDK.
+const WRAPPER_VERSION = 39;
 const q = new URLSearchParams(window.viewerParams||location.search);
 const year = q.get("year");
 let homeView = q.has('home');
@@ -687,6 +687,8 @@ async function setWrap(value) {
 }
 let tireView=false,savedView=null,motionSpeed=-1,inView=true,tireFrame=0,tireTransition=false;
 let tireLayoutKey='',tireLabels=null,tireOpacity=0,tireResizeFrame=0;
+// Dashboard geometry is independent of live body poses and carries no vehicle data.
+let dashboardTires=null;
 const tireKeys=['tire_fl','tire_fr','tire_rl','tire_rr'];
 const reduced=typeof matchMedia==='function'?matchMedia('(prefers-reduced-motion: reduce)'):null;
 // SDK 的 update 在没有角度标记时会从旧位置重算半径；锁定 controls 后也需标记才能更新。
@@ -694,6 +696,10 @@ function commitCamera(c){const theta=c.getAzimuthalAngle?.();if(Number.isFinite(
 const bound=(v,lo,hi)=>Math.max(lo,Math.min(hi,v));
 const smoothStep=p=>p*p*(3-2*p);
 function tireBounds(){
+  if(dashboardTires){
+    const top=bound(dashboardTires.top,0,innerHeight),bottom=bound(dashboardTires.bottom,0,innerHeight);
+    return {top,bottom,inline:true,valid:innerWidth>=220&&bottom-top>=88};
+  }
   const width=Number.isFinite(pose.tireWidth)?pose.tireWidth:64,height=Number.isFinite(pose.tireHeight)?pose.tireHeight:34;
   const top=bound(Number.isFinite(pose.tireTop)?pose.tireTop:120,0,innerHeight);
   const bottom=bound(Number.isFinite(pose.tireBottom)?pose.tireBottom:innerHeight-85,0,innerHeight);
@@ -718,18 +724,23 @@ function fitTireCamera(points,b){
   cameraAt(c,{theta:Math.atan2(-front.x,-front.z),phi:.001,radius,target:center});
   let projected=projectWheels(points);if(!projected)return null;
   const span=key=>Math.max(...projected.map(p=>p[key]))-Math.min(...projected.map(p=>p[key]));
-  const distance=radius*Math.max(1,span('x')/Math.max(1,b.right-b.left-2*b.gap),span('y')/Math.max(1,b.last-b.first-8))*1.08;
+  // Allow for both overhangs beyond the axles and leave two columns for the readings.
+  const distance=b.inline
+    ? radius*Math.max(span('x')/(innerWidth*.32),span('y')/((b.bottom-b.top)*.55))
+    : radius*Math.max(1,span('x')/Math.max(1,b.right-b.left-2*b.gap),span('y')/Math.max(1,b.last-b.first-8))*1.08;
+  if(!Number.isFinite(distance)||distance<=0)return null;
   c.setRadiusImmediately?.(distance);commitCamera(c);
   projected=projectWheels(points);if(!projected)return null;
   const dx=innerWidth/2-(Math.min(...projected.map(p=>p.x))+Math.max(...projected.map(p=>p.x)))/2;
   const dy=(b.top+b.bottom-Math.min(...projected.map(p=>p.y))-Math.max(...projected.map(p=>p.y)))/2;
-  const scale=2*Math.tan(v.camera.fov*Math.PI/360)*distance/(innerHeight+(v.viewportSetter?.__cur_offset__||0));
+  const scale=2*Math.tan(v.camera.fov*Math.PI/360)*distance/((innerHeight+(v.viewportSetter?.__cur_offset__||0))*(v.camera.zoom||1));
   if(!Number.isFinite(scale))return null;
   const matrix=v.camera.matrixWorld?.elements;if(!matrix||matrix.length<11)return null;
   const right=center.clone(),up=center.clone();
   [right.x,right.y,right.z]=matrix.slice(0,3);[up.x,up.y,up.z]=matrix.slice(4,7);
   c.target.addScaledVector(right,-dx*scale).addScaledVector(up,dy*scale);commitCamera(c);
   projected=projectWheels(points);if(!projected)return null;
+  if(b.inline)return projected;
   // 四轮身份决定左右列；不再以当前屏幕中线作 ±48px 的不连续判断。
   // 部分素材的 LF/RF 节点在世界空间镜像；仅在车头已朝上后取屏幕左右轮列。
   // 标签仍按车辆语义固定为左前/右前/左后/右后，不随起始视角重新分配。
@@ -742,6 +753,15 @@ function fitTireCamera(points,b){
 }
 function projectTires(){
   if(!tireView||!tireLabels||innerWidth<=0||innerHeight<=0)return;
+  if(dashboardTires){
+    // Send only the final axle positions. All animation stays inside the renderer.
+    if(tireTransition)return;
+    const {top,bottom}=tireBounds();
+    const x=tireLabels.map(p=>p.x/innerWidth);
+    const y=i=>((tireLabels[i].y+tireLabels[i+1].y)*.5-top)/(bottom-top);
+    post({t:'tire-projection',id:dashboardTires.id,wheels:{left:Math.min(...x),right:Math.max(...x),front:y(0),rear:y(2)}});
+    return;
+  }
   post({t:'tires',opacity:tireOpacity,points:JSON.stringify(tireLabels.map((p,i)=>({key:tireKeys[i],x:p.x/innerWidth*100,y:p.y/innerHeight*100})))});
 }
 function cameraState(c){return {theta:c.getAzimuthalAngle?.(),phi:c.getPolarAngle?.(),radius:c.getDistance?.()||window.viewer?.camera?.position?.distanceTo?.(c.target)||radius,target:c.target?.clone?.(),enabled:c.enabled};}
@@ -779,6 +799,7 @@ function configureCamera(){
   const controls=window.viewer?.controls;
   if(!controls)return;
   if(shared){
+    if(savedView)finishTireView(controls);
     if(configuredSurface&&configuredSurface!=='wrap'&&defaultOrbit)surfaceOrbits.set(configuredSurface,{view:cameraState(controls),zoom:orbitZoom});
     configuredSurface=desiredSurface;
     homeView=configuredSurface==='home';appearanceView=!homeView;
@@ -893,32 +914,54 @@ function resetOrbit(animate,face){
 function transitionCamera(c,start,end,done,labels=tireLabels){
   cancelAnimationFrame(tireFrame);tireTransition=true;
   const fromLabels=tireLabels,fromOpacity=tireOpacity,toOpacity=tireView?1:0;
-  const placeLabels=t=>{if(labels&&fromLabels)tireLabels=labels.map((p,i)=>({x:fromLabels[i].x+(p.x-fromLabels[i].x)*t,y:fromLabels[i].y+(p.y-fromLabels[i].y)*t}));tireOpacity=fromOpacity+(toOpacity-fromOpacity)*t;projectTires();};
+  const placeLabels=t=>{
+    if(shared){if(t===1)tireLabels=labels;return;}
+    if(labels&&fromLabels)tireLabels=labels.map((p,i)=>({x:fromLabels[i].x+(p.x-fromLabels[i].x)*t,y:fromLabels[i].y+(p.y-fromLabels[i].y)*t}));
+    tireOpacity=fromOpacity+(toOpacity-fromOpacity)*t;projectTires();
+  };
   const finish=()=>{cameraAt(c,end);placeLabels(1);tireFrame=0;tireTransition=false;done();};
   if(reduced?.matches||!start.target?.lerp||!Number.isFinite(start.theta)||!Number.isFinite(start.phi)){finish();return;}
   const began=performance.now();let last=-Infinity;const delta=Math.atan2(Math.sin(end.theta-start.theta),Math.cos(end.theta-start.theta));
-  const step=()=>{const now=performance.now(),p=Math.min(1,(now-began)/460);if(p===1){finish();return;}if(now-last>=1000/30){last=now;const t=smoothStep(p);cameraAt(c,{theta:start.theta+delta*t,phi:start.phi+(end.phi-start.phi)*t,radius:start.radius+(end.radius-start.radius)*t,target:start.target.clone().lerp(end.target,t)});redraw();placeLabels(t);}tireFrame=requestAnimationFrame(step);};
+  if(shared)markMoving(560);
+  function step(now){
+    const p=bound((now-began)/460,0,1);
+    if(p===1){finish();return;}
+    if(shared||now-last>=1000/30){
+      last=now;
+      const t=smoothStep(p);
+      cameraAt(c,{theta:start.theta+delta*t,phi:start.phi+(end.phi-start.phi)*t,
+        radius:start.radius+(end.radius-start.radius)*t,target:start.target.clone().lerp(end.target,t)});
+      redraw();placeLabels(t);
+    }
+    tireFrame=requestAnimationFrame(step);
+  }
   cameraAt(c,start);placeLabels(0);tireFrame=requestAnimationFrame(step);
 }
-function restoreTireView(c,start){
+function finishTireView(c){
+  cancelAnimationFrame(tireFrame);
+  tireFrame=0;tireTransition=false;tireView=false;tireLayoutKey='';tireLabels=null;tireOpacity=0;
   const restore=savedView;if(!restore)return;
-  transitionCamera(c,start,restore,()=>{
-    c.minPolarAngle=restore.minPolar;c.maxDistance=restore.maxDistance;
-    c.minAzimuthAngle=restore.minAzimuth;c.maxAzimuthAngle=restore.maxAzimuth;
-    c.enableDamping=restore.damping;c.autoRotate=restore.autoRotate;c.enabled=restore.enabled;
-    savedView=null;tireLayoutKey='';tireLabels=null;tireOpacity=0;redraw();
-  });
+  cameraAt(c,restore);
+  c.minPolarAngle=restore.minPolar;c.maxDistance=restore.maxDistance;
+  c.minAzimuthAngle=restore.minAzimuth;c.maxAzimuthAngle=restore.maxAzimuth;
+  c.enableDamping=restore.damping;c.autoRotate=restore.autoRotate;c.enabled=restore.enabled;
+  savedView=null;redraw();
+}
+function restoreTireView(c,start){
+  if(savedView)transitionCamera(c,start,savedView,()=>finishTireView(c));
+}
+function unavailableTires(c){
+  finishTireView(c);
+  post(dashboardTires?{t:'tire-projection',id:dashboardTires.id,wheels:null}:{t:'tires',available:false});
 }
 function setTireView(on,force=false){
   const c=window.viewer?.controls;if(!c||!full)return;
   if(!on){if(savedView&&(tireView||force||!tireTransition)){tireView=false;restoreTireView(c,cameraState(c));}return;}
   const b=tireBounds(),key=JSON.stringify([radius,offset,drop,innerWidth,innerHeight,b]);
   if(tireView&&key===tireLayoutKey&&!force)return;
+  stopOrbit();
   const points=wheelPoints(),initial=projectWheels(points);
-  if(!b.valid||!initial){
-    cancelAnimationFrame(tireFrame);tireFrame=0;tireTransition=false;tireLayoutKey='';tireLabels=null;tireOpacity=0;
-    post({t:'tires',available:false});return;
-  }
+  if(!b.valid||!initial)return unavailableTires(c);
   const start=cameraState(c);
   if(!savedView){
     savedView={...start,minPolar:c.minPolarAngle,maxDistance:c.maxDistance,minAzimuth:c.minAzimuthAngle,maxAzimuth:c.maxAzimuthAngle,damping:c.enableDamping,autoRotate:c.autoRotate};
@@ -927,10 +970,10 @@ function setTireView(on,force=false){
     // 再还原快照；两次更新之间不绘制，避免这次消费造成可见的首帧跳动。
     commitCamera(c);cameraAt(c,start);
   }
-  if(!tireLabels){tireLabels=initial.map(p=>({x:bound(p.x,b.left,b.right),y:bound(p.y,b.first,b.last)}));tireOpacity=0;}
+  if(!b.inline&&!tireLabels){tireLabels=initial.map(p=>({x:bound(p.x,b.left,b.right),y:bound(p.y,b.first,b.last)}));tireOpacity=0;}
   c.minPolarAngle=.001;c.maxDistance=Infinity;c.minAzimuthAngle=-Infinity;c.maxAzimuthAngle=Infinity;
   const labels=fitTireCamera(points,b),end=cameraState(c);cameraAt(c,start);
-  if(!labels){tireView=false;restoreTireView(c,start);post({t:'tires',available:false});return;}
+  if(!labels)return unavailableTires(c);
   tireView=true;tireLayoutKey=key;
   transitionCamera(c,start,end,()=>{redraw();projectTires();},labels);
 }
@@ -950,7 +993,7 @@ window.addEventListener('resize',()=>{
   // 包装层监听先于 SDK 注册；等 SDK 更新 viewport/aspect 后再计算投影。
   tireResizeFrame=requestAnimationFrame(()=>{
     tireResizeFrame=0;
-    if(savedView)setTireView(tireView,true);
+    if(savedView&&canDraw()){frameHomeSky();setTireView(tireView,true);}
     else if(shared&&released&&canDraw()){frameHomeSky();scheduleSurface();redraw();}
   });
 });
@@ -969,7 +1012,7 @@ function applyPose(){
     }
     if(changed){car.update?.();v.setFPS?.(30,released?4600:120,"ha-state");redraw()}
     return true;
-  }finally{v.controls.enabled=enabled;if(released){setTireView(pose.tires===1);syncMotion();}}
+  }finally{v.controls.enabled=enabled;if(released){setTireView(!!dashboardTires||pose.tires===1);syncMotion();}}
 }
 let appearance=null, appliedAppearance=null, resolveAppearance;
 const initialAppearance=new Promise(resolve=>{resolveAppearance=resolve});
@@ -990,6 +1033,7 @@ async function applyAppearance(current, force=false){
 function updateVisibility(){
   if(!canDraw()){
     stopOrbit();
+    if(!hostVisible&&shared&&savedView)finishTireView(window.viewer.controls);
     clearTimeout(motionIdle);moving=false;
   }else if(released){
     applyQuality();
@@ -1028,7 +1072,20 @@ window.addEventListener("message",ev=>{
   if(ev.source!==parent||ev.origin!==parentOrigin)return;
   const d=ev.data;if(!d||typeof d!=="object")return;
   if(d.t==="surface"&&shared&&['home','appearance','wrap'].includes(d.view)){
+    if(d.view!=='home'){
+      dashboardTires=null;
+      if(savedView)finishTireView(window.viewer.controls);
+    }
     desiredSurface=d.view;scheduleSurface();
+  }else if(d.t==='tire-view'&&shared&&appViewer&&Number.isSafeInteger(d.id)){
+    if(d.open===true&&desiredSurface==='home'&&Number.isFinite(d.top)&&Number.isFinite(d.bottom)){
+      dashboardTires={id:d.id,top:d.top,bottom:d.bottom};
+      if(!released||!full){post({t:'tire-projection',id:d.id,wheels:null});return;}
+      setTireView(true,true);
+    }else if(d.open===false){
+      dashboardTires=null;
+      setTireView(false);
+    }
   }else if(d.t==="visibility"&&appViewer){
     const visible=d.visible===true;
     if(hostVisible!==visible){hostVisible=visible;updateVisibility()}

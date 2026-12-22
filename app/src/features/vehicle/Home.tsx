@@ -1,5 +1,5 @@
 import { memo, useEffect, useState } from 'react';
-import type { RefObject } from 'react';
+import type { ReactNode, RefObject } from 'react';
 import { Capacitor } from '@capacitor/core';
 import { Link, useLocation, useSearchParams } from 'react-router-dom';
 import { useModelContext, useVehicleRefreshing } from '../context';
@@ -21,7 +21,6 @@ import { useChargingConfig, usePreheatSchedules } from './chargeSchedules';
 import { SentryIndicator } from './Sentry';
 
 import { HomeClimate } from './HomeClimate';
-import { Tires } from './Tires';
 import { tireSummary } from '../../data/tirePressure';
 
 function Battery({ percent, charging }: { percent: number | null; charging: boolean }) {
@@ -64,8 +63,9 @@ const HomeMap = memo(function HomeMap({ active, lat, lon, illustrated }: { activ
   return <div className="home-mini-map"><VehicleMap active={active} lat={lat} lon={lon} height="100%" preview illustrated={illustrated} /></div>;
 });
 
-export function Home({ active, modelSlot, basicState }: {
+export function Home({ active, modelSlot, basicState, tires, toggleTires }: {
   active: boolean; modelSlot: RefObject<HTMLDivElement>; basicState: boolean;
+  tires: ReactNode; toggleTires: () => void;
 }) {
   const model = useModelContext();
   const c = useVehicleControls();
@@ -80,11 +80,10 @@ export function Home({ active, modelSlot, basicState }: {
     else next.delete('panel');
     updateParams(next, { replace: true });
   }
-  const [tires, showTires] = useState(false);
   const pressure = tireSummary(model.current.tires, model.tireRange);
   const [picture, showPicture] = useState(false);
   useEffect(() => {
-    if (!active) { showTires(false); showPicture(false); }
+    if (!active) showPicture(false);
   }, [active]);
   const point = v.location && v.location.coordinate !== 'unknown' ? mapPoint(v.location) : null;
   const { data: locationAddress } = useAmapAddress(model.canResolveVehicleAddress ? point : null,
@@ -107,17 +106,17 @@ export function Home({ active, modelSlot, basicState }: {
   const recoveryLabel = '正在重新读取车况' + (v.at ? ' · 上次更新 ' + updateTime : '');
   return <div className="home">
     <RefreshVehicle active={active} />
-    <div className="hero" data-reev={reev || undefined} data-basic-state={basicState || undefined}>
+    <div className="hero" data-reev={reev || undefined} data-basic-state={basicState || undefined} data-tires={!!tires || undefined}>
       <header className="hero-top">
         <div className="hero-title">
           <HomeFleet key={model.profileScope + ':' + model.vehicleId} active={active} />
           {c.sentryActive && <span className="hero-sentry"><SentryIndicator /></span>}
           {model.scenario === 'pending' && <span className="pending-lock pill pending">待车端确认</span>}
         </div>
-        <button type="button" className="hero-tire" aria-haspopup="dialog"
+        <button type="button" className="hero-tire" aria-expanded={!!tires} aria-controls={tires ? 'home-tires' : undefined}
           aria-label={pressure.lowest === null ? '胎压，暂未上报' : '最低胎压 ' + pressureBar(pressure.lowest) + ' bar'}
           data-pressure-alert={pressure.alert || undefined} aria-description={pressure.alert ? '胎压异常' : undefined}
-          onClick={() => showTires(true)}>
+          onClick={toggleTires}>
           <Icon name="tirePressure" size={19} /><span>{pressureBar(pressure.lowest)} bar</span>
         </button>
       </header>
@@ -136,7 +135,8 @@ export function Home({ active, modelSlot, basicState }: {
         </div>
       </div>
       <div className="home-model-slot" ref={modelSlot} aria-hidden="true" />
-      {basicState && <section className="card backend-readings" aria-label="基础车况">
+      {tires}
+      {basicState && !tires && <section className="card backend-readings" aria-label="基础车况">
         <div className="backend-readings-head"><b>基础车况</b><ChildPageLink className="link" to="/vehicle-access">车图未授权</ChildPageLink></div>
         <dl>
           <div><dt>车窗</dt><dd>{v.windowOpen == null ? '—' : v.windowOpen ? '未关' : '已关'}</dd></div>
@@ -179,6 +179,6 @@ export function Home({ active, modelSlot, basicState }: {
       {model.mode === 'ha' && <div className="home-caption"><Link className="link" to="/login">登录零跑查看实时车况</Link></div>}
     </div>
     {active && params.get('panel') === 'control' && <VehicleControl close={() => controls(false)} />}
-    {active && tires && <Tires close={() => showTires(false)} />}{active && picture && <ParkingPhoto key={model.profileScope + ':' + model.vehicleId} close={() => showPicture(false)} />}
+    {active && picture && <ParkingPhoto key={model.profileScope + ':' + model.vehicleId} close={() => showPicture(false)} />}
   </div>;
 }
