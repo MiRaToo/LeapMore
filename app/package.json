@@ -14,6 +14,7 @@
     "test:pair": "node tests/backend-parity.mjs && node tests/recording-parity.mjs",
     "build:identity": "npm run build && node scripts/build-identity.mjs",
     "test:browser": "node tests/browser-demo.mjs",
+    "test:browser:ci": "node tests/browser-ci.mjs",
     "test:features": "node tests/browser-features.mjs",
     "test:session": "node tests/browser-local-session.mjs",
     "test:ha": "node tests/browser-ha.mjs",

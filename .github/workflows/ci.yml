@@ -36,6 +36,7 @@ jobs:
           pnpm install --frozen-lockfile
       - run: npm test
       - run: npm run build:identity
+      - run: npm run test:browser:ci
       - name: Require an immutable companion revision
         if: inputs.backend_sha != ''
         env:
