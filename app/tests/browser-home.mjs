@@ -31,6 +31,11 @@ async function layout(reev) {
       const name = box('.name-btn'), tire = box('.hero-tire'), bar = box('.hero-tire span');
       const range = box('.home-range'), soc = box('.soc-line'), battery = box('.home-battery');
       const info = box('.hero-metrics .sub'), fuel = get('.fuel-line')?.getBoundingClientRect();
+      const baseline = document.createElement('span');
+      baseline.style.cssText = 'display:inline-block;width:0;height:0;vertical-align:baseline';
+      get('.energy-val i').append(baseline);
+      const bottom = baseline.getBoundingClientRect().bottom;
+      baseline.remove();
       return {
         sameLeft: Math.abs(name.left - range.left) < 2 && name.left === info.left,
         rows: name.bottom <= range.top && range.bottom <= info.top && info.height <= 20,
@@ -38,11 +43,13 @@ async function layout(reev) {
           box('.hero-tire svg').bottom <= bar.top && bar.right <= innerWidth,
         hit: get('.name-btn').contains(document.elementFromPoint(name.left + 8,name.bottom - 1)),
         aligned: soc.top >= range.top && soc.bottom <= range.bottom && range.right <= innerWidth - 10,
+        baseline: Math.abs(battery.bottom - bottom) <= 1 && (!fuel || Math.abs(box('.fuel-line svg').bottom - bottom) <= 1),
         compact: battery.width <= 20 && battery.height <= 11 && parseFloat(getComputedStyle(get('.soc-line')).fontSize) <= 12,
         fuel: !fuel ? false : fuel.left > soc.right && fuel.bottom <= range.bottom && !!get('.fuel-line svg'),
         singleLock: !get('.lock-state').closest('button,a') && get('.hero-actions button[aria-label*="车门"]') !== null,
         clean: !get('.hero-refresh,.prototype-toggle,.backend-times,.name-btn svg,.map-top svg,.climate-link .tile-title svg'),
-        pair: box('.charge-pool.entry').width === box('.control-entry').width && box('.charge-pool.entry').height >= 44
+        pair: box('.charge-pool.entry').width === box('.control-entry').width &&
+          box('.charge-pool.entry').height >= 44 && box('.charge-pool.entry').height <= 66
       };
     })()`);
     for (const [key, ok] of Object.entries(check)) assert.equal(ok, key === 'fuel' ? reev : true, width + 'px ' + key);

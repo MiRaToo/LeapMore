@@ -114,7 +114,7 @@ const icons = {
     layers: '<path d="m3.5 8 8.5-4.5L20.5 8 12 12.5 3.5 8Zm0 4.1 8.5 4.4 8.5-4.4m-17 4.1 8.5 4.4 8.5-4.4"/>',
     layout: '<rect x="3" y="3" width="18" height="18" rx="3"/><path d="M3 10h18M10 10v11"/>',
     controlCenter: '<rect x="2.5" y="3.5" width="19" height="7" rx="3.5"/><rect x="2.5" y="13.5" width="19" height="7" rx="3.5"/><g fill="currentColor" stroke="none"><circle cx="6" cy="7" r="2"/><circle cx="18" cy="17" r="2"/></g>',
-    fuelDrop: '<path fill="currentColor" stroke="none" d="M12 1.8C10.2 4.6 4.6 10.1 4.6 14.6a7.4 7.4 0 1 0 14.8 0C19.4 10.1 13.8 4.6 12 1.8Z"/>',
+    fuelDrop: '<path fill="currentColor" stroke="none" d="M12 3.8C10.2 6.6 4.6 12.1 4.6 16.6a7.4 7.4 0 1 0 14.8 0C19.4 12.1 13.8 6.6 12 3.8Z"/>',
     grip: '<circle cx="9" cy="7" r="1.5" fill="currentColor"/><circle cx="15" cy="7" r="1.5" fill="currentColor"/><circle cx="9" cy="12" r="1.5" fill="currentColor"/><circle cx="15" cy="12" r="1.5" fill="currentColor"/><circle cx="9" cy="17" r="1.5" fill="currentColor"/><circle cx="15" cy="17" r="1.5" fill="currentColor"/>',
     cloud: '<path d="M7 18a4.5 4.5 0 0 1-.4-9A6 6 0 0 1 18 9.5 4 4 0 0 1 17.5 18H7Z"/>',
     car: '<path d="M4 17h16l-1.4-6.2L16.4 6H7.6L5.4 10.8 4 17Z"/><circle cx="7.5" cy="17.6" r="1.7"/><circle cx="16.5" cy="17.6" r="1.7"/><path d="M5.4 10.8h13.2"/>',
