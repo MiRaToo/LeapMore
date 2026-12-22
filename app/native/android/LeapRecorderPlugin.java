@@ -17,13 +17,35 @@ import org.json.JSONObject;
     @Permission(alias = "notifications", strings = {Manifest.permission.POST_NOTIFICATIONS})
 })
 public class LeapRecorderPlugin extends Plugin {
+    boolean visible;
     @Override
     public void load() {
         LeapRecordingService.attach(this);
     }
     @Override
     protected void handleOnResume() {
+        visible = true;
         LeapRecordingService.attach(this);
+    }
+
+    @Override
+    protected void handleOnPause() {
+        visible = false;
+        LeapRecordingService.visibilityChanged(this);
+    }
+
+    @PluginMethod
+    public void setView(PluginCall call) {
+        getActivity().runOnUiThread(() -> {
+            String id = call.getString("id", "");
+            if (!id.matches("[a-fA-F0-9]{8}-(?:[a-fA-F0-9]{4}-){3}[a-fA-F0-9]{12}") ||
+                !LeapRecordingService.setView(this, call.getString("scope", ""), call.getString("queue", ""),
+                        id, call.getBoolean("active", false))) {
+                call.reject("手机记录任务已切换");
+                return;
+            }
+            call.resolve();
+        });
     }
 
     @Override
@@ -77,7 +99,12 @@ public class LeapRecorderPlugin extends Plugin {
                 for (String key : new String[] {"account", "device", "vehicle", "vin"})
                     if (b.getString(key).isEmpty())
                         throw new IllegalArgumentException();
-                String raw = b.put("scope", scope).toString();
+                b.put("scope", scope);
+                if (!new VehicleRecorderClient(ctx, b).authorized()) {
+                    call.reject("请先检查配对和车辆行程授权");
+                    return;
+                }
+                String raw = b.toString();
                 Intent intent = new Intent(ctx, LeapRecordingService.class).putExtra("binding", raw);
                 if (!LeapRecordingService.config(ctx)
                          .edit()
@@ -113,7 +140,7 @@ public class LeapRecorderPlugin extends Plugin {
         getActivity().runOnUiThread(
             ()
                 -> LeapRecordingService.read(call.getString("scope", ""), call.getString("queue", ""),
-                    call.getBoolean("refresh", false), call));
+                    call.getBoolean("refresh", false), call.getBoolean("manual", false), call));
     }
     void status(boolean running, String reason, String scope) {
         notifyListeners(
@@ -161,7 +188,9 @@ public class LeapRecorderPlugin extends Plugin {
                     db.stage(scope, call.getArray("frames"));
                     break;
                 case "batch":
-                    call.resolve(JSObject.fromJSONObject(db.batch(scope)));
+                    JSONObject batch = db.batch(scope);
+                    VehicleRecorderClient.checkBatch(getContext(), scope, batch);
+                    call.resolve(JSObject.fromJSONObject(batch));
                     return;
                 case "ack":
                     db.ack(scope, call.getData().getLong("cursor"));

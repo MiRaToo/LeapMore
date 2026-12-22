@@ -6,7 +6,7 @@ import Foundation
 final class LeapTripPlugin: CAPPlugin, CAPBridgedPlugin {
     let identifier = "LeapTripPlugin"
     let jsName = "LeapTrip"
-    let pluginMethods: [CAPPluginMethod] = ["configure", "reading", "state", "start", "stop", "batch", "ack", "clear", "pendingShortcut", "applyShortcut"].map {
+    let pluginMethods: [CAPPluginMethod] = ["configure", "setView", "reading", "state", "start", "stop", "batch", "ack", "clear", "pendingShortcut", "applyShortcut"].map {
         CAPPluginMethod(name: $0, returnType: CAPPluginReturnPromise)
     }
 
@@ -52,15 +52,33 @@ final class LeapTripPlugin: CAPPlugin, CAPBridgedPlugin {
             } catch { call.reject(error.localizedDescription) }
         }
     }
-    private func bound(_ call: CAPPluginCall, _ action: @escaping (TripRecorder, TripBinding) throws -> [String: Any]) {
+    private func bound(_ call: CAPPluginCall, _ action: @escaping @MainActor (TripRecorder, TripBinding) throws -> [String: Any]?) {
         DispatchQueue.main.async {
             guard let account = call.getString("account"), let id = call.getString("id"), let vin = call.getString("vin"),
                   !account.isEmpty, !vin.isEmpty, !id.isEmpty else { call.reject("车辆未选择"); return }
             let car = TripBinding(account: account, id: id, vin: vin, name: call.getString("name") ?? "我的车辆")
-            do { try call.resolve(action(.shared, car)) } catch { call.reject(error.localizedDescription) }
+            do {
+                if let result = try action(.shared, car) { call.resolve(result) }
+            } catch { call.reject(error.localizedDescription) }
         }
     }
-    @objc func reading(_ call: CAPPluginCall) { bound(call) { $0.reading($1) } }
+    @objc func setView(_ call: CAPPluginCall) { bound(call) { recorder, car in
+        guard let id = call.getString("viewId").flatMap(UUID.init(uuidString:)) else {
+            throw NSError(domain: "LeapTrip", code: 1, userInfo: [NSLocalizedDescriptionKey: "无效的查看标识"])
+        }
+        try recorder.setView(car, id: id, active: call.getBool("active") == true)
+        return [:]
+    } }
+    @objc func reading(_ call: CAPPluginCall) { bound(call) { recorder, car in
+        guard call.getBool("manual") == true else { return recorder.reading(car) }
+        recorder.refreshReading(car) { result in
+            switch result {
+            case .success(let report): call.resolve(report)
+            case .failure(let error): call.reject(error.localizedDescription)
+            }
+        }
+        return nil
+    } }
     @objc func state(_ call: CAPPluginCall) { bound(call) { try $0.snapshot($1) } }
     @objc func start(_ call: CAPPluginCall) { bound(call) { try $0.start($1); return try $0.snapshot($1) } }
     @objc func stop(_ call: CAPPluginCall) { bound(call) { recorder, car in

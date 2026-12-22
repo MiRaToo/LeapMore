@@ -44,6 +44,68 @@ test('pending door lock feedback ends at its deadline and ignores a late respons
   reply('confirmed');
 });
 
+test('backend observes a waking car after an online hint and cancels both pending reads', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 0 });
+  let report!: () => void;
+  let unsubscribed = 0;
+  const reads: AbortSignal[] = [];
+  const read = (signal: AbortSignal) => {
+    reads.push(signal);
+    return new Promise<'pending'>(() => {});
+  };
+  const pending = waitForControlFeedback(new AbortController().signal, read, read, '0', (signal, observed) => {
+    report = observed;
+    signal.addEventListener('abort', () => { unsubscribed++; });
+  });
+  t.mock.timers.tick(0);
+  await setImmediate();
+  t.mock.timers.tick(1_200);
+  await setImmediate();
+  assert.equal(reads.length, 2);
+  t.mock.timers.tick(8_800);
+  assert.equal(unsubscribed, 0);
+  report();
+  assert.equal(await pending, 'observed');
+  assert.ok(reads.every(signal => signal.aborted));
+  assert.equal(unsubscribed, 1);
+  t.mock.timers.tick(30_000);
+  assert.equal(reads.length, 2);
+});
+
+test('foreground lock evidence can arrive during submit, or after switching away', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 0 });
+  let reads = 0;
+  const read = async () => { reads++; return 'pending' as const; };
+  const controller = new AbortController();
+  assert.equal(await waitForControlFeedback(controller.signal, read, read, undefined, (_, seen) => seen()), 'observed');
+  let report!: () => void;
+  const pending = waitForControlFeedback(controller.signal, read, read, '1', (_, seen) => { report = seen; });
+  controller.abort();
+  report();
+  assert.equal(await pending, 'cancelled');
+  t.mock.timers.tick(30_000);
+  await setImmediate();
+  assert.equal(reads, 0);
+});
+
+test('backend still checks for a fresh lock report near ten seconds when the receipt stays pending', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 0 });
+  const controller = new AbortController();
+  let report!: () => void;
+  const reads: number[] = [];
+  const pending = waitForControlFeedback(controller.signal, async () => 'pending', async () => {
+    reads.push(Date.now());
+    if (Date.now() >= 10_000) report();
+    return 'pending';
+  }, '0', (_, seen) => { report = seen; });
+  for (let tick = 0; tick < 110; tick++) {
+    t.mock.timers.tick(100);
+    await setImmediate();
+  }
+  assert.equal(await pending, 'observed');
+  assert.deepEqual(reads, [1_200, 4_000, 7_500, 10_500]);
+});
+
 test('without a receipt only a fresh matching lock report can finish feedback', async t => {
   const sentAt = 1_000_000;
   t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: sentAt });

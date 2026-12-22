@@ -4,6 +4,7 @@ import { util, url } from '@kit.ArkTS';
 import { BusinessError, deviceInfo } from '@kit.BasicServicesKit';
 import { asset } from '@kit.AssetStoreKit';
 import { connection, http, socket } from '@kit.NetworkKit';
+import { rcp } from '@kit.RemoteCommunicationKit';
 import { preferences } from '@kit.ArkData';
 import { formBindingData, formProvider } from '@kit.FormKit';
 import { fileIo, picker } from '@kit.CoreFileKit';
@@ -31,6 +32,7 @@ export class LeapSettings extends CapacitorPlugin {
     this.registerMethod('checkBluetooth', call => { this.checkBluetooth(call); });
     this.registerMethod('saveCsv', call => { this.saveText(call); });
     this.registerMethod('saveText', call => { this.saveText(call); });
+    this.registerMethod('saveModelFile', call => { this.saveModelFile(call); });
     this.registerMethod('saveRewardImage', call => {
       this.saveDocument(call, 'LeapMore-微信赞赏码.png', () =>
         this.context.resourceManager.getRawFileContentSync('www/assets/wechat-reward-qr.png'));
@@ -140,6 +142,60 @@ export class LeapSettings extends CapacitorPlugin {
     await this.saveDocument(call, name, () => utf8.encodeInto(call.getString('text')));
   }
 
+  private validModelHeader(header: DataView, bytes: number, name: string): boolean {
+    if (name.endsWith('.zip')) return header.getUint32(0, true) === 0x04034b50;
+    if (name.endsWith('.fbx')) {
+      const magic = 'Kaydara FBX Binary  \x00\x1a\x00';
+      for (let i = 0; i < magic.length; i++) {
+        if (header.getUint8(i) !== magic.charCodeAt(i)) return false;
+      }
+      return true;
+    }
+    const jsonLength = header.getUint32(12, true);
+    return header.getUint32(0, true) === 0x46546c67 && header.getUint32(4, true) === 2 &&
+      header.getUint32(8, true) === bytes && bytes % 4 === 0 && header.getUint32(16, true) === 0x4e4f534a &&
+      jsonLength > 0 && jsonLength % 4 === 0 && jsonLength <= bytes - 20;
+  }
+
+  private async saveModelFile(call: PluginCall): Promise<void> {
+    const name = call.getString('name');
+    const token = call.getString('token');
+    const bytes = call.getNumber('bytes');
+    if (typeof name !== 'string' || typeof token !== 'string' ||
+      !/^leapmore-model-[0-9]{8}-[0-9]{6}\.(fbx|glb|zip)$/.test(name) || !/^[0-9a-f]{32}$/.test(token) ||
+      !Number.isInteger(bytes) || bytes > (name.endsWith('.zip') ? 65 : 32) * 1024 * 1024 ||
+      bytes < (name.endsWith('.zip') ? 30 : name.endsWith('.glb') ? 24 : 28)) {
+      reject(call, '模型文件参数无效');
+      return;
+    }
+    try {
+      const cache = this.context.getApplicationContext().cacheDir;
+      const path = cache + '/leapmore-export-' + token + name.slice(-4);
+      const source = await fileIo.open(path, fileIo.OpenMode.READ_ONLY | fileIo.OpenMode.NOFOLLOW);
+      const result: SaveResult = { saved: false };
+      try {
+        const info = await fileIo.stat(source.fd);
+        const header = new ArrayBuffer(23);
+        if (!info.isFile() || info.size !== bytes || await fileIo.read(source.fd, header) !== header.byteLength ||
+          !this.validModelHeader(new DataView(header), bytes, name)) throw new Error('模型文件无效');
+        fileIo.lseek(source.fd, 0);
+        const options = new picker.DocumentSaveOptions();
+        options.newFileNames = [name];
+        const targets = await new picker.DocumentViewPicker(this.context).save(options);
+        if (targets.length > 0) {
+          if ((await fileIo.stat(source.fd)).size !== bytes) throw new Error('模型文件已变更');
+          const file = await fileIo.open(targets[0], fileIo.OpenMode.WRITE_ONLY | fileIo.OpenMode.TRUNC);
+          try {
+            await fileIo.copyFile(source.fd, file.fd);
+            if ((await fileIo.stat(file.fd)).size !== bytes) throw new Error('写入不完整');
+          } finally { await fileIo.close(file); }
+          result.saved = true;
+        }
+      } finally { await fileIo.close(source); }
+      call.resolve(result);
+    } catch { reject(call, '无法保存模型文件'); }
+  }
+
   private async saveDocument(call: PluginCall, name: string, contents: () => Uint8Array): Promise<void> {
     try {
       const options = new picker.DocumentSaveOptions();
@@ -170,7 +226,7 @@ export class Vault {
   constructor(context?: common.Context) { this.context = context; }
 
   private async withLock<T>(key: string, work: () => Promise<T>): Promise<T> {
-    if (key !== 'leapmotor-session' || !this.context) return work();
+    if ((key !== 'leapmotor-session' && key !== 'ha-credential' && key !== 'leapmore-backend') || !this.context) return work();
     const file = fileIo.openSync(this.context.filesDir + '/vehicle-session.lock', fileIo.OpenMode.CREATE | fileIo.OpenMode.READ_WRITE);
     try {
       await file.lock(true);
@@ -243,8 +299,7 @@ export class Vault {
       await this.dropParts(key, current);
     });
   }
-  async replaceSession(previous: string, next: string): Promise<boolean> {
-    const key = 'leapmotor-session';
+  async replaceSession(previous: string, next: string, key: string = 'leapmotor-session'): Promise<boolean> {
     return this.withLock(key, async () => {
       if (await this.read(key) !== previous) return false;
       await this.write(key, next);
@@ -419,8 +474,29 @@ export class LeapNet extends CapacitorPlugin {
     const probe = call.getBoolean('probe');
     let client: http.HttpRequest | undefined = undefined;
     try {
-      client = http.createHttp();
       const timeout = call.getNumber('timeoutMs');
+      if (call.getBoolean('noRedirect')) {
+        const config: rcp.Configuration = { transfer: {
+          autoRedirect: false, timeout: { connectMs: 10000, transferMs: timeout > 0 ? Math.min(timeout, 120000) : 20000 }
+        } };
+        if (address.endsWith('/api/leapmotor/lan/v1')) config.proxy = 'no-proxy';
+        const transport = rcp.createSession({ requestConfiguration: config });
+        try {
+          const headers = call.getObject('headers') as rcp.RequestHeaders;
+          const body = call.getString('body');
+          const reply = await transport.fetch(new rcp.Request(address, input as rcp.HttpMethod, headers,
+            input === 'POST' && body.length > 0 ? body : undefined));
+          if (address.endsWith('/api/leapmotor/lan/v1') && reply.body && reply.body.byteLength > 17 * 1024 * 1024) {
+            reject(call, '响应过大');
+            return;
+          }
+          const result: NetResult = { status: reply.statusCode, data: reply.body ?
+            decoder.decodeToString(new Uint8Array(reply.body)) : '' };
+          call.resolve(result);
+        } finally { transport.close(); }
+        return;
+      }
+      client = http.createHttp();
       const options: http.HttpRequestOptions = {
         method: input === 'POST' ? http.RequestMethod.POST : input === 'HEAD' ? http.RequestMethod.HEAD : http.RequestMethod.GET,
         header: call.getObject('headers'), usingCache: false, connectTimeout: timeout > 0 ? Math.min(timeout, 20000) : probe ? 6000 : 10000,

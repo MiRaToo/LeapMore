@@ -10,6 +10,7 @@ const reasons: Record<string, string> = {
   'scope-change': '车辆、账号或记录条件改变', 'bridge-destroyed': '应用页面容器已销毁',
   'bridge-missing': '与应用页面失去连接', 'service-destroyed': '收到系统服务销毁回调',
   'task-removed': '从最近任务移除', auth: '登录需要更新', revoked: '车辆授权已变更', binding: '账号已切换',
+  ha_auth: 'HA 需要重新授权', studio_auth: '魔搭令牌需要更新', upstream_auth: '后端零跑登录失效', unauthorized: '本机授权失效',
   failed: '服务启动失败', stopped: '已停止',
 };
 

@@ -44,14 +44,8 @@ struct DirectWidgetIntent: AppIntent {
 }
 
 enum WidgetTap {
-    static func snapshot() -> (data: Data?, at: Date?) {
-        let prefs = LeapWidgetStorage.defaults
-        let date = prefs?.object(forKey: "vehicle-summary-at") as? Date
-        if let date, date == prefs?.object(forKey: "widget-result-at") as? Date,
-           let result = prefs?.data(forKey: "widget-result") {
-            return (result, date)
-        }
-        return (prefs?.data(forKey: "vehicle-summary"), date)
+    static func snapshot() -> WidgetReading {
+        LeapWidgetStorage.summaries?.read() ?? .missing(.unavailable)
     }
 
     static func current(slot: String, action: String, target: String) -> (value: [String: Any], at: Date)? {
@@ -65,7 +59,7 @@ enum WidgetTap {
 
     static func update(slot: String, action: String, target: String, at: Date, message: String, effect: String) {
         guard let current = current(slot: slot, action: action, target: target), at == current.at,
-              let prefs = LeapWidgetStorage.defaults else { return }
+              let store = LeapWidgetStorage.summaries else { return }
         var next = current.value
         next["directFeedback"] = message
         if let change = try? JSONSerialization.jsonObject(with: Data(effect.utf8)) as? [String: Any],
@@ -76,7 +70,6 @@ enum WidgetTap {
             next["directActions"] = actions
         }
         guard let data = try? JSONSerialization.data(withJSONObject: next) else { return }
-        prefs.set(data, forKey: "widget-result")
-        prefs.set(at, forKey: "widget-result-at")
+        store.saveFeedback(data, at: at)
     }
 }

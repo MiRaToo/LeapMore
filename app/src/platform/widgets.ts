@@ -34,6 +34,15 @@ interface DesktopState {
   canTrunk: boolean;
   canFind: boolean;
 }
+interface WidgetStatus {
+  extensionPresent: boolean;
+  shared: boolean;
+  configurationKnown: boolean;
+  configured: boolean;
+  issue: '' | 'unavailable' | 'empty' | 'unreadable' | 'partial';
+  updatedAt: number;
+  read: boolean;
+}
 export type WidgetControlRequest = { action: string; vehicle: string };
 type QuickTarget = { id: string; title: string; preset: boolean };
 type QuickCatalog = { targets: QuickTarget[]; tiles: Record<string, QuickTarget> };
@@ -41,6 +50,7 @@ type WidgetLaunch = { action?: string; target?: string };
 export type DemoQuickEffect = { action: string; vehicleId: string; preset?: PreparationPreset };
 const plugin = registerPlugin<{
   hasLargeWidget(): Promise<{ active: boolean }>;
+  widgetStatus(): Promise<WidgetStatus>;
   pin(options: { size: string; columns: number }): Promise<{ requested: boolean }>;
   update(options: { summary: DesktopState }): Promise<void>;
   clear(): Promise<void>;
@@ -53,6 +63,7 @@ const plugin = registerPlugin<{
   directAvailable(): Promise<{ available: boolean }>;
 }>('LeapWidget');
 export const widgetBridge = {
+  status: () => plugin.widgetStatus(),
   async hasLargeWidget() { return (await plugin.hasLargeWidget()).active; },
   async pin(size: string, columns: number) {
     try { return (await plugin.pin({ size, columns })).requested; } catch { return false; }
@@ -66,9 +77,15 @@ export const widgetBridge = {
   },
   async addTile(slot: string) { return (await plugin.addTile({ slot })).message; },
   controlCenterStatus: () => plugin.controlCenterStatus(),
-  async update(state: DesktopState) { if (Capacitor.isPluginAvailable('LeapWidget')) await plugin.update({ summary: state }).catch(() => {}); },
+  async update(state: DesktopState) {
+    if (!Capacitor.isPluginAvailable('LeapWidget')) return false;
+    try { await plugin.update({ summary: state }); return true; } catch { return false; }
+  },
   async take(): Promise<WidgetLaunch> { return ['openharmony', 'ios'].includes(Capacitor.getPlatform()) ? plugin.take() : {}; },
-  async clear() { if (Capacitor.isPluginAvailable('LeapWidget')) await plugin.clear().catch(() => {}); },
+  async clear() {
+    if (!Capacitor.isPluginAvailable('LeapWidget')) return false;
+    try { await plugin.clear(); return true; } catch { return false; }
+  },
   async closeControl() { await plugin.closeControl().catch(() => {}); },
   async directAvailable() {
     const platform = Capacitor.getPlatform();

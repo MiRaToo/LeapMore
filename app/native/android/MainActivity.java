@@ -24,10 +24,12 @@ public class MainActivity extends BridgeActivity {
         // Deliver shortcuts once via the retained appUrlOpen event instead.
         setIntent(shortcut ? new Intent(this, MainActivity.class).setAction(Intent.ACTION_MAIN) : launch);
         registerPlugin(LeapVaultPlugin.class);
+        registerPlugin(LeapLanPlugin.class);
         registerPlugin(LeapAuthPlugin.class);
         registerPlugin(LeapWidgetPlugin.class);
         registerPlugin(LeapSettingsPlugin.class);
         registerPlugin(VehicleBluetoothPlugin.class);
+        registerPlugin(DelegatedVehicleBluetoothPlugin.class);
         registerPlugin(LeapCheckInPlugin.class);
         registerPlugin(LeapRecorderPlugin.class);
         super.onCreate(state);

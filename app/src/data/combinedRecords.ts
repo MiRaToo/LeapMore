@@ -1,4 +1,5 @@
 import { mergeTemperatureSamples } from './ha/measurements.ts';
+import { preferChargeEnergy } from './recordEnergy.ts';
 import type { Charge, Trip } from './ha/measurements.ts';
 
 type Interval = { id: string; startedAt: number; endedAt: number | null };
@@ -126,13 +127,24 @@ export function combineTrips(local: Trip[], remote: Trip[]) {
     const base = !equivalent || row.route.length || row.reconstructed ? row : { ...row,
       route: equivalent.route.filter(p => p.at >= row.startedAt && p.at <= tripEnd(row)),
       speeds: equivalent.speeds.filter(p => p.at >= row.startedAt && p.at <= tripEnd(row)) };
-    return sameBounds ? { ...base, distanceKm: row.distanceKm ?? sameBounds.distanceKm,
+    if (!sameBounds) return base;
+    const stronger = sameBounds.energyKwh !== null && row.energyBasis !== 'official' &&
+      (sameBounds.energyBasis === 'official' || row.energyBasis !== 'power' && sameBounds.energyBasis === 'power');
+    const fromPhone = !stronger && row.energyKwh === null && (!row.energyBasis || row.energyBasis === 'unknown') &&
+      sameBounds.energyBasis === 'soc' && sameBounds.complete && !sameBounds.reconstructed && !row.reconstructed;
+    const distanceKm = row.distanceKm ?? sameBounds.distanceKm;
+    return { ...base, distanceKm,
+      ...(stronger && { energyKwh: sameBounds.energyKwh, energyBasis: sameBounds.energyBasis,
+        efficiency: distanceKm !== null && distanceKm >= 0.5 ? 100 * sameBounds.energyKwh! / distanceKm : null }),
       ...(row.rangeStartKm == null && row.rangeEndKm == null && !row.reconstructed && !sameBounds.reconstructed && {
         rangeStartKm: sameBounds.rangeStartKm, rangeEndKm: sameBounds.rangeEndKm, rangeComparable: sameBounds.rangeComparable === true }),
-      socStart: row.socStart ?? sameBounds.socStart,
-      socEnd: row.socEnd ?? sameBounds.socEnd, batteryTemperatures: row.batteryTemperatures?.length ? row.batteryTemperatures :
+      // Never calculate a delta from two different recorders' endpoints.
+      ...(fromPhone && { energyBasis: 'soc' as const }),
+      socStart: fromPhone ? sameBounds.socStart : row.energyBasis === 'soc' ? row.socStart : row.socStart ?? sameBounds.socStart,
+      socEnd: fromPhone ? sameBounds.socEnd : row.energyBasis === 'soc' ? row.socEnd : row.socEnd ?? sameBounds.socEnd,
+      batteryTemperatures: row.batteryTemperatures?.length ? row.batteryTemperatures :
         sameBounds.batteryTemperatures?.filter(sample => sample.at >= row.startedAt && sample.at <= row.endedAt!),
-      socSamples: row.socSamples ?? sameBounds.socSamples?.filter(sample => sample.at >= row.startedAt && sample.at <= row.endedAt!) } : base;
+      socSamples: row.socSamples ?? sameBounds.socSamples?.filter(sample => sample.at >= row.startedAt && sample.at <= row.endedAt!) };
   });
   return { trips: [...trips, ...extra].sort(newest), aliases };
 }
@@ -156,12 +168,16 @@ export function combineCharges(local: Charge[], remote: Charge[]) {
       return { ...active, position: active.position ?? position, batteryTemperatures: temperatures(active) };
     }
     aliases.set(row.id, ids);
-    const equivalent = matched.find(record => Math.abs(record.startedAt - row.startedAt) < 120_000 &&
+    const equivalents = matched.filter(record => Math.abs(record.startedAt - row.startedAt) < 120_000 &&
       Math.abs(chargeEnd(record) - chargeEnd(row)) < 120_000);
+    const equivalent = equivalents[0];
     const base = { ...row, position, batteryTemperatures: temperatures(row) };
     if (!equivalent) return base;
-    return { ...base, kwh: row.kwh ?? equivalent.kwh, gridKwh: row.gridKwh ?? equivalent.gridKwh,
-      socStart: row.socStart ?? equivalent.socStart, socEnd: row.socEnd ?? equivalent.socEnd,
+    const energy = equivalents.reduce((best, record) => preferChargeEnergy(best, record) ? record : best, row);
+    return { ...base, kwh: energy.kwh, gridKwh: energy.gridKwh, energyBasis: energy.energyBasis,
+      energyComponents: energy.energyComponents, partial: row.partial || energy.partial || !!energy.active,
+      socStart: energy.energyBasis === 'soc' ? energy.socStart : row.socStart ?? equivalent.socStart,
+      socEnd: energy.energyBasis === 'soc' ? energy.socEnd : row.socEnd ?? equivalent.socEnd,
       powers: row.powers.length ? row.powers : equivalent.powers,
       powerTimeline: row.powerTimeline?.length ? row.powerTimeline : equivalent.powerTimeline };
   });

@@ -2,6 +2,12 @@
 
 LeapMore 使用 React、TypeScript 和 Vite。Android 与 iOS 使用 Capacitor，鸿蒙使用 OpenHarmony Capacitor 适配器。构建会从 `native/` 生成平台工程。
 
+## 个人后端联调
+
+[魔搭免上传部署](../README.md#魔搭免上传部署) · [打开模板](https://modelscope.cn/studios/Sumitt/leapmore-backend) · [直接复制创空间](https://modelscope.cn/studios/fork?target=Sumitt/leapmore-backend)
+
+0.2.0 保留手机登录与旧版 HA 同步。[登录和记录切换](../docs/backend-migration.md)列出各模式的账号、权限和数据变化。[功能验收表](../docs/backend-feature-matrix.md)包含独立服务、隔离 HA、模拟车型以及原生平台的复测入口。[蓝牙专项](../docs/backend-bluetooth.md)说明设备限制。
+
 ## 安装依赖和本地预览
 
 准备 Node.js 22.12 或以上版本和 pnpm 11。从仓库根目录执行：
@@ -57,5 +63,5 @@ LEAPMORE_OHOS_OPENSSL_DIR=/path/to/ohos-openssl pnpm native:harmony
 ## 构建选项
 
 - 应用版本来自 `app/package.json`。应用检查 GitHub 的 `MiRaToo/LeapMore` 和 GitCode 的 `MiraRato/LeapMore`，按当前系统查找带 APK、IPA 或 HAP 的最新版本。自建版本可分别用 `VITE_RELEASE_REPOSITORY` 和 `VITE_GITCODE_RELEASE_REPOSITORY` 指定两个仓库。仓库值格式为 `所有者/仓库名`。
-- 用户在 App 中填写自己的零跑、HA 和高德授权。Android 支持用户填写局域网 HTTP HA 地址。自定义构建可用 `LEAPMORE_ANDROID_HA_HTTP_HOST` 将明文连接白名单限定在一个指定的局域网 IPv4 或 `.local` 主机。iOS 可用 `LEAPMORE_IOS_HA_HTTP_HOST` 配置一个明确的 `.local` 主机。
+- 用户在 App 中填写自己的零跑、HA 和高德授权。若 HA 只有内网 HTTP，使用新版 LeapToHA 的[局域网加密配对](../docs/backend-migration.md)。新入口仅接受直连私网 IPv4。下面的构建选项用于限制网络访问，不会让新配对接受主机名。自定义构建可用 `LEAPMORE_ANDROID_HA_HTTP_HOST` 将明文连接白名单限定在一个指定的局域网 IPv4 或 `.local` 主机。iOS 可用 `LEAPMORE_IOS_HA_HTTP_HOST` 配置一个明确的 `.local` 主机。
 - 发布构建使用默认的关闭 WebView 调试设置。车模由已授权车况接口按需获取，源码仓库只提供查看器代码、通用图标和演示数据。

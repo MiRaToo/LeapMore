@@ -6,7 +6,7 @@ import CommonCrypto
 
 enum DirectQuickVault {
     static func supported(_ key: String) -> Bool {
-        key == "leapmotor-session" ||
+        key == "leapmotor-session" || key == "leapmore-backend" || key == "ha-credential" ||
         key.range(of: "^(remote-control:(mode|pin)|widget-control:pin|shortcut-control:pin|state-identity):[0-9a-f]{64}$", options: .regularExpression) != nil
     }
     static func query(_ key: String) -> [String: Any] {
@@ -36,7 +36,7 @@ enum DirectQuickVault {
                   let previous = item[kSecAttrAccessGroup as String] as? String, previous != group else { continue }
             let old = base.merging([kSecAttrAccount as String: key, kSecAttrAccessGroup as String: previous]) { _, new in new }
             var update: [String: Any] = [kSecAttrAccessGroup as String: group]
-            if key == "leapmotor-session" {
+            if key == "leapmotor-session" || key == "ha-credential" {
                 var data: CFTypeRef?
                 let get = old.merging([kSecReturnData as String: true]) { _, new in new }
                 guard SecItemCopyMatching(get as CFDictionary, &data) == errSecSuccess, let data = data as? Data else {
@@ -66,8 +66,9 @@ enum DirectQuickVault {
     }
 
     static func tag(_ value: String) -> Data { Data(SHA256.hash(data: Data(value.utf8))) }
-    static func replaceSession(_ previous: String, _ next: String) -> Bool {
-        var q = query("leapmotor-session")
+    static func replaceSession(_ previous: String, _ next: String, key: String = "leapmotor-session") -> Bool {
+        guard key == "leapmotor-session" || key == "ha-credential" else { return false }
+        var q = query(key)
         q[kSecAttrGeneric as String] = tag(previous)
         let update: [String: Any] = [kSecValueData as String: Data(next.utf8), kSecAttrGeneric as String: tag(next)]
         return SecItemUpdate(q as CFDictionary, update as CFDictionary) == errSecSuccess
@@ -116,6 +117,57 @@ final class QuickTransport: NSObject, URLSessionTaskDelegate {
     }
 }
 
+/// Each invocation can access only its own vehicle, PIN namespace and transport.
+struct QuickAccess {
+    let target: String
+    let account: String
+    let vehicle: String
+    let vin: String
+    let cloud: Bool
+    let paired: Bool
+    private let pin: String
+    private let identity: String
+
+    init?(_ target: String, widget: Bool, preset: Bool) {
+        guard let ids = try? JSONDecoder().decode([String].self, from: Data(target.utf8)),
+              ids.count == (preset ? 4 : 3), !(preset && widget),
+              ids.allSatisfy({ !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) else { return nil }
+        self.target = target
+        let profile = ids[0]
+        cloud = profile.hasPrefix("cloud:") && !profile.dropFirst(6).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        paired = profile.range(of: #"^backend:(?:[A-Za-z0-9._-]|%3A){1,128}:(?:[A-Za-z0-9._-]|%3A){1,128}\z"#,
+                               options: .regularExpression) != nil
+        guard cloud || paired || profile == "demo" else { return nil }
+        account = cloud ? String(profile.dropFirst(6)) : profile
+        vehicle = ids[1]
+        vin = ids[2]
+        let upper = vin.uppercased()
+        guard let scope = try? JSONSerialization.data(withJSONObject: [account, upper], options: [.withoutEscapingSlashes]) else { return nil }
+        func digest(_ data: Data) -> String { SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined() }
+        pin = (widget ? "widget" : "shortcut") + "-control:pin:" + digest(scope)
+        identity = "state-identity:" + digest(Data((account + "\n" + upper.trimmingCharacters(in: .whitespacesAndNewlines)).utf8))
+    }
+
+    func permits(_ key: String) -> Bool {
+        ((paired || cloud) && key == pin) || (cloud && (key == "leapmotor-session" || key == identity))
+    }
+
+    func cloudDevice(_ raw: String?) -> String? {
+        guard cloud, let raw, let login = try? JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String: Any],
+              login["accountScope"] == nil, login["instanceId"] == nil,
+              let owner = login["account"] as? [String: Any], owner["userId"] as? String == account,
+              let device = login["deviceId"] as? String, !device.isEmpty,
+              let cars = login["vehicles"] as? [[String: Any]] else { return nil }
+        let selected = cars.filter { $0["id"] as? String == vehicle }
+        return selected.count == 1 && selected[0]["vin"] as? String == vin ? device : nil
+    }
+
+    func acceptsUpdate(_ previous: String, _ next: String) -> Bool {
+        guard let device = cloudDevice(previous) else { return false }
+        return cloudDevice(next) == device
+    }
+}
+
 enum DirectQuickRuntime {
     private static let work = DispatchQueue(label: "com.leapmore.quick", attributes: .concurrent)
     private static let lock = NSLock()
@@ -150,22 +202,23 @@ enum DirectQuickRuntime {
     }
 
     static func run(action: String, target: String, approval: String = "", widgetSlot: String? = nil) async -> String {
-        guard let key = try? JSONSerialization.jsonObject(with: Data(target.utf8)) as? [String], key.count >= 3 else { return "请先绑定车辆和预设" }
-        let vehicle = json([key[0], key[2]])
+        guard let access = QuickAccess(target, widget: widgetSlot != nil, preset: action == "prepare" || action == "prepare-2")
+            else { return "请先绑定车辆和预设" }
+        let vehicle = json([access.account, access.vin])
         return await withCheckedContinuation { continuation in
             work.async {
                 lock.lock()
                 let inserted = active.insert(vehicle).inserted
                 lock.unlock()
                 guard inserted else { continuation.resume(returning: "该车正在执行操作"); return }
-                let result = evaluate(action: action, target: target, approval: approval, widgetSlot: widgetSlot)
+                let result = evaluate(action: action, target: target, approval: approval, widgetSlot: widgetSlot, access: access)
                 lock.lock(); active.remove(vehicle); lock.unlock()
                 continuation.resume(returning: result)
             }
         }
     }
 
-    private static func evaluate(action: String, target: String, approval: String, widgetSlot: String?) -> String {
+    private static func evaluate(action: String, target: String, approval: String, widgetSlot: String?, access: QuickAccess) -> String {
         let deadline = ProcessInfo.processInfo.systemUptime + 28
         let startedAt = WidgetTap.snapshot().at
         let input: @convention(block) () -> String = {
@@ -187,20 +240,46 @@ enum DirectQuickRuntime {
             } else if !effect.isEmpty && input() != "null" { recordDemo(effect) }
             result = message
         }
-        let vault: @convention(block) (String) -> String? = { key in
-            guard input() != "null", key == "leapmotor-session" || key.hasPrefix("state-identity:") ||
-                    key.hasPrefix(widgetSlot == nil ? "shortcut-control:pin:" : "widget-control:pin:") else { return nil }
-            return DirectQuickVault.read(key)
-        }
-        let transport = QuickTransport()
-        let http: @convention(block) (String) -> String = { raw in input() == "null" ? "" : transport.send(raw, deadline: deadline) }
-        let session: @convention(block) (String, String) -> Bool = { previous, next in
-            input() != "null" && DirectQuickVault.replaceSession(previous, next)
-        }
-        guard let js = scriptContext(host: ["input": input as Any, "session": session as Any, "finish": finish as Any,
-                                            "vault": vault as Any, "http": http as Any]) else { return "无法载入快捷控制" }
+        let host = bridge(access, deadline: deadline, input: input, finish: finish)
+        guard let js = scriptContext(host: host) else { return "无法载入快捷控制" }
         js.objectForKeyedSubscript("LeapDirect")?.invokeMethod("run", withArguments: [action, target, approval])
         return result ?? "快捷控制执行失败"
+    }
+
+    static func bridge(_ access: QuickAccess, deadline: TimeInterval,
+                       input: @escaping @convention(block) () -> String,
+                       finish: @escaping @convention(block) (String, String) -> Void) -> [String: Any] {
+        func direct() -> String? {
+            guard access.cloud, input() != "null",
+                  SecItemCopyMatching(DirectQuickVault.query("leapmore-backend") as CFDictionary, nil) == errSecItemNotFound,
+                  let raw = DirectQuickVault.read("leapmotor-session"), access.cloudDevice(raw) != nil else { return nil }
+            return raw
+        }
+        let vault: @convention(block) (String) -> String? = { key in
+            guard access.permits(key), input() != "null" else { return nil }
+            if key == "leapmotor-session" { return direct() }
+            guard access.paired ? BackendTransport.controlAllowed(account: access.account, vehicle: access.vehicle, vin: access.vin)
+                : direct() != nil else { return nil }
+            return DirectQuickVault.read(key)
+        }
+        var host: [String: Any] = ["input": input as Any, "finish": finish as Any]
+        if access.paired {
+            let backend: @convention(block) (String) -> String = { raw in
+                guard input() != "null" else { return "" }
+                return BackendTransport.quick(target: access.target, raw: raw, deadline: deadline)
+            }
+            host["backend"] = backend as Any
+        } else if access.cloud {
+            let transport = QuickTransport()
+            let http: @convention(block) (String) -> String = { raw in direct() == nil ? "" : transport.send(raw, deadline: deadline) }
+            let session: @convention(block) (String, String) -> Bool = { previous, next in
+                access.acceptsUpdate(previous, next) && direct() == previous && DirectQuickVault.replaceSession(previous, next)
+            }
+            host["http"] = http as Any
+            host["session"] = session as Any
+        }
+        if access.paired || access.cloud { host["vault"] = vault as Any }
+        return host
     }
 
     static func scriptContext(host: [String: Any]) -> JSContext? {

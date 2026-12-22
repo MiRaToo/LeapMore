@@ -2,9 +2,11 @@ import assert from 'node:assert/strict';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { browser, wait } from './cdp.mjs';
+import { phoneSwitch, sourceIs, syncSwitch } from './record-sources.mjs';
 
 const url = process.env.LEAPMORE_DEMO_ORIGIN ?? 'http://127.0.0.1:5175/';
 function installFixture() {
+  localStorage.removeItem('leapmore.haSettings');
   const vehicle = { id: 'review-c10', vin: 'REVIEWVIN00000001', nickname: '我的 C10', model: 'C10', source: 'live', carType: 'C10', seatLayout: 0, boundOwner: true,
     abilities: ['6','12','21','30','32','42','43','50','60','88','89'], abilitySource: 'abilities' };
   const second = { ...vehicle, id:'review-b10', vin:'REVIEWVIN00000002', nickname:'家里的 B10', model:'B10' };
@@ -41,7 +43,8 @@ function installFixture() {
     frame(t + 14 * 60000, 'parked', 12090.4, 0);
     frame(t + 15 * 60000, 'parked', 12090.4, 0);
   }
-  const methods = { LeapTrip: ['configure','reading','state','start','stop','batch','ack','clear','pendingShortcut','applyShortcut','addListener','removeListener'], LeapVault: ['get','set','remove'],
+  window.recordingViews = [];
+  const methods = { LeapTrip: ['configure','setView','reading','state','start','stop','batch','ack','clear','pendingShortcut','applyShortcut','addListener','removeListener'], LeapVault: ['get','set','remove'],
     CapacitorHttp: ['request'], LeapWidget: ['configure','update','consumeDemo'], App: ['addListener','removeListener','getLaunchUrl','getInfo'],
     Browser: ['addListener','removeListener','close'], LeapSettings: ['setEdgeBackEnabled'],
     LeapGlassNavigation: ['update','addListener','removeListener'] };
@@ -51,7 +54,7 @@ function installFixture() {
   if (sessionStorage.getItem('android')) {
     window.androidBridge = {};
     methods.LeapVault.push('credentials','rememberVehicles');
-    methods.LeapRecorder = ['addListener','removeListener','getDiagnostics','start','stop','read','stage','batch','ack','clearScope','reconcile','requestRecordingNotifications'];
+    methods.LeapRecorder = ['addListener','removeListener','getDiagnostics','start','stop','setView','read','stage','batch','ack','clearScope','reconcile','requestRecordingNotifications'];
     methods.LeapSettings = ['checkBackground','open'];
   }
   const emitNative = (event, payload) => {
@@ -95,6 +98,10 @@ function installFixture() {
       if (['LeapRecorder','LeapTrip','LeapGlassNavigation','App'].includes(plugin)) listeners.set(id, { event: opts.eventName, cb });
       return id;
     }, nativePromise: async (plugin, method, opts) => {
+      if (['LeapTrip', 'LeapRecorder'].includes(plugin) && method === 'setView') {
+        window.recordingViews.push({ plugin, id: opts.viewId || opts.id, active: opts.active });
+        return {};
+      }
       if (plugin === 'LeapGlassNavigation') {
         if (method === 'removeListener') listeners.delete(opts.callbackId);
         if (method === 'update') window.glassNavigationUpdates.push(opts);
@@ -431,10 +438,14 @@ try {
   await wait(120);
   assert.equal(await b.run('tripCounts().start'),0,'启动应等待在途的同车查询结束');
   await b.run('releaseTripQuery()'); await phase('recording');
+  await until('recordingViews.at(-1)?.plugin === "LeapTrip" && recordingViews.at(-1)?.active');
+  const tripView = await b.run('recordingViews.at(-1).id');
   await until('document.querySelector(".charging-status")?.innerText.includes("73%")');
   await capture('charging-recording');
   const stamp = await b.run('document.querySelector(".manual-trip time").dateTime');
   await route('/records?tab=charges'); await phase('recording');
+  assert.equal(await b.run('recordingViews.at(-1).id'), tripView);
+  assert.equal(await b.run('recordingViews.at(-1).active'), true);
   await until('document.body.innerText.includes("7.2 kW")');
   await revealFixtureRecord();
   await capture('charging-history-recording');
@@ -486,26 +497,33 @@ try {
   assert.equal(await b.run('document.querySelector(".manual-trip time").dateTime'),timestamp);
   await b.click('.manual-trip button'); await phase('recording');
   await b.click('.manual-trip button'); await phase('ended');
-  const selectSource = async label => {
-    await route('/records-source'); await until('!!document.querySelector(".source-opt")');
-    await b.run(`[...document.querySelectorAll('.source-opt')].find(el => el.querySelector('b').textContent === ${JSON.stringify(label)}).click()`);
+  const recordingSettings = async (phone, sync = false) => {
+    await route('/records-source');
+    await until(sourceIs(phone, sync));
+  };
+  const setPhoneRecording = async on => {
+    await recordingSettings(!on);
+    await until(`!!document.querySelector(${JSON.stringify(phoneSwitch + ':enabled')})`);
+    await b.click(phoneSwitch);
+    await until(sourceIs(on, false));
   };
   const starts = await b.run('tripCounts().start');
-  await selectSource('关闭记录');
+  await setPhoneRecording(false);
   await route('/records'); await revealFixtureRecord(); await until('document.body.innerText.includes("10.4 km")');
   assert.equal(await b.run('!!document.querySelector(".manual-trip,.recording")'), false);
-  await b.run('requestRecordingShortcut(0, true)'); await until('window.shortcutResult?.includes("启用 App 后台记录")');
-  await selectSource('App 后台记录');
+  await b.run('requestRecordingShortcut(0, true)'); await until('window.shortcutResult?.includes("启用手机后台记录")');
+  await setPhoneRecording(true);
   await until('tripCounts().start === ' + (starts + 1));
   await phase('recording');
   assert.equal(await b.run("document.querySelector('.manual-trip-name b').textContent"),'后台记录');
-  await selectSource('App 后台记录');
   await route('/records'); await phase('recording');
-  assert.equal(await b.run('tripCounts().start'), starts + 1);
+  await recordingSettings(true); await phase('recording');
+  await route('/records'); await phase('recording');
+  assert.equal(await b.run('tripCounts().start'), starts + 1, 'opening settings does not start a second recorder');
   await b.click('.manual-trip button'); await phase('ended');
-  await route('/records-source'); await phase('ended');
+  await recordingSettings(true); await phase('ended');
   await b.run('window.denyNextTripStart = true');
-  await selectSource('App 后台记录');
+  await b.click('.manual-trip button');
   await until('document.querySelector(".manual-trip-note")?.textContent.includes("系统暂未允许")');
   assert.equal(await b.run('document.querySelector(".manual-trip button").textContent'),'开始记录');
   await b.click('.manual-trip button'); await phase('recording');
@@ -684,16 +702,27 @@ try {
   await b.run("localStorage.setItem('leapmore.source', JSON.stringify('hybrid'))"); await b.reload();
   await until('document.body.innerText.includes("开启后台记录")');
   assert.equal(await b.run("sessionStorage.getItem('android-starts')"), null);
-  await selectSource('App 后台记录');
+  await recordingSettings(true, true);
+  await until(`!!document.querySelector(${JSON.stringify(syncSwitch + ':enabled')})`);
+  await b.click(syncSwitch);
+  await until(sourceIs(true, false));
+  const resumeButton = '[...document.querySelectorAll(".records-source button:enabled")].find(el => el.textContent === "继续记录")';
+  await until('!!' + resumeButton);
+  assert.equal(await b.run("sessionStorage.getItem('android-starts')"), null, 'disabling sync does not start a legacy recorder');
+  await b.run(resumeButton + '.click()');
   await until('document.body.innerText.includes("记录中")');
   const webBeforeNative = await b.run('tripCounts().web["review-c10"]');
+  await until('recordingViews.at(-1)?.plugin === "LeapRecorder" && recordingViews.at(-1)?.active');
+  const androidView = await b.run('recordingViews.at(-1).id');
   await b.run('androidTick(5101,false)');
+  await until('recordingViews.at(-1)?.active === false');
+  assert.equal(await b.run('recordingViews.at(-1).id'), androidView);
   await b.reload();
   await until(`import('/src/data/localDatabase.ts').then(async db => (await db.readDataset('cloud-frames:' +
     sessionStorage.getItem('trip-fixture-account') + ':review-c10'))?.some(frame => frame.data.odometer === 5101))`);
   assert.equal(await b.run('tripCounts().web["review-c10"]'), webBeforeNative);
   await b.run('androidForeground()');
-  await selectSource('App 后台记录');
+  await recordingSettings(true);
   await route('/records'); await b.reload();
   await until('!!document.querySelector(".period-summary")');
   assert.equal(await b.run("Number(sessionStorage.getItem('android-starts'))"), 1);
@@ -718,7 +747,7 @@ try {
   await until('document.body.innerText.includes("开启后台记录")');
   assert.equal(await b.run("sessionStorage.getItem('android-running')"), null);
   await route('/records-source');
-  await until('document.body.innerText.includes("可能加快手机耗电")');
+  await until('document.body.innerText.includes("耗电")');
   await b.run(`sessionStorage.setItem('android-paused-' + ${JSON.stringify(recorderScope)}, 'task-removed'); sessionStorage.setItem('android-sessions-' + ${JSON.stringify(recorderScope)}, JSON.stringify([{reason:'task-removed',stoppedAt:Date.now()}]))`);
   await b.reload();
   await until('document.body.innerText.includes("记录中")');
@@ -726,17 +755,21 @@ try {
   await b.reload();
   await until('document.body.innerText.includes("可手动继续记录")');
   assert.equal(await b.run("sessionStorage.getItem('android-running')"), null);
-  await b.run('[...document.querySelectorAll("button")].find(el => el.textContent === "继续记录").click()');
+  await until('!!' + resumeButton);
+  await b.run(resumeButton + '.click()');
   await until('document.body.innerText.includes("记录中")');
-  await selectSource('App 后台记录 + HA 同步');
-  await until('location.hash === "#/ha" && !!sessionStorage.getItem("android-running")');
-  await selectSource('HA 同步');
+  // Starting pairing and backing out must preserve the existing Android recorder.
+  await b.click(syncSwitch);
+  await until('location.hash === "#/backend?use=records" && !!sessionStorage.getItem("android-running")');
+  await recordingSettings(true);
+  assert.equal(await b.run("sessionStorage.getItem('android-running')"), recorderScope);
+  await setPhoneRecording(false);
   await until('!sessionStorage.getItem("android-running")');
-  await selectSource('App 后台记录');
+  await setPhoneRecording(true);
   await until('!!sessionStorage.getItem("android-running")');
-  await selectSource('关闭记录');
+  await setPhoneRecording(false);
   await until('!sessionStorage.getItem("android-running")');
-  await selectSource('App 后台记录');
+  await setPhoneRecording(true);
   await route('/records');
   await until('!!document.querySelector(".period-summary")'); assert.equal(await b.run('!!document.querySelector(".manual-trip")'),false);
   await route('/charging'); await until('!!document.querySelector(".charging-status")');
@@ -764,7 +797,7 @@ try {
   await b.click('.trip-row');
   await until('document.querySelector(".trip-info")?.innerText.includes("14.0")');
   const detailHash = await b.run('location.hash');
-  await selectSource('关闭记录');
+  await setPhoneRecording(false);
   await until('!sessionStorage.getItem("android-running")');
   await route('/records'); await b.reload();
   await revealFixtureRecord();

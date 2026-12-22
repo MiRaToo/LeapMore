@@ -75,6 +75,10 @@ if (platform === 'android') {
         xml = xml.replace('</manifest>', `    <uses-permission android:name="android.permission.${permission}"${attributes} />\n</manifest>`);
       }
     }
+    // Visibility is restricted to the optional, user-invoked official app shortcut.
+    if (!xml.includes('<package android:name="com.dahua.leapmotor"')) {
+      xml = xml.replace('</manifest>', '    <queries><package android:name="com.dahua.leapmotor" /></queries>\n</manifest>');
+    }
     if (!xml.includes('android.hardware.bluetooth_le')) {
       xml = xml.replace('</manifest>', '    <uses-feature android:name="android.hardware.bluetooth_le" android:required="false" />\n</manifest>');
     }
@@ -109,6 +113,8 @@ if (platform === 'android') {
                 <data android:scheme="com.leapmore.app" android:host="widget" />
             </intent-filter>
         </activity>`);
+    if (!xml.includes('android:host="pair"')) xml = xml.replace('android:host="ha-auth" />',
+      'android:host="ha-auth" />\n                <data android:scheme="com.leapmore.app" android:host="pair" />');
     const aliases = [['Simple', true, 'ic_launcher_simple', 'ic_launcher_simple'], ['Original', false, 'ic_launcher', 'ic_launcher_round']];
     xml = xml.replace('</activity>', '</activity>\n\n' + aliases.map(([name, enabled, icon, round]) =>
       `        <activity-alias android:name=".Launcher${name}" android:targetActivity=".MainActivity" android:exported="true"
@@ -169,10 +175,13 @@ if (platform === 'android') {
   edit('android/app/build.gradle', source => {
     const gradle = source.replace(/versionName\s+"[^"]+"/, `versionName "${version}"`)
       .replace(/versionCode\s+\d+/, `versionCode ${buildNumber}`);
-    const dependency = '    implementation "org.bouncycastle:bcprov-jdk18on:1.87"';
-    return gradle.includes('org.bouncycastle:bcprov-jdk18on:')
-      ? gradle.replace(/^[\t ]*implementation ["']org\.bouncycastle:bcprov-jdk18on:[^"']+["']/m, dependency)
-      : gradle.replace(/^dependencies \{/m, 'dependencies {\n' + dependency);
+    return ['org.bouncycastle:bcprov-jdk18on:1.87', 'com.squareup.okhttp3:okhttp:5.1.0'].reduce((text, id) => {
+      const key = id.slice(0, id.lastIndexOf(':') + 1).replaceAll('.', '\\.');
+      const installed = new RegExp('^[\\t ]*implementation ["\\x27]' + key + '[^"\\x27]+["\\x27]', 'm');
+      const dependency = '    implementation "' + id + '"';
+      return installed.test(text) ? text.replace(installed, dependency)
+        : text.replace(/^dependencies \{/m, 'dependencies {\n' + dependency);
+    }, gradle);
   });
 } else if (platform === 'ios') {
   if (!existsSync('ios/App')) js(cap, 'add', 'ios', '--packagemanager', 'SPM');

@@ -1,20 +1,26 @@
-import { NetworkError } from '../../platform/network.ts';
-import { readDataset, saveDataset } from '../localDatabase.ts';
-import { normalizeAddress, withHAToken } from './client.ts';
+import { ArchiveError, usingHASocket } from './socket.ts';
+import { BackendError, loadBackend, usingBackendHistory } from './backend.ts';
+export { ArchiveError } from './socket.ts';
+import { readDataset, saveDatasets } from '../localDatabase.ts';
+
 import type { RawObservation, RawRecord, SyncChange } from './archiveTypes.ts';
 import type { RegisteredEntity, RegisteredVehicle } from './discovery.ts';
 import type { HAConfig } from './schema.ts';
+import { anonymousSignals, timestampField } from './archiveSignals.ts';
+import { shareExpired } from '../backend/protocol.ts';
+import { historyDenial } from './historyAccess.ts';
 
 interface Scope { source_id: string; dataset_id: string; vehicle_id: string }
-interface Info extends Omit<Scope, 'vehicle_id'> { protocol_version: number; ready: boolean; membership_contract_version?: number; }
+interface Info extends Omit<Scope, 'vehicle_id'> { protocol_version: number; ready: boolean; membership_contract_version?: number;
+  archive_page_limit?: number; membership_batch_size?: number; supports_omit_location?: boolean; }
 export interface ArchiveVehicle { vehicle_id: string; name?: string; vin?: string; entry_id?: string; migration_status?: string }
 interface Membership {
   coverage: 'complete' | 'partial' | 'unavailable';
   membership_revision: number;
   observation_ids: string[];
 }
-type ArchiveRecord = RawRecord & { membership_revision?: number; membership_coverage?: string };
-interface Capture { event_id: string; vehicle_id: string; event?: string; occurred_at_ms?: number }
+type ArchiveRecord = RawRecord & { membership_revision?: number; membership_coverage?: string; observation_count?: number };
+interface Capture { event_id: string; vehicle_id: string; event?: string; occurred_at_ms?: number; kind?: string; at_ms?: number }
 export interface Archive {
   cursor: string;
   observations: Record<string, RawObservation>;
@@ -22,75 +28,49 @@ export interface Archive {
   events: Record<string, Capture>;
   membership: Record<string, Membership>;
 }
-export class ArchiveError extends Error {
-  constructor(readonly code: string) {
-    super(code === 'unauthorized' ? '零跑档案需要 HA 管理员授权。' :
-      code === 'unknown_command' ? '服务器未提供零跑原始档案接口。' : '零跑档案暂不可用或返回的档案范围不一致。');
-  }
-}
-
-class Socket {
-  private id = 0;
-  private pending = new Map<number, { resolve: (value: unknown) => void; reject: (error: Error) => void }>();
-  constructor(private ws: WebSocket) {}
-
-  static async connect(config: HAConfig, access: string, signal?: AbortSignal) {
-    const proxy = import.meta.env?.VITE_HA_DEV_PROXY_ORIGIN;
-    const server = normalizeAddress(config.url);
-    const url = new URL(server === proxy && typeof location !== 'undefined'
-      ? location.origin + '/__ha/api/websocket' : server + '/api/websocket');
-    url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
-    const ws = new WebSocket(url);
-    const socket = new Socket(ws);
-    await new Promise<void>((resolve, reject) => {
-      const timer = setTimeout(() => { reject(new NetworkError(0)); ws.close(); }, 15_000);
-      const fail = (error: Error) => { clearTimeout(timer); reject(error); socket.rejectAll(error); };
-      ws.onerror = () => fail(new NetworkError(0));
-      ws.onclose = () => fail(new NetworkError(0));
-      signal?.addEventListener('abort', () => { fail(new NetworkError(0)); socket.close(); }, { once: true });
-      ws.onmessage = ({ data }) => {
-        let value;
-        try { value = JSON.parse(data); } catch { return; }
-        if (value.type === 'auth_required') ws.send(JSON.stringify({ type: 'auth', access_token: access }));
-        if (value.type === 'auth_invalid') { fail(new NetworkError(401)); socket.close(); }
-        if (value.type === 'auth_ok') { clearTimeout(timer); resolve(); }
-        const reply = socket.pending.get(value.id);
-        if (!reply) return;
-        socket.pending.delete(value.id);
-        if (value.success) reply.resolve(value.result);
-        else reply.reject(new ArchiveError(String(value.error?.code ?? 'invalid_response')));
-      };
-    });
-    return socket;
-  }
-
-  command<T>(type: string, data: Record<string, unknown> = {}): Promise<T> {
-    if (this.ws.readyState !== WebSocket.OPEN) return Promise.reject(new NetworkError(0));
-    const id = ++this.id;
-    return new Promise((resolve, reject) => {
-      const timeout = setTimeout(() => { this.pending.delete(id); reject(new NetworkError(0)); }, 25_000);
-      this.pending.set(id, {
-        resolve: result => { clearTimeout(timeout); resolve(result as T); },
-        reject: error => { clearTimeout(timeout); reject(error); },
-      });
-      const command = /^v[12]\//.test(type) ? 'leapmotor/sync/' + type : type;
-      this.ws.send(JSON.stringify({ id, type: command, ...data }));
-    });
-  }
-
-  private rejectAll(error: Error) {
-    for (const pending of this.pending.values()) pending.reject(error);
-    this.pending.clear();
-  }
-  close() { this.rejectAll(new NetworkError(0)); this.ws.close(); }
+interface Socket {
+  command<T>(type: string, data?: Record<string, unknown>): Promise<T>;
 }
 
 async function usingSocket<T>(config: HAConfig, fn: (socket: Socket) => Promise<T>, signal?: AbortSignal) {
-  return withHAToken(config, async access => {
-    signal?.throwIfAborted();
-    const socket = await Socket.connect(config, access, signal);
-    try { return await fn(socket); } finally { socket.close(); }
-  });
+  if (config.backendVehicle === undefined && config.backendScope === undefined && config.recordKey === undefined) return usingHASocket(config, fn, signal);
+  const check = () => { signal?.throwIfAborted(); config.checkHistoryAccess?.(); };
+  check();
+  try {
+    if (!config.backendVehicle || !config.backendScope) throw new ArchiveError('unauthorized');
+    const connection = await loadBackend(config.recordKey);
+    check();
+    if (!connection || connection.accountScope !== config.backendScope || connection.url !== config.url) throw new ArchiveError('unauthorized');
+    const vehicle = connection.vehicles.find(car => car.id === config.backendVehicle);
+    if (!vehicle?.grants?.mileage || shareExpired(vehicle) || (!vehicle.grants.location && !config.hideLocation)) {
+      throw new ArchiveError('vehicle_unavailable');
+    }
+    const result = await usingBackendHistory(connection, async channel => {
+      check();
+      const scope = { vehicle_ref: config.backendVehicle, ...(config.hideLocation ? { omit_location: true } : {}) };
+      const info = config.hideLocation ? await channel.command<Info>('v1/info', scope) : undefined;
+      check();
+      if (config.hideLocation && info?.supports_omit_location !== true) throw new ArchiveError('unsupported');
+      return fn({
+        async command<R>(type: string, data: Record<string, unknown> = {}) {
+          check();
+          const operation = type.replace(/^leapmotor\//, '');
+          if (info && operation === 'v1/info') return info as R;
+          if (config.hideLocation && operation === 'trips/track') throw new ArchiveError('forbidden');
+          const reply = await channel.command<R>(operation, { ...data, ...scope });
+          check();
+          return reply;
+        },
+      });
+    }, signal);
+    check();
+    return result;
+  } catch (error) {
+    const denial = historyDenial(error);
+    if (denial && !signal?.aborted) config.denyHistoryAccess?.(denial);
+    if (error instanceof BackendError) throw new ArchiveError(error.code);
+    throw error;
+  }
 }
 
 async function requireInfo(socket: Socket) {
@@ -99,16 +79,21 @@ async function requireInfo(socket: Socket) {
   return info;
 }
 
-export async function archiveVehicles(config: HAConfig, signal?: AbortSignal) {
+export async function archiveVehicles(config: HAConfig, signal?: AbortSignal, expectedVin?: string) {
   return usingSocket(config, async socket => {
     const info = await requireInfo(socket);
     const list = await socket.command<{ vehicles: ArchiveVehicle[]; source_id: string; dataset_id: string }>('v1/vehicles');
     if (list.source_id !== info.source_id || list.dataset_id !== info.dataset_id || !Array.isArray(list.vehicles)) throw new ArchiveError('scope');
+    if (config.backendVehicle && (!list.vehicles.length || expectedVin &&
+        list.vehicles.filter(row => typeof row?.vin === 'string' && row.vin.trim().toUpperCase() === expectedVin).length !== 1)) {
+      throw new ArchiveError('vehicle_unavailable');
+    }
     return list.vehicles;
   }, signal);
 }
 
 export async function entityRegistry(config: HAConfig, signal?: AbortSignal) {
+  if (config.backendScope || config.backendVehicle || config.recordKey) throw new ArchiveError('unsupported');
   return usingSocket(config, async socket => {
     const optional = (error: unknown) => {
       if (error instanceof ArchiveError) return null;
@@ -124,7 +109,7 @@ export async function entityRegistry(config: HAConfig, signal?: AbortSignal) {
 }
 
 export async function vehicleLedger<T extends { vin?: string }>(config: HAConfig, vin: string,
-  command: 'trips/list' | 'trips/track' | 'trips/end' | 'charging/history' | 'energy/daily' | 'energy/lastweek',
+  command: 'trips/list' | 'trips/track' | 'trips/end' | 'charging/history' | 'energy/daily' | 'energy/lastweek' | 'temperature',
   parameters: Record<string, unknown>, signal?: AbortSignal): Promise<T> {
   return usingSocket(config, async socket => {
     const data = await socket.command<T>('leapmotor/' + command, { ...parameters, vin });
@@ -176,8 +161,20 @@ const checked = (page: Scope, scope: Scope) => {
   }
 };
 const keyOf = (kind: string, id: string) => kind + ':' + id;
-function apply(data: Archive, kind: string, id: string, payload: unknown, vehicle: string) {
-  if (!id || ['__proto__', 'constructor', 'prototype'].includes(id)) return;
+// A backend that claims to omit coordinates can still return an old, unfiltered frame.
+// Store only non-location telemetry in the restricted archive, including for incremental pulls.
+function restrictedObservation(raw: RawObservation): RawObservation {
+  const { observation_id, vehicle_id, origin, fidelity, field_schema, layout, received_at_ms } = raw;
+  const signals_raw = Object.fromEntries(Object.entries(raw.signals_raw ?? {}).filter(([key, value]) =>
+    anonymousSignals.has(key) && (value == null || ['number', 'boolean', 'string'].includes(typeof value))));
+  const source_timestamps = Object.fromEntries(Object.entries(raw.source_timestamps ?? {}).filter(([key, value]) =>
+    timestampField.test(key)
+      && (typeof value === 'number' || typeof value === 'string')));
+  return { observation_id, vehicle_id, origin, fidelity, field_schema, layout, received_at_ms,
+    coordinate_system: 'unknown', signals_raw, source_timestamps };
+}
+function apply(data: Archive, kind: string, id: string, payload: unknown, vehicle: string, hideLocation = false) {
+  if (typeof id !== 'string' || !id || ['__proto__', 'constructor', 'prototype'].includes(id)) throw new ArchiveError('scope');
   if (kind.endsWith('.delete')) {
     if (kind === 'observation.delete') delete data.observations[id];
     if (kind === 'record.delete') {
@@ -195,57 +192,108 @@ function apply(data: Archive, kind: string, id: string, payload: unknown, vehicl
     if (record.kind !== 'trip' && record.kind !== 'charge') throw new ArchiveError('invalid_record');
     // Older LeapToHA records omit the vehicle ID. Both callers verify the enclosing page's scope first.
     if ((payloadVehicle != null && payloadVehicle !== '' && payloadVehicle !== vehicle) || record.record_id !== id) throw new ArchiveError('scope');
-    data.records[keyOf(record.kind, id)] = { ...record, vehicle_id: vehicle };
+    const key = keyOf(record.kind, id);
+    if (record.membership_coverage === 'unavailable' || !record.membership_revision) delete data.membership[key];
+    data.records[key] = { ...record, vehicle_id: vehicle };
     return;
   }
   if (payloadVehicle !== vehicle) throw new ArchiveError('scope');
-  if (kind.startsWith('observation')) data.observations[id] = payload as RawObservation;
-  if (kind.startsWith('capture_event')) data.events[id] = payload as Capture;
+  if (kind.startsWith('observation')) {
+    const observation = payload as RawObservation;
+    if (observation.observation_id !== id) throw new ArchiveError('scope');
+    data.observations[id] = hideLocation ? restrictedObservation(observation) : observation;
+  }
+  if (kind.startsWith('capture_event')) {
+    const event = payload as Capture;
+    if (event.event_id !== id) throw new ArchiveError('scope');
+    data.events[id] = event;
+  }
 }
 const blank = (): Archive => ({ cursor: '', observations: {}, records: {}, events: {}, membership: {} });
 
-async function bootstrap(socket: Socket, scope: Scope, signal: AbortSignal) {
-  const data = blank();
+async function bootstrap(socket: Socket, scope: Scope, signal: AbortSignal, limit: number, hideLocation?: boolean) {
+  const data = blank(), seen = new Set<string>();
   let next: string | null = null;
   do {
     signal.throwIfAborted();
     const page: Scope & { items: { entity_type: string; data: RawObservation | RawRecord | Capture }[]; next_page_token?: string; has_more: boolean; cursor?: string } =
-      await socket.command('v1/bootstrap', { vehicle_id: scope.vehicle_id, limit: 150, ...(next ? { page_token: next } : {}) });
+      await socket.command('v1/bootstrap', { vehicle_id: scope.vehicle_id, limit, ...(next ? { page_token: next } : {}) });
     checked(page, scope);
+    if (typeof page.has_more !== 'boolean' || !Array.isArray(page.items)) throw new ArchiveError('pagination');
     for (const item of page.items) {
       const itemData = item.data;
-      const id = 'observation_id' in itemData ? itemData.observation_id : 'record_id' in itemData ? itemData.record_id : itemData.event_id;
-      apply(data, item.entity_type, id, itemData, scope.vehicle_id);
+      const id = item.entity_type === 'capture_event' ? (itemData as Capture).event_id
+        : item.entity_type === 'record' ? (itemData as RawRecord).record_id : (itemData as RawObservation).observation_id;
+      const duplicate = item.entity_type === 'capture_event' ? Object.hasOwn(data.events, id) :
+        item.entity_type === 'record' ? Object.hasOwn(data.records, keyOf((itemData as RawRecord).kind, id)) :
+        item.entity_type !== 'observation' || Object.hasOwn(data.observations, id);
+      if (duplicate) throw new ArchiveError('scope');
+      apply(data, item.entity_type, id, itemData, scope.vehicle_id, hideLocation);
     }
-    if (page.has_more && (!page.next_page_token || page.next_page_token === next)) throw new ArchiveError('pagination');
+    if (page.has_more && (!page.next_page_token || seen.has(page.next_page_token))) throw new ArchiveError('pagination');
     next = page.has_more ? page.next_page_token! : null;
+    if (next) seen.add(next);
     if (!next) data.cursor = page.cursor ?? '';
   } while (next);
   if (!data.cursor) throw new ArchiveError('pagination');
   return data;
 }
 
-async function syncMembership(socket: Socket, scope: Scope, data: Archive, signal: AbortSignal) {
-  for (const [key, record] of Object.entries(data.records)) {
-    if (!record.membership_revision || record.membership_coverage === 'unavailable' ||
-      data.membership[key]?.membership_revision === record.membership_revision) continue;
-    const ids = new Set<string>();
-    let next: string | undefined, coverage: Membership['coverage'] = 'unavailable';
-    do {
-      signal.throwIfAborted();
-      const page: Scope & Membership & { record_id: string; kind: string; next_page_token?: string; has_more: boolean } =
-        await socket.command('v2/membership', {
-          vehicle_id: scope.vehicle_id, record_id: record.record_id, kind: record.kind, limit: 150,
-          membership_revision: record.membership_revision, ...(next ? { page_token: next } : {}),
+interface MemberPage extends Scope, Membership {
+  record_id: string; kind: string; protocol_version?: number; observation_count?: number; next_page_token?: string; has_more: boolean;
+}
+const memberParams = (record: ArchiveRecord) => ({
+  kind: record.kind, record_id: record.record_id, membership_revision: record.membership_revision,
+});
+
+async function syncMembership(socket: Socket, scope: Scope, data: Archive, signal: AbortSignal, limit: number, batchSize: number) {
+  const missing = Object.entries(data.records).filter(([key, record]) => record.membership_revision &&
+    record.membership_coverage !== 'unavailable' && data.membership[key]?.membership_revision !== record.membership_revision);
+  for (let start = 0; start < missing.length; start += batchSize) {
+    const group = missing.slice(start, start + batchSize);
+    let pages: MemberPage[] | undefined;
+    signal.throwIfAborted();
+    if (group.length > 1) {
+      const result = await socket.command<Scope & { protocol_version: number; pages: MemberPage[] }>('v2/memberships', {
+        vehicle_id: scope.vehicle_id, records: group.map(([, record]) => memberParams(record)), limit: 150,
+      });
+      checked(result, scope);
+      if (result.protocol_version !== 2 || !Array.isArray(result.pages) || result.pages.length !== group.length) {
+        throw new ArchiveError('scope');
+      }
+      pages = result.pages;
+    }
+    for (const [index, [key, record]] of group.entries()) {
+      const ids = new Set<string>(), seen = new Set<string>();
+      let next: string | undefined, coverage: Membership['coverage'] = 'unavailable';
+      let expected = record.observation_count;
+      do {
+        signal.throwIfAborted();
+        const page: MemberPage = !next && pages ? pages[index] : await socket.command('v2/membership', {
+          vehicle_id: scope.vehicle_id, ...memberParams(record), limit, ...(next ? { page_token: next } : {}),
         });
-      checked(page, scope);
-      if (page.record_id !== record.record_id || page.kind !== record.kind || page.membership_revision !== record.membership_revision) throw new ArchiveError('scope');
-      for (const id of page.observation_ids) ids.add(id);
-      coverage = page.coverage;
-      if (page.has_more && (!page.next_page_token || page.next_page_token === next)) throw new ArchiveError('pagination');
-      next = page.has_more ? page.next_page_token : undefined;
-    } while (next);
-    data.membership[key] = { membership_revision: record.membership_revision, observation_ids: [...ids], coverage };
+        if (!page || page.record_id !== record.record_id || page.kind !== record.kind ||
+            page.membership_revision !== record.membership_revision || !Array.isArray(page.observation_ids) ||
+            !['complete', 'partial', 'unavailable'].includes(page.coverage) || typeof page.has_more !== 'boolean' ||
+            (pages && !next && page.protocol_version !== 2)) throw new ArchiveError('scope');
+        checked(page, scope);
+        if (next && coverage !== page.coverage || record.membership_coverage && record.membership_coverage !== page.coverage) {
+          throw new ArchiveError('scope');
+        }
+        expected ??= page.observation_count;
+        if (page.observation_count !== undefined && expected !== page.observation_count) throw new ArchiveError('scope');
+        for (const id of page.observation_ids) {
+          if (typeof id !== 'string' || !id || ids.has(id) || !Object.hasOwn(data.observations, id)) throw new ArchiveError('scope');
+          ids.add(id);
+        }
+        coverage = page.coverage;
+        if (page.has_more && (!page.next_page_token || seen.has(page.next_page_token))) throw new ArchiveError('pagination');
+        next = page.has_more ? page.next_page_token : undefined;
+        if (next) seen.add(next);
+      } while (next);
+      if (expected !== undefined && ids.size !== expected) throw new ArchiveError('scope');
+      data.membership[key] = { membership_revision: record.membership_revision!, observation_ids: [...ids], coverage };
+    }
   }
 }
 
@@ -256,40 +304,43 @@ export async function syncArchive(config: HAConfig, vehicle: string, signal: Abo
   return usingSocket(config, async socket => {
     const info = await requireInfo(socket);
     const scope = { ...info, vehicle_id: vehicle };
+    const limit = config.backendVehicle && Number.isInteger(info.archive_page_limit) && info.archive_page_limit! > 150
+      ? Math.min(1000, info.archive_page_limit!) : 150;
+    const batchSize = config.backendVehicle && Number.isInteger(info.membership_batch_size) && info.membership_batch_size! > 1
+      ? Math.min(32, info.membership_batch_size!) : 1;
     const key = archiveKey(config, scope.source_id, scope.dataset_id, vehicle);
     const pointer = archivePointer(config, vehicle);
     let data = await readDataset<Archive>(key);
-    async function commit() {
-      signal.throwIfAborted();
-      await saveDataset(key, data);
-      await saveDataset(pointer, key);
-    }
+    // Until all pages and record memberships validate, keep the last usable snapshot and cursor intact.
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
         if (!data?.cursor) {
-          data = await bootstrap(socket, scope, signal);
-          await commit();
+          data = await bootstrap(socket, scope, signal, limit, config.hideLocation);
         } else {
           let more = true;
+          const seen = new Set<string>([data.cursor]);
           while (more) {
             signal.throwIfAborted();
             const page: Scope & { changes: SyncChange[]; next_cursor: string; has_more: boolean } =
-              await socket.command('v1/pull', { vehicle_id: vehicle, cursor: data.cursor, limit: 150 });
+              await socket.command('v1/pull', { vehicle_id: vehicle, cursor: data.cursor, limit });
             checked(page, scope);
-            if (!page.next_cursor || (page.has_more && page.next_cursor === data.cursor)) throw new ArchiveError('pagination');
-            for (const change of page.changes) apply(data, change.op, change.entity_id, change.data, vehicle);
+            if (typeof page.has_more !== 'boolean' || !Array.isArray(page.changes) || typeof page.next_cursor !== 'string' ||
+                !page.next_cursor || (page.has_more && seen.has(page.next_cursor))) throw new ArchiveError('pagination');
+            seen.add(page.next_cursor);
+            for (const change of page.changes) apply(data, change.op, change.entity_id, change.data, vehicle, config.hideLocation);
             data.cursor = page.next_cursor;
             more = page.has_more;
-            await commit();
           }
         }
         if (info.membership_contract_version === 1) {
-          await syncMembership(socket, scope, data, signal);
-          await commit();
+          await syncMembership(socket, scope, data, signal, limit, batchSize);
         }
+        signal.throwIfAborted();
+        config.checkHistoryAccess?.();
+        await saveDatasets([[key, data], [pointer, key]], signal);
         return data;
       } catch (error) {
-        if (attempt !== 0 || !(error instanceof ArchiveError) || !['snapshot_expired', 'reset_required'].includes(error.code)) throw error;
+        if (attempt !== 0 || !(error instanceof ArchiveError) || !['snapshot_expired', 'reset_required', 'cursor_expired', 'resync_required', 'invalid_cursor'].includes(error.code)) throw error;
         data = undefined;
       }
     }

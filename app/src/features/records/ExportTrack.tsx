@@ -20,12 +20,12 @@ export function ExportTrack({ trip, close }: { trip: Trip; close: () => void }) 
   const m = useModelContext();
   const { config, vin, connected } = m.ha;
   const id = trip.id.startsWith('ha-trip-') ? trip.id.slice(8) : '';
-  const online = connected && m.usesHA;
+  const online = connected && m.usesHA && m.ha.autoSync;
   // Never substitute the 120-point map thumbnail for a full track. A detail
   // view will normally have written the sample set to the local ledger already.
   const track = useQuery({
     queryKey: ['ha', 'export-track', config?.localScope, config?.url, vin, id, online],
-    enabled: !!id && !!config && !!vin && trip.pointCount !== 0,
+    enabled: !!id && !!config && !config.hideLocation && !!vin && trip.pointCount !== 0,
     queryFn: ({ signal }) => haTripTrack(config!, vin, id, signal, 20_000, online ? 'saved-first' : 'saved-only', false),
     networkMode: 'offlineFirst', staleTime: 5 * 60_000, retry: false,
   });

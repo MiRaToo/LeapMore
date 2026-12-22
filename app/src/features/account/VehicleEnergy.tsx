@@ -140,6 +140,7 @@ export function VehicleEnergy({ setup }: { setup?: Setup }) {
   </Sheet>;
   return <SettingsPage title="电池与充电" back="/vehicle-manage" parent="车辆管理" className="vehicle-energy-page">
     {capacity}
+    {model.recordsViaBackend && <p className="capacity-hint">容量只保存在这部手机。修改后，按电量变化估算的历史记录会重新计算。官方充入量和实测功率部分保持不变。</p>}
     <Section title="充电效率">
       <Efficiency title="交流慢充" label="交流充电效率" value={draft.acEfficiency}
         change={acEfficiency => { setIssue(''); setDraft({ ...draft, acEfficiency }); }} />

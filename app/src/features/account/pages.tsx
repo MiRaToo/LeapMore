@@ -12,16 +12,10 @@ import { ChildPageLink, ParentPageLink, useOpenChildPage, useReturnToParent } fr
 import { SettingsHeader, SettingsPage } from '../settings/SettingsPage';
 import { VehicleChoices, VehicleNameForm } from './VehicleChoices';
 import { Icon } from '../../ui/Icon';
-import type { IconName } from '../../ui/Icon';
+import { backendControlHint, controlAccessSummary, vehicleAccessRows } from './vehicleAccess';
 import { formatBatteryCapacity } from '../../data/vehicleEnergy';
 import { VehicleEnergy } from './VehicleEnergy';
 
-export const grantsList = [
-  ['basic', 'lock', '基础授权', '解锁、闭锁车辆'],
-  ['control', 'car', '车辆控制', '快捷控车、充电、温控与备车'],
-  ['location', 'locate', '车辆定位', '车辆位置与驻车照片'],
-  ['mileage', 'chart', '里程能耗', '查看车辆里程和能耗'],
-] as const;
 export const disclaimer = 'LeapMore 是免费提供的非官方工具，与零跑汽车无隶属关系。车况来自你授权的数据源，历史记录存于本机。';
 export function Login() {
   const { pathname } = useLocation();
@@ -208,6 +202,7 @@ export function Login() {
     </form>
     <div className="login-alternatives">
       <span className="login-other">其他方式</span>
+      <button className="link backend-login" disabled={!!busy} onClick={() => openChild('/backend')}><Icon name="server" size={18} />连接个人后端</button>
       <button className="link" disabled={!!busy} onClick={() => { model.chooseMode('demo'); navigate('/vehicles', { replace: true }); }}><Icon name="car" size={19} />使用演示账号</button>
       <button className="link" disabled={!!busy} onClick={() => { model.chooseMode('ha'); navigate('/ha'); }}><Icon name="home" size={18} />连接 Home Assistant</button>
       {canResume && !(model.mode === 'cloud' && model.expired) && <button className="link resume-login" disabled={!!busy} onClick={() => void resumeCloud()}>继续使用已登录账号</button>}
@@ -261,14 +256,16 @@ export function VehicleList({ manage = false }: { manage?: boolean }) {
   if (manage && settings.get('setting') === 'energy') return <Navigate to="/vehicle-manage/energy" replace />;
   if (capacitySetup && !model.shouldGuideBatterySetup(capacitySetup)) return <Navigate to="/home" replace />;
   return <>{manage ? <SettingsHeader title="车辆管理" /> :
-    <SettingsHeader title="选择车辆" back={model.vehicle ? '/home' : '/login'} parent={model.vehicle ? '首页' : '登录'} />}
+    <SettingsHeader title="选择车辆" back={model.vehicle ? '/home' : model.mode === 'backend' ? '/backend' : '/login'} parent={model.vehicle ? '首页' : model.mode === 'backend' ? '连接' : '登录'} />}
     <div className={'page no-nav vehicle-list settings-detail manage-vehicles' + (manage ? '' : ' select-vehicle')}>
       {model.expired || !menu.length || (model.simulated && model.scenario === 'offline') ?
         <Section className="vehicle-empty"><div className="confirm-ic"><Icon name={model.expired ? 'key' : 'car'} size={24} /></div>
-          <h2>{model.expired ? '会话已失效' : model.vehiclesError || model.scenario === 'offline' ? '无法加载车辆' : '未找到已授权车辆'}</h2>
-          <p>{model.expired ? '重新登录后可继续查看车况。' : model.vehiclesError ? '车辆列表读取失败，可重新检查或导出诊断。' : '请让主账号分享车辆，再重新检查。'}</p>
-          {model.expired ? <Link className="btn accent" to="/login">重新登录</Link> :
+          <h2>{model.backendIssue === 'studio_auth' ? '魔搭令牌需要更新' : model.expired ? '会话已失效' : model.vehiclesError || model.scenario === 'offline' ? '无法加载车辆' : '未找到已授权车辆'}</h2>
+          <p>{model.backendIssue === 'studio_auth' ? '原设备配对仍在，请到后端连接里更新令牌。' : model.expired ? '重新登录后可继续查看车况。' : model.vehiclesError ? '车辆列表读取失败，可重新检查或导出诊断。' :
+            model.mode === 'backend' ? '暂时无法核对车辆，请检查后端车辆和配对权限，再重新检查。' : '请让主账号分享车辆，再重新检查。'}</p>
+          {model.expired ? model.mode === 'backend' ? null : <Link className="btn accent" to="/login">重新登录</Link> :
             <><ChildPageLink className="btn accent" to="/vehicle-access">查看车辆授权</ChildPageLink><button className="btn ghost" onClick={() => void recheck()}>重新检查车辆</button></>}
+          {model.mode === 'backend' && <Link className="btn ghost" to="/backend">管理后端连接</Link>}
           <Link className="link" to="/states">故障诊断与导出</Link><p role="status">{note}</p></Section> :
         <>
           <div className="secH">授权车辆 · {menu.length} 辆</div>
@@ -276,20 +273,22 @@ export function VehicleList({ manage = false }: { manage?: boolean }) {
             setSelected(id);
             if (manage) model.setVehicleId(id);
           }} />
-          {!manage && <><Hint icon="shield">看不到车辆时，请在官方 App 检查共享状态。</Hint>
+          {!manage && <><Hint icon="shield">{model.mode === 'backend' ? '看不到车辆时，请在后端检查本机的车辆授权。' : '看不到车辆时，请在官方 App 检查共享状态。'}</Hint>
             <button className="btn ink-button" disabled={!selected} onClick={enterVehicle}>进入车辆</button></>}
         </>}
       {capacitySetup && <VehicleEnergy key={capacitySetup.id} setup={{ onSave: enterHome,
         close: () => { model.skipBatterySetup(); enterHome(); } }} />}
-      {manage && model.mode === 'cloud' && model.operationScope && !model.expired && <Section title="动力类型">
+      {manage && model.live && model.operationScope && !model.expired && <Section title="动力类型">
         <Seg label="动力类型" options={[[ 'auto', '自动识别' ], [ 'bev', '纯电' ], [ 'reev', '增程' ]] as const}
           current={model.powertrainInfo.preference} choose={model.powertrainInfo.choose} />
+        <p className="tiny muted">本机按{model.powertrainInfo.type === 'reev' ? '增程' : '纯电'}显示续航和油量，并推荐电池规格。仅在识别有误时手动调整，不会修改车辆设置。</p>
       </Section>}
       {manage && model.vehicle && <>
         <Section title={<ChildPageLink to="/vehicle-access" className="grant-heading">车辆授权<Icon name="chevron" size={15} /></ChildPageLink>}>
-          <ul className="vehicle-grants">{grantsList.map(([key, icon, label, description]) =>
-            <li key={key}><Icon name={icon as IconName} size={18} /><div><b>{label}</b>
-              <span>{key === 'basic' ? '必选' : model.canSee(key) ? '已授权' : '未授权'}</span><small>{description}</small></div></li>)}
+          <ul className="vehicle-grants">{vehicleAccessRows(model.mode === 'backend', model.vehicle, model.canSee,
+            model.vehiclesError || model.cloudDiagnostics.listStatus === 'pending').map(({ key, icon, label, description, status }) =>
+            <li key={key}><Icon name={icon} size={18} /><div><b>{label}</b>
+              <span>{status}</span><small>{description}</small></div></li>)}
           </ul>
         </Section>
         <Section title="当前车辆设置">
@@ -307,26 +306,59 @@ export function VehicleList({ manage = false }: { manage?: boolean }) {
 export function VehicleAccess() {
   const model = useModelContext();
   const [note, setNote] = useState('');
+  const [checking, setChecking] = useState(false);
+  const backend = model.mode === 'backend';
+  const busy = checking || model.vehiclesLoading;
+  const listPending = model.cloudDiagnostics.listStatus === 'pending';
+  const access = controlAccessSummary({
+    device: model.deviceControl, deviceChecking: model.deviceControlChecking, forbidden: model.deviceControlForbidden,
+    deviceReadFailed: model.deviceControlReadFailed,
+    listFailed: model.vehiclesError, listPending, upstreamFailed: model.upstreamAccessFailed,
+    upstreamDenied: model.backendControlUnavailable, control: model.canSee('control'),
+    stale: model.scenario === 'stale', offline: model.scenario === 'offline',
+  });
   const back = model.vehicle ? '/mine' : '/vehicles';
   async function refresh() {
+    if (busy) return;
+    setChecking(true);
     setNote('');
     try { await model.refreshVehicles(); setNote('授权已刷新。'); }
-    catch { setNote('无法刷新授权，请稍后重试。'); }
+    catch { if (!backend || !model.vehicle) setNote('无法刷新授权，请稍后重试。'); }
+    finally { setChecking(false); }
   }
+  const refreshButton = model.live && !model.expired && <>
+    <button className="btn secondary sm" onClick={() => void refresh()} disabled={busy}>{busy ? '正在读取授权…' : '刷新授权'}</button>
+    {note && !(backend && model.vehicle && (model.backendAccessFailed || access.checking || model.deviceControlForbidden)) &&
+      <p className="tiny muted" role="status">{note}</p>}
+  </>;
   return <><AppBar title="车辆授权" back={back} returnToOrigin sub={model.vehicle ? model.name : undefined} /><div className="page no-nav">
-    {model.expired ? <><Hint kind="warn">会话已失效。重新登录后可查看授权。</Hint><Link className="btn accent" to="/login">重新登录</Link></> :
+    {model.expired ? backend ? <><Hint kind="warn">请先恢复后端连接，再查看本机授权。</Hint><Link className="btn accent" to="/backend">检查后端连接</Link></> :
+      <><Hint kind="warn">会话已失效。重新登录后可查看授权。</Hint><Link className="btn accent" to="/login">重新登录</Link></> :
     !model.vehicle ? <><Hint>{model.vehiclesLoading ? '正在读取车辆授权…' : '请选择车辆后查看授权。'}</Hint><Link className="btn secondary" to="/vehicles">选择车辆</Link></> : <>
-    <h2 className="page-title">共享功能</h2>
-    {model.vehiclesError && <Hint kind="warn">暂时无法刷新，正在显示上次获取的授权。</Hint>}
-    <ul className="shared-grants">{grantsList.map(([key, icon, name, description]) => <li key={key}>
-      <Icon name={icon as IconName} size={19} /><div><b>{name}</b><p>{description}</p></div>
-      <span className={'pill ' + (key === 'basic' || model.canSee(key) ? 'green' : '')}>{key === 'basic' ? '必选' : model.canSee(key) ? '已授权' : '未授权'}</span>
+    <h2 className="page-title">{backend ? '本机授权' : '共享功能'}</h2>
+    {!backend && model.vehiclesError && <Hint kind="warn">暂时无法刷新，正在显示上次获取的授权。</Hint>}
+    {backend && <>
+      {access.title && <p role="status"><b>{access.title}</b></p>}
+      {access.notice && <Hint kind={listPending ? '' : 'warn'}>{access.notice}</Hint>}
+      {!access.notice && !model.deviceControlChecking && <Hint icon="shield">{backendControlHint(model.backendInfo?.kind, access.upstreamDenied)}</Hint>}
+    </>}
+    {!backend && model.mode === 'cloud' && model.recordService.configured && <Hint>后端仅同步记录，车况和控车权限来自手机登录的零跑账号。</Hint>}
+    <ul className="shared-grants">{vehicleAccessRows(backend, model.vehicle, model.canSee, model.vehiclesError || listPending,
+      access.checking || checking && model.deviceControl !== false).map(({ key, icon, label, description, granted, status }) => <li key={key}>
+      <Icon name={icon} size={19} /><div><b>{label}</b><p>{description}</p></div>
+      <span className={'pill ' + (granted ? 'green' : '')}>{status}</span>
     </li>)}</ul>
-    {model.vehicle.shared && <p className="shared-grants-note">请联系主账号在官方 App 中调整共享权限。</p>}
+    {backend && refreshButton}
+    {model.backendAccessFailed && !model.vehiclesError && <Hint kind="warn">暂时无法读取可用操作，请刷新授权。</Hint>}
+    {model.backendCapabilities?.length ? <Section title="后端能力">
+      {model.backendCapabilities.map(capability => <Row icon="signal" key={capability.key} title={capability.label}
+        right={capability.status === 'available' ? '可用' : capability.status === 'unsupported' ? '不支持' :
+          capability.status === 'signal_missing' ? '缺少车况' : capability.status === 'pending' ?
+            capability.key === 'bluetooth' ? '查看本机' : '待确认' : '不可用'}
+        sub={capability.reason} />)}
+    </Section> : null}
+    {!backend && model.vehicle.shared && <p className="shared-grants-note">请联系主账号在官方 App 中调整共享权限。</p>}
     </>}
-    {model.mode === 'cloud' && !model.expired && <>
-      <button className="btn secondary sm" onClick={() => void refresh()} disabled={model.vehiclesLoading}>{model.vehiclesLoading ? '正在读取授权…' : '刷新授权'}</button>
-      {note && <p className="tiny muted" role="status">{note}</p>}
-    </>}
+    {(!backend || !model.vehicle) && refreshButton}
   </div></>;
 }

@@ -1,7 +1,7 @@
 import Foundation
 
 enum LeapWidgetStorage {
-    static let group: String? = {
+    private static func resolveGroup() -> String? {
         let original = "group.com.leapmore.app"
         var candidates = [original]
         // SideStore appends the signing team's ID to both the app ID and the App Group.
@@ -15,6 +15,15 @@ enum LeapWidgetStorage {
             FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: $0) != nil
         }) else { return nil }
         return group
-    }()
-    static let defaults = group.flatMap(UserDefaults.init(suiteName:))
+    }
+    // Protected data and the shared container can be unavailable on first
+    // access. Never turn a transient failure into a process-long nil.
+    private static let initialGroup = resolveGroup()
+    static var group: String? { initialGroup ?? resolveGroup() }
+    static var defaults: UserDefaults? { group.flatMap(UserDefaults.init(suiteName:)) }
+    static var summaries: WidgetSummaryStore? {
+        guard let group, let defaults = UserDefaults(suiteName: group),
+              let url = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: group) else { return nil }
+        return WidgetSummaryStore(container: url, defaults: defaults)
+    }
 }

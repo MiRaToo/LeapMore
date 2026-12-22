@@ -4,6 +4,8 @@ import { Capacitor } from '@capacitor/core';
 import { useSystemBars } from './platform/useSystemBars';
 import { focusManager } from '@tanstack/react-query';
 import { Navigate, Route, Routes, useLocation, useNavigate, useNavigationType } from 'react-router-dom';
+import { BackendConnect } from './features/account/BackendConnect';
+import { receiveInvitation } from './data/backend/pairing';
 import { VehicleEnergy } from './features/account/VehicleEnergy';
 import { Login, Subaccount, VehicleAccess, VehicleList, VehicleName } from './features/account/pages';
 import { ChargingPage, ClimatePage, DrivingLock } from './features/vehicle/pages';
@@ -65,6 +67,11 @@ function NativeLinks() {
     let receivedWidgetLink = false;
     let lastUrl = '', lastOpen = 0;
     const open = (url: string) => {
+      if (receiveInvitation(url)) {
+        receivedWidgetLink = true;
+        latestNavigate.current('/backend');
+        return;
+      }
       const prefix = 'com.leapmore.app://widget/';
       if (!url.startsWith(prefix)) return;
       const now = Date.now();
@@ -182,7 +189,7 @@ function Screen() {
   const compact = useSyncExternalStore(watchSize, compactSize);
   const tab = tabs.findIndex(t => t[0] === path);
   const preview = import.meta.env.DEV && new URLSearchParams(location.search).has('preview') && path === '/widgets';
-  const authRoutes = ['/welcome', '/login', '/login/code', '/subaccount', '/ha'];
+  const authRoutes = ['/welcome', '/login', '/login/code', '/subaccount', '/ha', '/backend'];
   const navigation = useNavigationType();
   // The SMS step can leave a phone-entry page in browser history. Never
   // mount that form on back/restore once the user has entered a vehicle.
@@ -195,7 +202,7 @@ function Screen() {
   const homeKey = m.booted && !m.expired && m.mode && m.vehicle ? JSON.stringify([m.mode, m.cloudKey, m.vehicle.id]) : '';
   const hasRecordTabs = m.canSee('mileage');
   const snapshotScope = JSON.stringify([homeKey, m.profileScope, m.theme, m.themeAccent,
-    m.canSee('control'), m.canSee('location'), hasRecordTabs, m.tripScope]);
+    m.canSee('control'), m.canSee('location'), m.vehicle?.backendAccess?.media, hasRecordTabs, m.tripScope]);
   const recordTab = new URLSearchParams(location.search).get('tab');
   const onCharges = recordTab === 'charges';
   const atRecords = path === '/records' && recordTab !== 'cost';
@@ -222,8 +229,8 @@ function Screen() {
     path === '/records' && hasRecordTabs ? mountRecordPreview : undefined);
   const swipeBack = !main;
   useSwipeBack(screen, body, path + location.search, snapshotScope, swipeBack);
-  const expiredAccount = m.expired ? 'cloud' :
-    m.ha.connected && m.ha.expired && (m.mode === 'ha' || m.mode === 'cloud' && m.usesHA) ? 'ha' : null;
+  const expiredAccount = m.mode === 'backend' ? null : m.expired ? 'cloud' :
+    !m.recordsViaBackend && m.ha.connected && m.ha.expired && (m.mode === 'ha' || m.mode === 'cloud' && m.usesHA) ? 'ha' : null;
   const energyKey = homeKey && (m.mode === 'ha' ? JSON.stringify([homeKey, m.ha.config?.url, m.ha.vin]) : homeKey);
   const [openedEnergy, setOpenedEnergy] = useState('');
   useEffect(() => { if (atEnergy || !energyKey) setOpenedEnergy(energyKey); }, [atEnergy, energyKey]);
@@ -277,14 +284,21 @@ function Screen() {
       {homeKey && !diagnosticViewer && (vehicleView || openedVehicle === homeKey) && <VehicleSurfaces key={'vehicle:' + homeKey} view={vehicleView} nightSky={nightSky} />}
       {homeKey && (atLocation || atHome && openedLocation === homeKey) &&
         <LocationPage key={'location:' + homeKey} active={atLocation} />}
-      {!m.booted ? <Routes>
+      {m.resumeIssue ? <div className="page">
+        <h2>上次切换尚未完成</h2>
+        <p>暂时无法读取或保存本机授权。请解锁手机，确认可用存储空间后重试。无需重新登录零跑。</p>
+        <button type="button" className="btn accent" onClick={m.retryHandoff}>重试恢复连接</button>
+      </div> : !m.booted ? <Routes>
         <Route path="/trips/:id" element={<TripDetail restoringSession />} />
         <Route path="/charges/:id" element={<ChargeDetail restoringSession />} />
         <Route path="*" element={<p className="loading">正在读取会话…</p>} />
       </Routes> :
       staleLogin ? <Navigate to="/home" replace /> :
       !m.mode && !publicRoutes.includes(path) && !preview ? <Navigate to="/welcome" replace /> :
-      m.expired && !['/login', '/login/code', '/subaccount', '/vehicle-access', '/vehicles', '/states', ...mineRoutes].includes(path) ? <Navigate to="/login" replace /> :
+      m.mode === 'backend' && (['/welcome', '/login', '/login/code', '/subaccount'].includes(path) ||
+        m.expired && ['/vehicles', '/vehicle-access'].includes(path)) ? <Navigate to="/backend" replace /> :
+      m.expired && ![...authRoutes, '/vehicle-access', '/vehicles', '/states', ...mineRoutes].includes(path) ?
+        <Navigate to={m.mode === 'backend' ? '/backend' : '/login'} replace /> :
       m.mode && !m.vehicle && ![...publicRoutes, '/vehicles', '/states', '/quick-action', '/quick-controls', ...mineRoutes].includes(path) ? <Navigate to="/vehicles" replace /> :
       <Routes>
         <Route path="/" element={<Navigate to={m.vehicle ? '/home' : '/vehicles'} replace />} />
@@ -307,7 +321,8 @@ function Screen() {
         <Route path="/charges/:id" element={<ChargeDetail />} />
         <Route path="/records-source" element={<RecordsSource />} />
         <Route path="/energy" element={null} />
-        <Route path="/ha" element={<HAConnect />} />
+        <Route path="/backend" element={<BackendConnect />} />
+        <Route path="/ha" element={m.backendInfo?.kind === 'server' ? <Navigate to="/backend" replace /> : <HAConnect />} />
         <Route path="/ha-mapping" element={<Navigate to="/ha" replace />} />
         <Route path="/mine" element={<Mine showBack={!main} />} />
         <Route path="/mine/experiments" element={<Experiments liquidGlass={experimentalGlass} setLiquidGlass={setExperimentalGlass} />} />

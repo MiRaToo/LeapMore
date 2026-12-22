@@ -23,6 +23,12 @@ export function bluetoothKeyIssue(vehicle?: Vehicle, now = Date.now()): string |
   if (vehicle?.boundOwner === true && !vehicle.shared) return;
   if (!vehicle?.shared || vehicle.boundOwner !== false) return '当前账号未授权此车辆。';
   if (!vehicle.commandRights?.includes(String(doorLockCommandId))) return '当前共享账号没有车门解闭锁权限。';
+  return bluetoothShareIssue(vehicle, now);
+}
+
+// Qualification checks can report the reason for missing door permissions,
+// but still require a valid sharing period before contacting the service.
+export function bluetoothShareIssue(vehicle: Vehicle, now = Date.now()): string | undefined {
   const until = vehicle.shareExpiresAt;
   if (until == null || !Number.isSafeInteger(until) || until < 0) return '无法确认共享有效期，请刷新车辆列表。';
   if (until > 0 && until <= now) return '车辆共享已到期，请联系车主重新共享。';

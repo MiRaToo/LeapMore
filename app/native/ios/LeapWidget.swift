@@ -3,48 +3,20 @@ import SwiftUI
 import WidgetKit
 import UIKit
 
-private struct Snapshot: Decodable {
-    var vehicleName: String? = nil
-    var soc: String? = nil
-    var range: String? = nil
-    var rangeLabel: String? = nil
-    var fuel: String? = nil
-    var state: String? = nil
-    var sentry: Bool? = nil
-    var charging: String? = nil
-    var chargeStatus: String? = nil
-    var power: String? = nil
-    var inside: String? = nil
-    var locked: String? = nil
-    var odometer: String? = nil
-    var colorScheme: String? = nil
-    var lockAction: String? = nil
-    var climateOn: Bool? = nil
-    var trunkOpen: Bool? = nil
-    var simulated: Bool? = nil
-    var canLocate: Bool? = nil
-    var mapImage: String? = nil
-    var mapSource: String? = nil
-    var canLock: Bool? = nil
-    var canControl: Bool? = nil
-    var canTrunk: Bool? = nil
-    var canFind: Bool? = nil
-    var directTarget: String? = nil
-    var directActions: [String: String]? = nil
-    var directFeedback: String? = nil
-}
 private struct VehicleEntry: TimelineEntry {
     let date: Date
-    let value: Snapshot
-    let updated: Date?
-    var stale: Bool { updated.map { date.timeIntervalSince($0) > 900 } ?? true }
+    let reading: WidgetReading
+    var value: WidgetSnapshot { reading.value }
+    var updated: Date? { reading.at }
+    var stale: Bool { !reading.isFresh(at: date) }
 }
 private struct Provider: TimelineProvider {
     func placeholder(in context: Context) -> VehicleEntry {
-        let value = Snapshot(vehicleName: "我的 C10", soc: "42%", range: "195 km", rangeLabel: "剩余续航",
+        let value = WidgetSnapshot(vehicleName: "我的 C10", soc: "42%", range: "195 km", rangeLabel: "剩余续航",
                              state: "已驻车", charging: "未插枪", inside: "24℃", locked: "已锁", odometer: "12,345 km",
                              simulated: true, canLocate: true, canLock: true, canControl: true, canTrunk: true, canFind: true)
-        return VehicleEntry(date: .now, value: value, updated: .now)
+        let now = Date.now
+        return VehicleEntry(date: now, reading: WidgetReading(value: value, at: now, data: nil, issue: nil))
     }
 
     func getSnapshot(in context: Context, completion: @escaping (VehicleEntry) -> Void) {
@@ -54,17 +26,19 @@ private struct Provider: TimelineProvider {
     func getTimeline(in context: Context, completion: @escaping (Timeline<VehicleEntry>) -> Void) {
         let now = Date.now
         let entry = read(date: now)
+        LeapWidgetStorage.summaries?.markRead(entry.reading)
+        // Retry local storage even when the app's first reload raced with the
+        // extension. WidgetKit chooses the actual refresh time. No network.
+        let retry = now.addingTimeInterval(entry.reading.issue == nil ? 3600 : 900)
         if let updated = entry.updated, !entry.stale {
-            completion(Timeline(entries: [entry, VehicleEntry(date: updated.addingTimeInterval(901), value: entry.value, updated: updated)], policy: .never))
+            completion(Timeline(entries: [entry, VehicleEntry(date: updated.addingTimeInterval(901), reading: entry.reading)], policy: .after(retry)))
         } else {
-            completion(Timeline(entries: [entry], policy: .never))
+            completion(Timeline(entries: [entry], policy: .after(retry)))
         }
     }
 
     private func read(date: Date) -> VehicleEntry {
-        let snapshot = WidgetTap.snapshot()
-        let value = snapshot.data.flatMap { try? JSONDecoder().decode(Snapshot.self, from: $0) } ?? Snapshot()
-        return VehicleEntry(date: date, value: value, updated: snapshot.at)
+        VehicleEntry(date: date, reading: WidgetTap.snapshot())
     }
 }
 
@@ -72,7 +46,7 @@ private struct Card: View {
     let entry: VehicleEntry
     @Environment(\.widgetFamily) private var family
     @Environment(\.colorScheme) private var scheme
-    private var item: Snapshot { entry.value }
+    private var item: WidgetSnapshot { entry.value }
     private var small: Bool { family == .systemSmall }
     private var large: Bool { family == .systemLarge }
     private var dark: Bool { item.colorScheme.map { $0 == "dark" } ?? (scheme == .dark) }
@@ -304,7 +278,7 @@ private struct Card: View {
                 .frame(width: 42, height: 42)
                 .background(selected, in: RoundedRectangle(cornerRadius: 12))
             Text("LeapMore").font(.system(size: 15, weight: .semibold))
-            Text("打开应用同步车况").font(.system(size: 12)).foregroundStyle(muted)
+            Text(entry.reading.issue?.notice ?? "打开应用同步车况").font(.system(size: 12)).foregroundStyle(muted)
         }
         .lineLimit(1).minimumScaleFactor(0.75)
         .accessibilityElement(children: .combine)

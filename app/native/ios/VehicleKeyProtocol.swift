@@ -8,19 +8,7 @@ enum VehicleKeyError: Error {
     case invalidCertificate, invalidFrame, encryption
 }
 
-enum VehicleKeyType: Int, Codable {
-    case ecc = 0, sm = 1
-}
-
-struct VehicleKeyMaterial: Codable {
-    // Keychain records saved before SM support contained only P-256 keys.
-    let keyType: VehicleKeyType?
-    let publicKey: String
-    let passwordCard: String
-    let template: String
-    let signature: String
-    var address: String?
-
+extension VehicleKeyMaterial {
     func certificate() throws -> VehicleKeyCertificate {
         try VehicleKeyCertificate(publicKey: publicKey, passwordCard: passwordCard, template: template,
                                   signature: signature, keyType: keyType ?? .ecc)
@@ -114,26 +102,6 @@ enum VehicleLockAction: UInt8 {
 
     init(locked: Bool) { self = locked ? .lock : .unlock }
     var locked: Bool { self == .lock }
-}
-
-struct VehicleKeyMode: Codable, Equatable {
-    let autoUnlock: Bool
-    let autoLock: Bool
-    var automatic: Bool { autoUnlock || autoLock }
-}
-
-enum VehicleKeyZone: String, Codable {
-    case standard = "default"
-    case near
-    case far
-
-    func distance(modernCar: Bool) -> UInt8 {
-        switch self {
-        case .standard: return modernCar ? 4 : 8
-        case .near: return 4
-        case .far: return 7
-        }
-    }
 }
 
 final class VehicleKeyProtocol {

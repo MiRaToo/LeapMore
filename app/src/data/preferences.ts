@@ -10,6 +10,10 @@ export type Source = 'phone' | 'ha' | 'hybrid' | 'off';
 export const defaultRecordSource = 'off' satisfies Source;
 export const sourceUsesPhone = (source: Source) => source === 'phone' || source === 'hybrid';
 export const sourceUsesHA = (source: Source) => source === 'ha' || source === 'hybrid';
+export function recordSource(phone: boolean, sync: boolean): Source {
+  if (phone) return sync ? 'hybrid' : 'phone';
+  return sync ? 'ha' : 'off';
+}
 export type Grant = 'control' | 'location' | 'mileage';
 export type Options = { phone?: string; name?: string; color?: string; colorName?: string };
 export const favoriteIcons = [

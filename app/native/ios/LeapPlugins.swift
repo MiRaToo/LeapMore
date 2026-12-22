@@ -30,12 +30,14 @@ final class LeapBridgeViewController: CAPBridgeViewController, UIGestureRecogniz
 
     override func capacitorDidLoad() {
         bridge?.registerPluginInstance(LeapVaultPlugin())
+        bridge?.registerPluginInstance(LeapLanPlugin())
         bridge?.registerPluginInstance(LeapAuthPlugin())
         bridge?.registerPluginInstance(LeapWidgetPlugin())
         bridge?.registerPluginInstance(LeapSettingsPlugin())
         bridge?.registerPluginInstance(LeapMapPlugin())
         bridge?.registerPluginInstance(LeapGlassNavigationPlugin())
         bridge?.registerPluginInstance(VehicleBluetoothPlugin())
+        bridge?.registerPluginInstance(DelegatedVehicleBluetoothPlugin())
         bridge?.registerPluginInstance(LeapCheckInPlugin())
         bridge?.registerPluginInstance(LeapRecorderPlugin())
         if #available(iOS 26.0, *) {
@@ -104,7 +106,7 @@ final class LeapBridgeViewController: CAPBridgeViewController, UIGestureRecogniz
 final class LeapVaultPlugin: CAPPlugin, CAPBridgedPlugin {
     let identifier = "LeapVaultPlugin"
     let jsName = "LeapVault"
-    let pluginMethods: [CAPPluginMethod] = ["get", "set", "remove", "biometricsAvailable", "getWithBiometrics"].map {
+    let pluginMethods: [CAPPluginMethod] = ["get", "set", "remove", "biometricsAvailable", "getWithBiometrics", "pausedKeyStatus"].map {
         CAPPluginMethod(name: $0, returnType: CAPPluginReturnPromise)
     }
     private let biometricPrefix = "remote-control-biometric:"
@@ -130,6 +132,14 @@ final class LeapVaultPlugin: CAPPlugin, CAPBridgedPlugin {
             return
         }
         call.resolve(["value": string])
+    }
+
+    @objc func pausedKeyStatus(_ call: CAPPluginCall) {
+        let scope = call.getString("scope") ?? ""
+        let vehicle = call.getString("vehicleId") ?? ""
+        DispatchQueue.main.async {
+            call.resolve(["status": VehicleBluetoothPlugin.pausedKeyStatus(scope: scope, vehicle: vehicle)])
+        }
     }
 
     @objc func biometricsAvailable(_ call: CAPPluginCall) {
@@ -165,17 +175,36 @@ final class LeapVaultPlugin: CAPPlugin, CAPBridgedPlugin {
             call.reject("参数不完整")
             return
         }
+        if key == "leapmore-backend" {
+            // Serialize the pause, disconnection and vault write with CoreBluetooth.
+            DispatchQueue.main.async {
+                guard VehicleBluetoothPlugin.pauseForBackend(next: value) else {
+                    call.reject("无法安全暂停本机蓝牙钥匙，请解锁手机后重试。")
+                    return
+                }
+                self.save(call, key: key, value: value) {
+                    VehicleBluetoothPlugin.accountChanged()
+                    if #available(iOS 26.0, *) { TripRecorder.shared.pairingChanged(removed: false) }
+                }
+            }
+            return
+        }
+        save(call, key: key, value: value)
+    }
+
+    private func save(_ call: CAPPluginCall, key: String, value: String, onSaved: (() -> Void)? = nil) {
         let base = query(key)
         var update: [String: Any] = [
             kSecValueData as String: Data(value.utf8),
             kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly
         ]
-        if key == "leapmotor-session" { update[kSecAttrGeneric as String] = DirectQuickVault.tag(value) }
+        if key == "leapmotor-session" || key == "ha-credential" { update[kSecAttrGeneric as String] = DirectQuickVault.tag(value) }
         var result = SecItemUpdate(base as CFDictionary, update as CFDictionary)
         if result == errSecItemNotFound {
             result = SecItemAdd(base.merging(update) { current, _ in current } as CFDictionary, nil)
         }
         if result == errSecSuccess {
+            onSaved?()
             if key == "leapmotor-session" {
                 DispatchQueue.main.async { VehicleBluetoothPlugin.accountChanged(); call.resolve() }
             } else { call.resolve() }
@@ -185,6 +214,19 @@ final class LeapVaultPlugin: CAPPlugin, CAPBridgedPlugin {
 
     @objc func remove(_ call: CAPPluginCall) {
         guard let key = call.getString("key") else { call.reject("参数不完整"); return }
+        if key == "leapmore-backend" {
+            DispatchQueue.main.async {
+                guard VehicleBluetoothPlugin.pauseForBackend(next: nil) else {
+                    call.reject("无法安全暂停本机蓝牙钥匙，请解锁手机后重试。")
+                    return
+                }
+                if #available(iOS 26.0, *) { TripRecorder.shared.pairingChanged(removed: true) }
+                let result = SecItemDelete(self.query(key) as CFDictionary)
+                if result == errSecSuccess || result == errSecItemNotFound { call.resolve() }
+                else { call.reject("安全存储删除失败") }
+            }
+            return
+        }
         let result = SecItemDelete(query(key) as CFDictionary)
         if result == errSecSuccess || result == errSecItemNotFound {
             if key == "leapmotor-session" {
@@ -302,10 +344,30 @@ final class LeapAuthPlugin: CAPPlugin, CAPBridgedPlugin {
 final class LeapWidgetPlugin: CAPPlugin, CAPBridgedPlugin {
     let identifier = "LeapWidgetPlugin"
     let jsName = "LeapWidget"
-    let pluginMethods: [CAPPluginMethod] = ["update", "clear", "take", "publishQuick", "takeDemo", "controlCenterStatus", "directAvailable", "hasLargeWidget"].map {
+    let pluginMethods: [CAPPluginMethod] = ["update", "clear", "take", "publishQuick", "takeDemo", "controlCenterStatus", "directAvailable", "hasLargeWidget", "widgetStatus"].map {
         CAPPluginMethod(name: $0, returnType: CAPPluginReturnPromise)
     }
-    private let storage = LeapWidgetStorage.defaults
+    private var storage: UserDefaults? { LeapWidgetStorage.defaults }
+
+    @objc func widgetStatus(_ call: CAPPluginCall) {
+        let extensionPresent = Bundle.main.builtInPlugInsURL.flatMap {
+            try? FileManager.default.contentsOfDirectory(at: $0, includingPropertiesForKeys: nil)
+        }?.contains { url in
+            let info = Bundle(url: url)?.object(forInfoDictionaryKey: "NSExtension") as? [String: Any]
+            return info?["NSExtensionPointIdentifier"] as? String == "com.apple.widgetkit-extension"
+        } ?? false
+        let store = LeapWidgetStorage.summaries
+        let reading = store?.read() ?? .missing(.unavailable)
+        let read = reading.at.map { store?.wasRead($0) == true } ?? false
+        WidgetCenter.shared.getCurrentConfigurations { result in
+            let configured = (try? result.get())?.contains { $0.kind == "LeapMoreVehicle" }
+            // Return only diagnostics, never the car name, position or control target.
+            call.resolve(["extensionPresent": extensionPresent, "shared": store != nil,
+                          "configurationKnown": configured != nil, "configured": configured ?? false,
+                          "issue": reading.issue?.rawValue ?? "", "read": read,
+                          "updatedAt": (reading.at?.timeIntervalSince1970 ?? 0) * 1000])
+        }
+    }
 
     @objc func hasLargeWidget(_ call: CAPPluginCall) {
         WidgetCenter.shared.getCurrentConfigurations { result in
@@ -337,13 +399,21 @@ final class LeapWidgetPlugin: CAPPlugin, CAPBridgedPlugin {
     }
 
     @objc func update(_ call: CAPPluginCall) {
-        guard let summary = call.getObject("summary"),
-              let data = try? JSONSerialization.data(withJSONObject: summary), let storage else {
+        guard let store = LeapWidgetStorage.summaries else {
             call.reject("桌面卡片共享存储不可用")
             return
         }
-        storage.set(data, forKey: "vehicle-summary")
-        storage.set(Date.now, forKey: "vehicle-summary-at")
+        guard let summary = call.getObject("summary"), JSONSerialization.isValidJSONObject(summary) else {
+            call.reject("桌面卡片车况格式异常")
+            return
+        }
+        do {
+            let data = try JSONSerialization.data(withJSONObject: summary, options: .sortedKeys)
+            try store.publish(data)
+        } catch {
+            call.reject("写入桌面卡片失败，请解锁手机并检查可用空间")
+            return
+        }
         WidgetCenter.shared.reloadTimelines(ofKind: "LeapMoreVehicle")
         call.resolve()
     }
@@ -383,8 +453,12 @@ final class LeapWidgetPlugin: CAPPlugin, CAPBridgedPlugin {
 
     @objc func clear(_ call: CAPPluginCall) {
         _ = DirectQuickRuntime.takeDemo()
-        storage?.removeObject(forKey: "vehicle-summary")
-        storage?.removeObject(forKey: "vehicle-summary-at")
+        let cleared: Bool
+        if let store = LeapWidgetStorage.summaries {
+            do { try store.clear(); cleared = true } catch { cleared = false }
+        } else { cleared = false }
+        storage?.removeObject(forKey: "widget-action")
+        storage?.removeObject(forKey: "widget-action-at")
         storage?.removeObject(forKey: "quick-targets")
         storage?.removeObject(forKey: "quick-pending")
         storage?.removeObject(forKey: "quick-review")
@@ -393,7 +467,8 @@ final class LeapWidgetPlugin: CAPPlugin, CAPBridgedPlugin {
         }
         if #available(iOS 18.0, *) { ControlCenter.shared.reloadAllControls() }
         WidgetCenter.shared.reloadTimelines(ofKind: "LeapMoreVehicle")
-        call.resolve()
+        if cleared { call.resolve() }
+        else { call.reject("桌面卡片共享存储不可用") }
     }
 }
 
@@ -401,7 +476,7 @@ final class LeapWidgetPlugin: CAPPlugin, CAPBridgedPlugin {
 final class LeapSettingsPlugin: CAPPlugin, CAPBridgedPlugin, UIDocumentPickerDelegate, CBCentralManagerDelegate {
     let identifier = "LeapSettingsPlugin"
     let jsName = "LeapSettings"
-    let pluginMethods: [CAPPluginMethod] = ["open", "openAmap", "saveCsv", "saveText", "saveRewardImage", "saveTripFile", "getAppIcon", "setAppIcon", "setEdgeBackEnabled", "checkBluetooth"].map {
+    let pluginMethods: [CAPPluginMethod] = ["open", "openAmap", "saveCsv", "saveText", "saveRewardImage", "saveTripFile", "saveModelFile", "getAppIcon", "setAppIcon", "setEdgeBackEnabled", "checkBluetooth"].map {
         CAPPluginMethod(name: $0, returnType: CAPPluginReturnPromise)
     }
     private var pendingExport: (call: CAPPluginCall, folder: URL)?
@@ -529,14 +604,36 @@ final class LeapSettingsPlugin: CAPPlugin, CAPBridgedPlugin, UIDocumentPickerDel
         }
     }
 
-    @objc func saveTripFile(_ call: CAPPluginCall) {
+    @objc func saveTripFile(_ call: CAPPluginCall) { saveCachedFile(call, model: false) }
+
+    @objc func saveModelFile(_ call: CAPPluginCall) { saveCachedFile(call, model: true) }
+
+    private static func validModelHeader(_ header: Data, bytes: Int, name: String) -> Bool {
+        guard header.count == 23 else { return false }
+        if name.hasSuffix(".zip") { return bytes >= 30 && header.starts(with: [0x50, 0x4b, 3, 4]) }
+        if name.hasSuffix(".fbx") { return bytes >= 28 && header == Data("Kaydara FBX Binary  \0\u{1A}\0".utf8) }
+        func word(_ offset: Int) -> Int {
+            var value = 0
+            for i in 0..<4 { value |= Int(header[offset + i]) << (8 * i) }
+            return value
+        }
+        let jsonLength = word(12)
+        return bytes >= 24 && bytes.isMultiple(of: 4) && word(0) == 0x46546c67 &&
+            word(4) == 2 && word(8) == bytes && word(16) == 0x4e4f534a &&
+            jsonLength > 0 && jsonLength.isMultiple(of: 4) && jsonLength <= bytes - 20
+    }
+
+    private func saveCachedFile(_ call: CAPPluginCall, model: Bool) {
+        let pattern = model ? #"\Aleapmore-model-[0-9]{8}-[0-9]{6}\.(?:fbx|glb|zip)\z"# :
+            #"\Aleapmore-(?:track-[0-9]{8}-[0-9]{6}\.(?:csv|png)|archive-[0-9]{8}-[0-9]{6}\.txt)\z"#
         guard let name = call.getString("name"),
-              name.range(of: #"\Aleapmore-track-[0-9]{8}-[0-9]{6}\.(?:csv|png)\z"#, options: .regularExpression) != nil,
+              name.range(of: pattern, options: .regularExpression) != nil,
               let token = call.getString("token"),
               token.range(of: #"\A[0-9a-f]{32}\z"#, options: .regularExpression) != nil,
               let bytes = call.getInt("bytes"), bytes > 0,
+              !model || bytes <= (name.hasSuffix(".zip") ? 65 : 32) * 1024 * 1024,
               let cache = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first else {
-            call.reject("行程文件参数无效")
+            call.reject(model ? "模型文件参数无效" : "行程文件参数无效")
             return
         }
         let source = cache.appendingPathComponent("leapmore-export-" + token + String(name.suffix(4)))
@@ -553,6 +650,19 @@ final class LeapSettingsPlugin: CAPPlugin, CAPBridgedPlugin, UIDocumentPickerDel
                 }
             }
             try FileManager.default.copyItem(at: source, to: file)
+            if model {
+                // Validate the private copy that will actually be handed to the picker.
+                let copy = try file.resourceValues(forKeys: [.isSymbolicLinkKey, .isRegularFileKey, .fileSizeKey])
+                guard copy.isSymbolicLink == false, copy.isRegularFile == true, copy.fileSize == bytes else {
+                    throw CocoaError(.fileReadCorruptFile)
+                }
+                let handle = try FileHandle(forReadingFrom: file)
+                defer { try? handle.close() }
+                guard let header = try handle.read(upToCount: 23),
+                      Self.validModelHeader(header, bytes: bytes, name: name) else {
+                    throw CocoaError(.fileReadCorruptFile)
+                }
+            }
         }
     }
 

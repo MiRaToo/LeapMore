@@ -1,13 +1,19 @@
 import { useQuery } from '@tanstack/react-query';
+import { backendChargeRight } from '../../data/backend/protocol';
 import { CloudSessionExpired } from '../../data/cloud/LiveClient';
 import { allowsPreheat, preheatSchedulesKey } from '../../data/cloud/preheat';
 import { useModelContext } from '../context';
 
 export function useChargingConfig(active = true) {
   const model = useModelContext();
-  return useQuery({ queryKey: ['cloud', 'charge-plan', model.cloudKey],
-    enabled: active && !!model.client && model.canSee('control'),
+  const canRead = !!model.client && model.canSee('control') && (!model.backendClient ||
+    backendChargeRight(model.vehicle, 'charge') && model.backendCapabilities?.some(c => c.key === 'charge' && c.status === 'available') === true);
+  const query = useQuery({ queryKey: ['cloud', 'charge-plan', model.cloudKey, canRead],
+    enabled: active && canRead,
     queryFn: async () => (await model.controlClient()).getChargingConfig(model.vehicleId), retry: false, staleTime: 120_000 });
+  // Disabled queries can still expose an earlier plan or be refetched manually.
+  return { data: canRead && !(model.backendClient && query.isError) ? query.data : undefined,
+    refetch: () => canRead ? query.refetch() : undefined };
 }
 
 export function usePreheatSchedules(active = true) {

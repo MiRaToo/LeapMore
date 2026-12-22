@@ -20,6 +20,7 @@ import { SentryIndicator } from './Sentry';
 
 import { HomeClimate } from './HomeClimate';
 import { Tires } from './Tires';
+import { tireSummary } from '../../data/tirePressure';
 
 function Battery({ percent, charging }: { percent: number | null; charging: boolean }) {
   return <span aria-hidden="true" className="home-battery" data-charging={charging || undefined}>
@@ -31,7 +32,9 @@ function Battery({ percent, charging }: { percent: number | null; charging: bool
 function Entry({ icon, title, to, action, alert, scheduled }: { icon: IconName; title: string; to?: string; action?: () => void; alert?: boolean; scheduled?: boolean }) {
   const body = <><span className="entry-ic"><Icon name={icon} size={24} /></span><span className="entry-title">{title}</span></>;
   return to ? <Link className="entry" to={to} data-scheduled={scheduled || undefined} aria-description={scheduled ? '已开启充电或电池预热预约' : undefined}>{body}</Link> :
-    <button type="button" className="entry" data-pressure-alert={alert || undefined} aria-description={alert ? '胎压异常' : undefined} onClick={action}>{body}</button>;
+    <button type="button" className="entry" data-pressure-alert={alert || undefined}
+      aria-label={icon === 'tirePressure' ? title === '胎压' ? '胎压，暂未上报' : '最低胎压 ' + title : undefined}
+      aria-description={alert ? '胎压异常' : undefined} onClick={action}>{body}</button>;
 }
 const RangeSummary = memo(function RangeSummary({ range, soc, reev, fuel, electricRange, fuelRange, charging, chargeLabel }: {
   range: number | null; soc: number | null; reev: boolean; fuel: number | null; electricRange: number | null;
@@ -67,7 +70,17 @@ const HomeMap = memo(function HomeMap({ active, lat, lon, illustrated }: { activ
   return <div className="home-mini-map"><VehicleMap active={active} lat={lat} lon={lon} height="100%" preview illustrated={illustrated} /></div>;
 });
 
-export function Home({ active, modelSlot }: { active: boolean; modelSlot: RefObject<HTMLDivElement> }) {
+const backendClock = new Intl.DateTimeFormat('zh-CN', {
+  month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
+});
+function BackendTimes({ reportedAt, receivedAt }: { reportedAt?: number; receivedAt?: number | null }) {
+  return <dl className="home-caption backend-times">
+    <div><dt>车辆上报</dt><dd>{reportedAt ? backendClock.format(reportedAt) : '—'}</dd></div>
+    <div><dt>后端接收</dt><dd>{receivedAt ? backendClock.format(receivedAt) : '—'}</dd></div>
+  </dl>;
+}
+
+export function Home({ active, modelSlot, basicState }: { active: boolean; modelSlot: RefObject<HTMLDivElement>; basicState: boolean }) {
   const model = useModelContext();
   const c = useVehicleControls();
   const chargePlan = useChargingConfig(active);
@@ -82,6 +95,7 @@ export function Home({ active, modelSlot }: { active: boolean; modelSlot: RefObj
     updateParams(next, { replace: true });
   }
   const [tires, showTires] = useState(false);
+  const pressure = tireSummary(model.current.tires, model.tireRange);
   const [picture, showPicture] = useState(false);
   useEffect(() => {
     if (!active) { showTires(false); showPicture(false); }
@@ -97,11 +111,14 @@ export function Home({ active, modelSlot }: { active: boolean; modelSlot: RefObj
   const demoOffline = model.simulated && model.scenario === 'offline';
   const demoStale = model.simulated && model.scenario === 'stale';
   const stateLabel = demoOffline ? '车辆离线' : demoStale ? '数据可能过期' : v.driving == null ? '状态未知' : v.driving ? '行驶中' : '已驻车';
-  const updateLabel = demoOffline ? '缓存车况' : demoStale ? '38 分钟前' :
+  const backend = model.mode === 'backend';
+  const updateLabel = backend && model.scenario === 'stale' ? (v.reportedAt ? '上报延迟 · ' + updateTime : '上报时间未知') :
+    backend && !v.at ? (model.cloudDiagnostics.stateStatus === 'pending' ? '正在读取车况' : '暂无车况') :
+    demoOffline ? '缓存车况' : demoStale ? '38 分钟前' :
     showPreviousState ? (v.at ? '上次车况 · ' + updateTime : '暂无车况') : updateTime + ' 更新';
   const recoveryLabel = '正在重新读取车况' + (v.at ? ' · 上次更新 ' + updateTime : '');
   return <div className="home">
-    <div className="hero" data-reev={reev || undefined}>
+    <div className="hero" data-reev={reev || undefined} data-basic-state={basicState || undefined}>
       <header className="hero-top"><div className="hero-title">
         <HomeFleet key={model.profileScope + ':' + model.vehicleId} active={active} />
         <div className="sub" role="status">
@@ -124,6 +141,16 @@ export function Home({ active, modelSlot }: { active: boolean; modelSlot: RefObj
           {model.scenario === 'pending' && <div className="pending-lock"><span className="pill pending">待车端确认</span></div>}</div>
       </div>
       <div className="home-model-slot" ref={modelSlot} aria-hidden="true" />
+      {basicState && <section className="card backend-readings" aria-label="基础车况">
+        <div className="backend-readings-head"><b>基础车况</b><ChildPageLink className="link" to="/vehicle-access">车图未授权</ChildPageLink></div>
+        <dl>
+          <div><dt>车窗</dt><dd>{v.windowOpen == null ? '—' : v.windowOpen ? '未关' : '已关'}</dd></div>
+          <div><dt>后备箱</dt><dd>{v.trunkOpen == null ? '—' : v.trunkOpen ? '开启' : '已关'}</dd></div>
+          <div><dt>空调</dt><dd>{v.climateOn == null ? '—' : v.climateOn ? '开启' : '关闭'}</dd></div>
+          <div><dt>车内温度</dt><dd>{v.inside == null ? '—' : value(v.inside, 1) + '°C'}</dd></div>
+        </dl>
+        <BackendTimes reportedAt={v.reportedAt} receivedAt={v.receivedAt} />
+      </section>}
       <VehicleShortcuts visible={active} />
     </div>
     <div className="home-cards">
@@ -146,9 +173,11 @@ export function Home({ active, modelSlot }: { active: boolean; modelSlot: RefObj
       </div>
       <div className="card home-entries" role="group" aria-label="车辆工具">
         <Entry icon="plug" title="充电" to="/charging" scheduled={!!scheduled} />
-        <Entry icon="tirePressure" title="胎压" alert={model.tireAlerts.some(Boolean)} action={() => showTires(true)} />
+        <Entry icon="tirePressure" title={pressure.lowest === null ? '胎压' : value(pressure.lowest) + ' kPa'}
+          alert={pressure.alert} action={() => showTires(true)} />
         <Entry icon="climatePresets" title="控制" action={() => controls(true)} />
       </div>
+      {backend && !basicState && <BackendTimes reportedAt={v.reportedAt} receivedAt={v.receivedAt} />}
       {model.mode === 'ha' && <div className="home-caption"><Link className="link" to="/login">登录零跑查看实时车况</Link></div>}
     </div>
     {active && params.get('panel') === 'control' && <VehicleControl close={() => controls(false)} />}

@@ -6,6 +6,7 @@ import { cryptoFramework } from '@kit.CryptoArchitectureKit';
 import { formProvider } from '@kit.FormKit';
 import { rcp } from '@kit.RemoteCommunicationKit';
 import { Vault, VehicleSummary, widgetData, widgetPrefs, widgetSummary } from '../plugins/LeapNative';
+import { sendBackend } from './WidgetBackend';
 import { runWidget, WidgetHost } from './WidgetWorker';
 
 interface WidgetTap { slot: string; command: string; target: string; }
@@ -99,33 +100,38 @@ export async function handleWidgetTap(context: common.FormExtensionContext, form
     if (!matches(prefs, formId, tap)) return;
     const at = prefs.getSync('updated', 0) as number;
     const target = JSON.parse(tap.target) as string[];
-    if (target.length !== 3 || !target[0].startsWith('cloud:')) return;
-    const scope = JSON.stringify([target[0].slice(6), target[2].toUpperCase()]);
+    if (target.length !== 3 || !target[1] || !target[2]) return;
+    const paired = target[0].startsWith('backend:');
+    if (!paired && !target[0].startsWith('cloud:')) return;
+    const account = paired ? target[0] : target[0].slice(6);
+    const activeKey = paired ? 'leapmore-backend' : sessionKey;
+    const scope = JSON.stringify([account, target[2].toUpperCase()]);
     const hash = await digest(encoder.encodeInto(scope));
     const pinKey = 'widget-control:pin:' + Array.from(hash, byte => byte.toString(16).padStart(2, '0')).join('');
     const vault = new Vault(context);
     if (await screenLock.isScreenLocked()) return;
-    let session = (await vault.get(sessionKey)) ?? '';
+    let session = (await vault.get(activeKey)) ?? '';
     const pin = await vault.get(pinKey);
-    const identityHash = await digest(encoder.encodeInto(target[0].slice(6) + '\n' + target[2].trim().toUpperCase()));
+    const identityHash = await digest(encoder.encodeInto(account + '\n' + target[2].trim().toUpperCase()));
     const identityKey = 'state-identity:' + Array.from(identityHash, byte => byte.toString(16).padStart(2, '0')).join('');
-    const readIdentity = await vault.get(identityKey);
+    const readIdentity = paired ? null : await vault.get(identityKey);
     const entry: WidgetEntry = { id: tap.target, preset: false, widgetAction: tap.command };
     const input = JSON.stringify(entry);
     let result = '桌面控车结束，请查看车况';
     let effect = '';
     const valid = async (): Promise<boolean> => Date.now() < deadline && matches(freshPrefs(context), formId, tap) &&
-      !await screenLock.isScreenLocked() && pin === await vault.get(pinKey) && session === (await vault.get(sessionKey) ?? '');
+      !await screenLock.isScreenLocked() && pin === await vault.get(pinKey) && session === (await vault.get(activeKey) ?? '');
     const host: WidgetHost = {
       input: () => Date.now() < deadline ? input : '',
-      vault: (key) => key === sessionKey ? session : key === pinKey ? pin ?? null : key === identityKey ? readIdentity ?? null : null,
+      vault: (key) => !paired && key === sessionKey ? session : key === pinKey ? pin ?? null : key === identityKey ? readIdentity ?? null : null,
       session: async (previous, next) => {
-        if (!await valid()) { session = ''; return false; }
+        if (paired || !await valid()) { session = ''; return false; }
         const changed = await vault.replaceSession(previous, next);
         session = changed ? next : (await vault.get(sessionKey)) ?? '';
         return changed;
       },
-      http: async (req) => await valid() ? send(req, deadline - Date.now()) : '',
+      http: async (req) => !paired && await valid() ? send(req, deadline - Date.now()) : '',
+      backend: async (req) => paired ? sendBackend(req, target, session, vault, deadline, valid) : '',
       finish: (text, change) => { result = text; effect = change; },
       digest: digest, sign: sign, encrypt: encrypt,
       random: (size) => cryptoFramework.createRandom().generateRandomSync(size).data,

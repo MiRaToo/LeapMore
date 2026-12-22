@@ -10,7 +10,7 @@ import { diagnosticFamily, diagnosticYear } from '../modelDiagnostics';
 import { modelYear, pictureUrls } from '../vehiclePicture';
 import type { ModelTrace } from '../modelDiagnostics';
 import type { Capability, CarState, EnergyDay, Vehicle, VehicleClient } from '../types';
-import { numberOf } from '../ha/measurements';
+import { numberOf, vehicleCoordinates } from '../ha/measurements';
 import { displayedRange, namedPowertrain, powertrainRanges } from '../powertrain';
 import { energyRankOf } from '../energyRank';
 import { maskPhone } from '../phoneMask';
@@ -465,7 +465,8 @@ export function mapState(vehicleId: string, vin: string, payload: Record<string,
   const ranges = powertrainRanges(raw);
   const range = displayedRange(ranges.evidence ? 'reev' : 'bev', ranges);
   const fuel = rawNum(raw, '3235');
-  const speed = rawNum(raw, '1319');
+  const speedSignal = rawNum(raw, '1319');
+  const speed = speedSignal !== null && speedSignal >= 0 ? speedSignal : null;
   const acMode = rawNum(raw, '3713');
   const gear = rawNum(raw, '1010');
   const windowFlags = ['1693', '1694', '1695', '1696'].map(id => {
@@ -496,10 +497,9 @@ export function mapState(vehicleId: string, vin: string, payload: Record<string,
   const charging = !isDriving && (connection === 1 || parked && connection === null && connected && chargePower !== null && chargePower > 0 && chargePower <= 400)
     ? 'charging' as const
     : (!isDriving && connected ? connection === 2 ? 'done' as const : 'plugged' as const : 'unplugged' as const);
-  const trunk = rawNum(raw, '1281');
-  const sunshade = rawNum(raw, '1724');
-  const latitude = rawNum(raw, '3') ?? rawNum(raw, '3725') ?? rawNum(raw, '2190');
-  const longitude = rawNum(raw, '2') ?? rawNum(raw, '3724') ?? rawNum(raw, '2191');
+  const shade = rawNum(raw, '1724');
+  const sunshade = shade !== null && shade >= 0 && shade <= 100 ? shade : null;
+  const cabin = readCabin(raw, data);
   const timestamp = t03 ? t03Timestamp : vehicleTimestamp;
   const reportedAt = timestamp(raw.sts) ?? timestamp(data.sts);
   const updated = timestamp(data.collectTimeMs) ?? timestamp(data.collectTime)
@@ -514,14 +514,14 @@ export function mapState(vehicleId: string, vin: string, payload: Record<string,
     fuelRangeKm: ranges.fuel,
     sentry: binarySignal(raw['3636']),
     locked: binarySignal(raw['1298']),
-    trunkOpen: trunk == null ? null : trunk === 1,
+    trunkOpen: binarySignal(raw['1281']),
     windowOpen: windows.includes(true) ? true : windows.every(open => open === false) ? false : null,
     windowPercent,
-    sunshadeOpen: sunshade === null || sunshade < 0 || sunshade > 100 ? null : sunshade > 0,
+    sunshadeOpen: sunshade === null ? null : sunshade > 0,
     sunshadePercent: sunshade,
     insideTempC: rawNum(raw, '1349'),
     batteryMinTempC: rawNum(raw, '1182'),
-    batteryHeating: raw['1186'] === true || rawNum(raw, '1186') === 1,
+    batteryHeating: binarySignal(raw['1186']),
     outsideTempC: null,
     tirePressureKpa,
     charging: [plug, connection, dc, chargeConnectorLocked].every(x => x === null) ? 'unknown' : charging,
@@ -529,19 +529,18 @@ export function mapState(vehicleId: string, vin: string, payload: Record<string,
     chargeType: dc === true ? 'dc' : plug === true ? 'ac' : undefined,
     chargeStatusCode: connection, chargeConnectorLocked,
     remainingChargeMinutes: rawNum(raw, '1200'),
-    healthCharging: rawNum(raw, '48') === null ? null : rawNum(raw, '48') === 1,
-    climateOn: rawNum(raw, '1938') === null ? null : rawNum(raw, '1938') === 1,
+    healthCharging: binarySignal(raw['48']),
+    climateOn: binarySignal(raw['1938']),
     climateMode: acMode === 1 ? 'cool' : acMode === 3 ? 'heat' : acMode === 4 ? 'vent' : null,
     climateTempC: climateSetpoint(raw), climateFan: rawNum(raw, '1941'),
-    ...readCabin(raw, data),
-    seatHeat: rawNum(raw, '2100'), seatVent: rawNum(raw, '2101'),
+    ...cabin,
+    seatHeat: cabin.seatLevels.driver?.heat ?? null, seatVent: cabin.seatLevels.driver?.vent ?? null,
     steeringHeat: heatingSwitch(raw, '1816'),
     mirrorHeat: mirrorLeft === true || mirrorRight === true ? true : mirrorLeft === false && mirrorRight === false ? false : null,
-    isDriving: isDriving || parked ? isDriving : null, parked, stationaryGear, gear, ready: rawNum(raw, '1258') === 1,
+    isDriving: isDriving || parked ? isDriving : null, parked, stationaryGear, gear, ready: binarySignal(raw['1258']),
     odometer: rawNum(raw, '1318'),
     speedKmh: speed,
-    latitude: latitude !== null && Math.abs(latitude) <= 90 ? latitude : null,
-    longitude: longitude !== null && Math.abs(longitude) <= 180 ? longitude : null,
+    ...vehicleCoordinates(raw),
   };
 }
 
@@ -851,7 +850,8 @@ export class LiveVehicleClient implements VehicleClient {
     });
   }
 
-  async get3DPackages(vehicleId: string, trace?: ModelTrace): Promise<{ h5: ArrayBuffer; src: ArrayBuffer; modelParam: Record<string, unknown> }> {
+  async get3DPackages(vehicleId: string, trace?: ModelTrace, signal?: AbortSignal): Promise<{ h5: ArrayBuffer; src: ArrayBuffer; modelParam: Record<string, unknown> }> {
+    signal?.throwIfAborted();
     const { data, picture, vin, carType, userId } = await this.get3DManifest(vehicleId, trace);
     const h5Key = String(data.h5Key || '');
     const srcKey = String(data.srcKey || '');
@@ -873,6 +873,7 @@ export class LiveVehicleClient implements VehicleClient {
       throw new ServiceFailure('response');
     }
     const getZip = async (key: string, kind: 'h5' | 'src'): Promise<ArrayBuffer> => {
+      signal?.throwIfAborted();
       trace?.(kind);
       const params = { vin, key };
       const headers = await signedHeaders(this.car, userId, this.deviceId, params, vin, carType);

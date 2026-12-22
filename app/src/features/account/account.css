@@ -92,3 +92,27 @@
   .login-title { margin-block: 4px; }
   .login-other { display: none; }
 }
+
+.login-alternatives .backend-login { grid-column: 1 / -1; color: var(--accent); background: var(--card); border-radius: 15px; }
+.backend-settings .ha-server h2 { margin: 0; font-size: 16px; }
+.backend-settings .ha-server + label, .backend-settings .field + label { margin-top: 18px; }
+.backend-settings .field + button { margin-top: 16px; }
+.backend-settings .ha-login-form { margin-top: 0; }
+.backend-settings .seg[aria-label="后端类型"] { display: grid; grid-template-columns: .85fr 1fr minmax(116px, 1.6fr); }
+.backend-settings .seg[aria-label="后端类型"] button { min-width: 0; padding-inline: 3px; }
+.backend-settings .studio-help { margin: 8px 0 16px; overflow-wrap: anywhere; }
+.backend-settings .studio-renew { margin-top: 14px; }
+.backend-settings .ha-server > div { min-width: 0; overflow-wrap: anywhere; }
+.backend-transport { margin: 12px 0; }
+.backend-port { display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px; margin: 4px 0 10px; color: var(--text2); font-size: 13px; }
+.backend-port .link { min-height: 40px; padding: 0; }
+.backend-pair-note { margin: 12px 0; }
+.backend-field-label { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-bottom: 6px; font-size: 13px; }
+.backend-field-label .link { min-height: 40px; margin: -9px 0; padding: 0 2px; font-size: 13px; }
+.backend-address-status { margin: 4px 0 12px; color: var(--text2); font-size: 13px; }
+.backend-code-invalid { color: var(--error); }
+.backend-settings .seg + p, .backend-settings .backend-transport + p { margin: 12px 0 0; }
+.backend-settings .backend-grants { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); font-size: 14px; }
+.backend-settings .backend-grants p { font-size: 13px; color: var(--text2); line-height: 1.6; margin: 5px 0 0; }
+.backend-settings p { line-height: 1.65; }
+.backend-settings .ha-connected .btn + .btn { margin-top: 8px; }

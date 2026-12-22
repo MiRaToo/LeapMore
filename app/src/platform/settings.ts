@@ -24,6 +24,7 @@ export interface AndroidBackgroundCheck {
   recordingType?: 'specialUse' | 'dataSync';
 }
 
+type CachedExport = { name: string; token: string; bytes: number };
 export const nativeSettings = registerPlugin<{
   getAppIcon(): Promise<{ icon: AppIcon; canChange: boolean }>;
   setAppIcon(options: { icon: AppIcon }): Promise<void>;
@@ -37,11 +38,13 @@ export const nativeSettings = registerPlugin<{
   }>;
   checkBluetooth(options?: { request: boolean }): Promise<BluetoothCheck>;
   checkBackground(): Promise<AndroidBackgroundCheck>;
+  openLeapmotorApp(): Promise<void>;
   openAmap(options: { app: string; web: string }): Promise<void>;
   saveRewardImage(): Promise<{ saved: boolean }>;
   saveText(options: { name: string; text: string }): Promise<{ saved: boolean }>;
   saveCsv(options: { name: string; text: string }): Promise<{ saved: boolean }>;
-  saveTripFile(options: { name: string; token: string; bytes: number }): Promise<{ saved: boolean }>;
+  saveTripFile(options: CachedExport): Promise<{ saved: boolean }>;
+  saveModelFile(options: CachedExport): Promise<{ saved: boolean }>;
 }>('LeapSettings');
 
 const trackFileName = /^leapmore-track-[0-9]{8}-[0-9]{6}\.(?:csv|png)$/;
@@ -58,7 +61,7 @@ export async function saveTripImage(name: string, png: Blob): Promise<boolean> {
   }
   const header = new Uint8Array(await png.slice(0, pngHeader.length).arrayBuffer());
   if (!pngHeader.every((v, i) => header[i] === v)) throw new Error('行程图片格式无效');
-  if (nativeTripExport()) return saveNativeTrip(name, png);
+  if (nativeTripExport()) return saveCachedFile('saveTripFile', name, png);
   return download(name, png);
 }
 
@@ -66,14 +69,15 @@ function nativeTripExport() {
   return Capacitor.getPlatform() === 'ios' || Capacitor.getPlatform() === 'android';
 }
 
-// Never put the full route or screenshot in a picker call. Android saves that
-// call in the activity state, which is shared with the rest of the app.
-async function saveNativeTrip(name: string, blob: Blob): Promise<boolean> {
+// Android persists picker calls across activity destruction. Only send metadata,
+// with the bytes staged in bounded chunks in the application's private cache.
+async function saveCachedFile(method: 'saveTripFile' | 'saveModelFile', name: string, blob: Blob, signal?: AbortSignal): Promise<boolean> {
   const token = Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('');
   const file = { directory: Directory.Cache, path: 'leapmore-export-' + token + name.slice(-4) };
   const chunkSize = 192 * 1024;
   try {
     for (let offset = 0; offset < blob.size; offset += chunkSize) {
+      signal?.throwIfAborted();
       const part = blob.slice(offset, offset + chunkSize);
       const data = await new Promise<string>((resolve, reject) => {
         const reader = new FileReader();
@@ -81,16 +85,60 @@ async function saveNativeTrip(name: string, blob: Blob): Promise<boolean> {
           const url = String(reader.result);
           resolve(url.slice(url.indexOf(',') + 1));
         };
-        reader.onerror = reader.onabort = () => reject(reader.error ?? new Error('无法读取行程文件'));
+        reader.onerror = reader.onabort = () => reject(reader.error ?? new Error('无法读取导出文件'));
         reader.readAsDataURL(part);
       });
+      signal?.throwIfAborted();
       if (offset === 0) await Filesystem.writeFile({ ...file, data });
       else await Filesystem.appendFile({ ...file, data });
     }
-    return (await nativeSettings.saveTripFile({ name, token, bytes: blob.size })).saved;
+    signal?.throwIfAborted();
+    // Once the picker opens, only the user's system-level choice determines the result.
+    return (await nativeSettings[method]({ name, token, bytes: blob.size })).saved;
   } finally {
     await Filesystem.deleteFile(file).catch(() => {});
   }
+}
+
+const binaryFbx = new TextEncoder().encode('Kaydara FBX Binary  \x00\x1a\x00');
+
+export async function saveModelFile(name: string, file: Blob, signal: AbortSignal): Promise<boolean> {
+  signal.throwIfAborted();
+  const glb = name.endsWith('.glb');
+  const zip = name.endsWith('.zip');
+  const validType = zip ? file.type === 'application/zip'
+    : file.type === 'application/octet-stream' || glb && file.type === 'model/gltf-binary';
+  if (!/^leapmore-model-[0-9]{8}-[0-9]{6}\.(?:fbx|glb|zip)$/.test(name) ||
+      file.size > (zip ? 65 : 32) * 1024 * 1024 || file.size < (zip ? 30 : glb ? 24 : 28) || !validType) {
+    throw new Error('模型文件名、类型或大小无效');
+  }
+  const header = new Uint8Array(await file.slice(0, binaryFbx.length).arrayBuffer());
+  signal.throwIfAborted();
+  const view = new DataView(header.buffer);
+  if (zip) {
+    if (view.getUint32(0, true) !== 0x04034b50) throw new Error('模型包格式无效');
+  } else if (glb) {
+    const jsonLength = view.getUint32(12, true);
+    if (view.getUint32(0, true) !== 0x46546c67 || view.getUint32(4, true) !== 2 ||
+        view.getUint32(8, true) !== file.size || file.size % 4 || view.getUint32(16, true) !== 0x4e4f534a ||
+        !jsonLength || jsonLength % 4 || jsonLength > file.size - 20) throw new Error('GLB 模型格式无效');
+  } else if (!binaryFbx.every((byte, i) => header[i] === byte)) throw new Error('FBX 模型格式无效');
+  if (nativeTripExport() || Capacitor.getPlatform() === 'openharmony') return saveCachedFile('saveModelFile', name, file, signal);
+  return download(name, file);
+}
+
+export async function saveArchiveFile(name: string, file: Blob, signal: AbortSignal) {
+  if (!/^leapmore-archive-[0-9]{8}-[0-9]{6}\.txt$/.test(name) || !file.size || file.type !== 'text/plain;charset=utf-8') {
+    throw new Error('档案文件无效');
+  }
+  signal.throwIfAborted();
+  if (nativeTripExport()) return saveCachedFile('saveTripFile', name, file, signal);
+  if (Capacitor.isNativePlatform() && Capacitor.isPluginAvailable('LeapSettings')) {
+    const text = await file.text();
+    signal.throwIfAborted();
+    return saveTextFile(name, text);
+  }
+  return download(name, file);
 }
 
 export async function saveTextFile(name: string, text: string) {
@@ -99,7 +147,7 @@ export async function saveTextFile(name: string, text: string) {
     throw new Error('文件名或文本无效');
   }
   const plain = name.endsWith('.txt');
-  if (track && nativeTripExport()) return saveNativeTrip(name, new Blob([text], { type: 'text/csv;charset=utf-8' }));
+  if (track && nativeTripExport()) return saveCachedFile('saveTripFile', name, new Blob([text], { type: 'text/csv;charset=utf-8' }));
   if (Capacitor.isNativePlatform() && Capacitor.isPluginAvailable('LeapSettings')) {
     return (await (plain ? nativeSettings.saveText({ name, text }) : nativeSettings.saveCsv({ name, text }))).saved;
   }

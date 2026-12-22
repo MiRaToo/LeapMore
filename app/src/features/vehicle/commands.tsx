@@ -1,4 +1,5 @@
 import { shortcutRight } from '../../data/cabin';
+import { backendChargeRight, backendCommandKey } from '../../data/backend/protocol';
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { Link, useMatch } from 'react-router-dom';
@@ -14,6 +15,7 @@ import { chargeControlReady, permitsChargeControl } from '../../data/cloud/charg
 import { sentryAccessIssue } from '../../data/cloud/sentryControl';
 import { controlWaitMs, doorLockPanelWaitMs, doorLockSendWaitMs, waitForControlFeedback } from '../../data/cloud/doorLockFeedback';
 import type { RemoteCommand } from '../../data/cloud/remote';
+import type { BackendState } from '../../data/backend/protocol';
 import { confirmsPreparation, permitsCommand, preparationKey } from '../../data/cloud/preparation';
 import { allowsPreheat, preheatSchedulesKey, samePreheatPlan } from '../../data/cloud/preheat';
 import { biometricAvailabilityKey, defaultOperationAuth, forgetOperationPin, operationAuth, operationAuthKey, readOperationPin, rememberOperationPin, validOperationPin } from '../../platform/operationAuth';
@@ -86,7 +88,8 @@ function useCommandModel(onClose?: () => void) {
   useEffect(() => () => { clear(); lockOperation.current?.abort(); healthOperation.current?.abort(); }, []);
   useLayoutEffect(() => {
     const before = session.current;
-    if (before.scope === scope && before.vehicle === vehicle && before.mode === model.mode && !(model.expired && (lockOperation.current || healthOperation.current))) return;
+    if (before.scope === scope && before.vehicle === vehicle && before.mode === model.mode &&
+        !(model.expired && (model.mode === 'backend' || lockOperation.current || healthOperation.current))) return;
     session.current = { scope, vehicle, mode: model.mode };
     lockOperation.current?.abort();
     lockOperation.current = null;
@@ -97,11 +100,26 @@ function useCommandModel(onClose?: () => void) {
     clear(); setCommand(null); setStep(null); setPin(''); setChecking(false); setVerifying(false);
   }, [scope, vehicle, model.mode, model.expired]);
 
-  function reason(kind?: Command['kind']) {
+  function reason(kind?: Command['kind'], remote?: RemoteCommand) {
     const m = latest.current;
-    if (m.expired) return ['会话已失效', '/login', '重新登录'] as const;
+    if (m.backendIssue === 'studio_auth') return ['魔搭令牌需要更新', '/backend', '更新令牌'] as const;
+    if (m.expired) return m.mode === 'backend' ? ['后端授权已失效', '/backend', '管理连接'] as const : ['会话已失效', '/login', '重新登录'] as const;
     if (!m.vehicle) return ['没有已授权的车辆', '/vehicle-access', '查看车辆授权'] as const;
     if (m.scenario === 'offline') return [m.simulated ? '网络不可用，显示缓存车况' : m.stateFailure + (m.current.at ? '，显示上次车况' : '，暂无车况'), '/states', '查看诊断'] as const;
+    // The backend reads the selected car again for every submission. A parked
+    // car can repeat an older report even after a successful foreground poll.
+    if (m.backendClient && !m.controlStateReady) return ['正在读取后端车况', '/states', '查看状态'] as const;
+    if (m.backendAccessFailed) return ['无法确认控车权限，请刷新授权', '/vehicle-access', '查看车辆授权'] as const;
+    if (m.backendAccessPending) return ['正在读取控车权限', '/vehicle-access', '查看车辆授权'] as const;
+    if (m.backendClient && !m.canSee('control')) return ['车辆控制未授权', '/vehicle-access', '查看车辆授权'] as const;
+    const key = kind && backendCommandKey(kind, remote);
+    const capability = key && m.backendCapabilities?.find(item => item.key === key);
+    if (capability && capability.status !== 'available') {
+      return [capability.reason || '后端暂不可用此项操作', '/vehicle-access', '查看车辆授权'] as const;
+    }
+    if (m.backendClient && (key === 'charge' || key === 'healthCharging') && (!capability || !backendChargeRight(m.vehicle, key))) {
+      return ['此项充电操作未授权', '/vehicle-access', '查看车辆授权'] as const;
+    }
     if (kind !== 'lock' && m.current.driving) return ['行驶中，部分远程操作需停车挂 P 后执行', '/driving-lock', '查看原因'] as const;
     if (kind === 'lock' && lockOperation.current) return ['车门指令已发送，车辆待确认', '/states', '查看状态'] as const;
     if (kind !== 'lock' && !m.canSee('control')) return ['车辆控制未授权', '/vehicle-access', '查看车辆授权'] as const;
@@ -110,13 +128,13 @@ function useCommandModel(onClose?: () => void) {
     if (kind === 'sentry') {
       const issue = sentryAccessIssue(m.vehicle);
       if (issue) return [issue, '/vehicle-access', '查看车辆授权'] as const;
-      if (!m.simulated && (m.current.sentry == null || !m.current.at || m.scenario === 'stale')) return ['哨兵状态待确认，请刷新车况', '/states', '查看状态'] as const;
+      if (!m.simulated && (m.current.sentry == null || !m.current.at || !m.backendClient && m.scenario === 'stale')) return ['哨兵状态待确认，请刷新车况', '/states', '查看状态'] as const;
     }
     if ((kind === 'prepare' || kind === 'prepareSchedule') && !permitsCommand(m.vehicle, kind === 'prepare' ? 360 : 361)) return ['备车功能未授权', '/vehicle-access', '查看车辆授权'] as const;
     if (kind === 'preheat' && !allowsPreheat(m.vehicle)) return ['电池预热预约未授权', '/vehicle-access', '查看车辆授权'] as const;
     if (kind === 'stopCharge' || kind === 'unlockChargeConnector') {
       if (!permitsChargeControl(m.vehicle, kind)) return ['此项充电操作未授权', '/vehicle-access', '查看车辆授权'] as const;
-      if (m.scenario === 'stale' || !chargeControlReady(kind, m.current)) return ['充电状态已变化，请刷新车况', '/states', '查看状态'] as const;
+      if (!m.backendClient && m.scenario === 'stale' || !chargeControlReady(kind, m.current)) return ['充电状态已变化，请刷新车况', '/states', '查看状态'] as const;
     }
     if (kind === 'navigation' && !m.canSee('location')) return ['车辆定位未授权', '/vehicle-access', '查看车辆授权'] as const;
     if (!m.simulated && !m.client) return ['当前车况为只读接入', '/states', '查看状态'] as const;
@@ -131,7 +149,7 @@ function useCommandModel(onClose?: () => void) {
   async function ask(next: Request) {
     if (operation.current || !sameVehicle() || next.stillRequested && (command || !next.stillRequested())) return;
     if (healthOperation.current && next.remote?.kind === 'charge' && ('health' in next.remote || next.remote.plan.limit !== undefined)) return;
-    const blocked = reason(next.kind);
+    const blocked = reason(next.kind, next.remote);
     if (blocked) { latest.current.setToast(blocked[0]); return; }
     if (!latest.current.simulated && !next.remote && !next.settings?.length) return;
     clear();
@@ -194,6 +212,8 @@ function useCommandModel(onClose?: () => void) {
     const remote = next.remote!;
     let submitted = false;
     let accepted = false;
+    let evidence: 'state' | 'matched-plan' | undefined;
+    let releaseFeedback: (() => void) | undefined;
     const submit = async (force: boolean) => {
       signal.throwIfAborted();
       const client = await m.controlClient(force);
@@ -214,15 +234,24 @@ function useCommandModel(onClose?: () => void) {
     };
     try {
       const { client, receipt } = await submit(false).catch(error => {
-        if (!submitted && (error instanceof CloudSessionExpired || vehicleCredentialsRejected(error))) return submit(true);
+        if (!m.backendClient && !submitted && (error instanceof CloudSessionExpired || vehicleCredentialsRejected(error))) return submit(true);
         throw error;
       });
+      const backend = m.backendClient;
+      if (backend) releaseFeedback = () => {
+        const active = !signal.aborted && sameVehicle() && latest.current.backendClient === backend && !latest.current.expired;
+        // Use the winning raw report, never an optimistic overlay or a late, superseded response.
+        backend.finishCommand(receipt, !active ? undefined : evidence === 'state'
+          ? qc.getQueryData<BackendState>(['cloud', 'state', m.cloudKey]) : evidence);
+      };
       signal.throwIfAborted();
       accepted = true;
       onProgress?.('accepted');
       const readReceipt = receipt.msgId ? (pollSignal: AbortSignal) => client.queryCommand(receipt, pollSignal) : undefined;
       const readFeedbackState = async (pollSignal: AbortSignal) => {
-        const frame = await client.getState(receipt.vehicleId, 3_000);
+        const frame = m.backendClient
+          ? await m.backendClient.readState(receipt.vehicleId, true, pollSignal, 6_500)
+          : await client.getState(receipt.vehicleId, 3_000);
         if (pollSignal.aborted || !sameVehicle()) return null;
         m.showControlState(frame);
         return frame;
@@ -242,6 +271,7 @@ function useCommandModel(onClose?: () => void) {
             return frame && matchesReportedCommand(remote, receipt.before, frame, receipt.sentAt) ? 'observed' : 'pending';
           });
           if (signal.aborted || !sameVehicle() || result === 'cancelled') return;
+          if (result === 'observed') evidence = 'state';
           if (result === 'confirmed') m.showConfirmedControl(remote, receipt.before, receipt.sentAt);
           const action = remote.health ? '开启' : '关闭';
           m.setToast(result === 'confirmed' || result === 'observed' ? '健康充电已' + action :
@@ -259,6 +289,26 @@ function useCommandModel(onClose?: () => void) {
       if (remote.kind === 'lock') {
         const controller = operation.current!;
         lockOperation.current = controller;
+        // This is the raw per-account query, before any optimistic display overlay.
+        // The foreground read can beat either of the two command polling paths.
+        const rawLock = () => qc.getQueryData<BackendState>(['cloud', 'state', m.cloudKey]);
+        const afterSend = (frame?: BackendState) => !!frame && frame.vehicleId === receipt.vehicleId &&
+          frame.controlAllowed === true && frame.freshness === 'fresh' && frame.reportedAt != null &&
+          frame.reportedAt >= receipt.sentAt && frame.reportedAt > (receipt.before.reportedAt ?? 0);
+        const watchLock = m.backendClient ? (stop: AbortSignal, observed: () => void) => {
+          const check = () => {
+            if (stop.aborted || !sameVehicle()) return;
+            const frame = rawLock();
+            if (frame && afterSend(frame) && matchesReportedCommand(remote, receipt.before, frame, receipt.sentAt)) observed();
+          };
+          const unsubscribe = qc.getQueryCache().subscribe(event => {
+            const key = event.query.queryKey;
+            if (event.type === 'updated' && event.action.type === 'success' &&
+                key.length === 3 && key[0] === 'cloud' && key[1] === 'state' && key[2] === m.cloudKey) check();
+          });
+          stop.addEventListener('abort', unsubscribe, { once: true });
+          check();
+        } : undefined;
         let background = false;
         const panelTimer = onClose ? undefined : setTimeout(() => {
           if (signal.aborted || !sameVehicle() || operation.current !== controller) return;
@@ -272,13 +322,20 @@ function useCommandModel(onClose?: () => void) {
         try {
           const result = await waitForControlFeedback(signal, readReceipt, async pollSignal => {
             const frame = await readFeedbackState(pollSignal);
+            // The observer checks the winning frame in the cache. An older
+            // request finishing out of order must not override a newer report.
+            if (watchLock) return 'pending';
             return frame && matchesReportedCommand(remote, receipt.before, frame, receipt.sentAt) ? 'observed' : 'pending';
-          }, receipt.sendType);
+          }, receipt.sendType, watchLock);
           if (signal.aborted || !sameVehicle() || result === 'cancelled') return;
-          const success = result === 'confirmed' || result === 'observed';
-          if (result === 'confirmed') m.showConfirmedControl(remote, receipt.before, receipt.sentAt);
+          if (result === 'observed') evidence = 'state';
+          const latestLock = m.backendClient ? rawLock() : undefined;
+          const conflicting = result === 'confirmed' && afterSend(latestLock) && latestLock?.locked === !remote.locked;
+          const success = !conflicting && (result === 'confirmed' || result === 'observed');
+          if (result === 'confirmed' && !conflicting) m.showConfirmedControl(remote, receipt.before, receipt.sentAt);
           const label = remote.locked ? '已上锁' : '已解锁';
-          const text = success ? label + ' · 车端已确认' :
+          const text = conflicting ? '已收到回执，最新车况仍显示' + (remote.locked ? '车门未锁' : '车门已锁') :
+            result === 'observed' && m.backendClient ? label + ' · 车况已更新' : success ? label + ' · 车端已确认' :
             result === 'failed' ? '车辆未能执行' + (remote.locked ? '上锁' : '解锁') : '车门指令已发送，车辆未确认';
           if (background) {
             setLockPending(false);
@@ -312,6 +369,7 @@ function useCommandModel(onClose?: () => void) {
         }, receipt.sendType);
         if (signal.aborted || !sameVehicle() || result === 'cancelled') return;
         if (result === 'failed') throw new RemoteCommandError('车辆未能执行本次操作。');
+        if (result === 'observed') evidence = 'state';
         if (result === 'confirmed') m.showConfirmedControl(remote, receipt.before, receipt.sentAt);
         if (result === 'confirmed' || result === 'observed') return 'confirmed';
         setMessage(windowOpenWithoutPosition ? '车况显示车窗已打开，具体开度待确认。' : '云端已受理，车辆暂未确认。');
@@ -343,10 +401,13 @@ function useCommandModel(onClose?: () => void) {
         for (const delay of [1_600, 4_000, 8_000]) {
           await wait(delay);
           signal.throwIfAborted();
-          const [result, matched] = await Promise.all([client.queryCommand(receipt).catch(() => 'pending'), readBack().catch(() => false)]);
+          const [result, matched] = await Promise.all([client.queryCommand(receipt, signal).catch(() => 'pending'), readBack().catch(() => false)]);
           signal.throwIfAborted();
           if (result === 'failed') throw new RemoteCommandError('车辆未能保存预约。');
-          if (matched) return preparation ? 'preparationSaved' : 'preheatSaved';
+          if (matched) {
+            evidence = 'matched-plan';
+            return preparation ? 'preparationSaved' : 'preheatSaved';
+          }
         }
         void qc.invalidateQueries({ queryKey: key });
         setMessage('云端已受理，暂未读到一致的预约。');
@@ -368,6 +429,7 @@ function useCommandModel(onClose?: () => void) {
           signal.throwIfAborted();
           if (result === 'failed') throw new RemoteCommandError('车辆未能执行本次操作。');
           if (configured || result === 'confirmed') {
+            if (configured) evidence = 'matched-plan';
             m.refreshChargePlan();
             return configured ? 'saved' : 'confirmed';
           }
@@ -384,6 +446,7 @@ function useCommandModel(onClose?: () => void) {
           const [result, matched] = await Promise.all([ack, read ? readState() : false]);
           signal.throwIfAborted();
           if (result === 'failed') throw new RemoteCommandError('车辆未能执行本次操作。');
+          if (matched) evidence = 'state';
           if (matched || unlockCharge && result === 'confirmed') return 'confirmed';
           chargeAcknowledged = result === 'confirmed';
           continue;
@@ -392,7 +455,10 @@ function useCommandModel(onClose?: () => void) {
         const result = seatCommandFeedback(remote, receiptResult, matched);
         signal.throwIfAborted();
         if (result === 'failed') throw new RemoteCommandError('车辆未能执行本次操作。');
-        if (result === 'observed') return 'confirmed';
+        if (result === 'observed') {
+          evidence = 'state';
+          return 'confirmed';
+        }
       } while (Date.now() < deadline);
       if (receipt.planPatch) m.refreshChargePlan();
       setMessage(stopCharge ? '云端已受理，车况暂未确认已停止充电。' :
@@ -419,13 +485,13 @@ function useCommandModel(onClose?: () => void) {
       if (remote.kind === 'preheat') void qc.invalidateQueries({ queryKey: preheatSchedulesKey(m.cloudKey) });
       const known = error instanceof RemoteCommandError || error instanceof CloudSessionExpired || vehicleCredentialsRejected(error);
       if (submitted && !accepted && !known) {
-        setMessage('连接中断，无法确认零跑是否收到操作。请先查询车况。');
+        setMessage(m.backendClient ? '连接中断，操作结果未知。请查询原回执和车况，避免重复操作。' : '连接中断，无法确认零跑是否收到操作。请先查询车况。');
         setStep('unconfirmed');
       } else {
         setMessage(saved && error instanceof OperationPinRejected ? '已保存的操作密码失效，请重新输入。' : known ? error.message : '连接零跑失败，请稍后再试。');
         setStep('failed');
       }
-    }
+    } finally { releaseFeedback?.(); }
   }
   async function authorizeSend(next: Request, controller: AbortController, method: AuthMethod, authMode: OperationMode) {
     const { signal } = controller;
@@ -470,7 +536,7 @@ function useCommandModel(onClose?: () => void) {
         return;
       }
       if (next.stillRequested && !next.stillRequested()) { close(); return; }
-      const blocked = reason(next.kind);
+      const blocked = reason(next.kind, next.remote);
       if (blocked) { setMessage(blocked[0]); setStep('failed'); return; }
       if (method === 'biometrics') deadline = startDeadline();
       setStep('sending');
@@ -479,7 +545,7 @@ function useCommandModel(onClose?: () => void) {
       for (const [index, part] of parts.entries()) {
         if (signal.aborted || !sameVehicle()) return;
         setPartIndex(index);
-        const denied = reason(part.kind);
+        const denied = reason(part.kind, part.remote);
         if (denied) { setMessage(denied[0]); setStep('failed'); return; }
         setStep('sending');
         const result = await sendLive(part, password, method !== 'password', authMode, !!next.shortcut, signal, door ? progress => {
@@ -498,7 +564,7 @@ function useCommandModel(onClose?: () => void) {
   function send(method: AuthMethod = useSaved ? 'saved' : 'password') {
     if (!command || step || operation.current) return;
     if (command.stillRequested && !command.stillRequested()) { close(); return; }
-    const blocked = reason(command.kind);
+    const blocked = reason(command.kind, command.remote);
     if (blocked) { setMessage(blocked[0]); setStep('failed'); return; }
     const simulation = latest.current.simulated;
     if (!simulation && ((!command.remote && !command.settings) || authLoading || method === 'biometrics' && !useBiometrics || method === 'password' && !validOperationPin(pin))) return;
@@ -533,6 +599,8 @@ function useCommandModel(onClose?: () => void) {
     try {
       if (m.client && !m.simulated) {
         const client = await m.controlClient();
+        const receipt = await m.backendClient?.recoverCommands(m.vehicleId, signal).catch(() => undefined);
+        if (signal.aborted) return;
         if (command?.kind === 'prepareSchedule') {
           const plans = await client.getPreparationSchedules(m.vehicleId);
           if (signal.aborted) return;
@@ -553,6 +621,11 @@ function useCommandModel(onClose?: () => void) {
         if (signal.aborted) return;
         m.showControlState(state);
         m.refreshChargePlan();
+        if (receipt) {
+          m.setToast(receipt === 'confirmed' ? '车辆已确认上次操作' : receipt === 'failed' ? '上次操作未能执行' : '操作仍待确认，请核对车况');
+          close();
+          return;
+        }
       } else {
         await m.refresh();
         if (signal.aborted || m.scenario === 'pending' || m.scenario === 'offline') return;
@@ -590,7 +663,8 @@ export function CommandProvider({ children, onClose }: { children: ReactNode; on
         <span className="cmd-symbol cmd-source"><Icon name={c.icon} size={26} /></span><span className="cmd-symbol cmd-check"><Icon name="check" size={32} /></span>
         <span className="cmd-symbol cmd-alert"><Icon name="alert" size={27} /></span><span className="cmd-symbol cmd-error"><Icon name="x" size={30} /></span>
       </div><h2>{c.title}</h2><p className="cmd-status" role="status">{c.settings && step !== 'confirmed' &&
-        <>{'已完成 ' + run.partIndex + '/' + c.settings.length + ' · ' + c.settings[run.partIndex].title}<br /></>}{run.message || status[step]}</p>
+        <>{'已完成 ' + run.partIndex + '/' + c.settings.length + ' · ' + c.settings[run.partIndex].title}<br /></>}{run.message ||
+          (model.backendClient && c.kind === 'lock' && step === 'waiting' ? '云端已受理，等待车辆确认' : status[step])}</p>
       {step === 'unconfirmed' || step === 'failed' ? <div className="confirm-btns"><button className="btn ghost" onClick={close}>关闭</button>
         {step === 'unconfirmed' && <button className="btn accent" onClick={() => void run.check()} disabled={run.checking}>{c.kind === 'preheat' || c.kind === 'prepareSchedule' ? '查询预约' : '查询车况'}</button>}</div> : null}
     </Sheet> :
@@ -598,6 +672,9 @@ export function CommandProvider({ children, onClose }: { children: ReactNode; on
     <Sheet title={verifyTemperature ? '调温前验证身份' : passwordPrompt ? c.title : '确认' + c.title + '？'}
       close={close} showClose={!passwordPrompt} className={passwordPrompt ? 'command-auth-sheet' : 'confirm-sheet'}>
       {c.description && <p className="confirm-desc">{c.description}</p>}
+      {model.backendClient && model.scenario === 'stale' && <p className="confirm-desc">
+        车辆上报有延迟。后端会在发送前自动查询车况，条件不符时不会下发。
+      </p>}
       {!model.simulated && run.useBiometrics && <button type="button" className="link command-password-entry" disabled={run.verifying}
         onClick={run.showPassword}>输入密码</button>}
       {!model.simulated && <>

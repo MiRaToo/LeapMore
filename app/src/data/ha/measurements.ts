@@ -16,7 +16,7 @@ export type Trip = TripSummary & { route: Point[]; speeds: { at: number; value: 
   expiresAt?: number; manuallyEnded?: boolean;
   mileageRemainder?: boolean };
 export type Charge = ChargeSession & { position?: Point; powers: { at: number; value: number }[]; powerTimeline?: MetricSample[]; socSamples?: MetricSample[]; batteryTemperatures?: MetricSample[]; group?: 'archive'; active?: boolean;
-  energyBasis?: 'official' | 'soc'; sampledId?: string; minRecordedBatteryTempC?: number };
+  sampledId?: string; minRecordedBatteryTempC?: number };
 
 const haRangeBases = new Set(['live', 'CLTC:ev', 'WLTC:ev', 'CLTC:total', 'WLTC:total', 't03:expected']);
 function rangeKm(value: unknown) {
@@ -84,6 +84,20 @@ function normalized(field: Field, sample: Sample) {
   if (field === 'inside' && unit === '°f') return (v - 32) * 5 / 9;
   return v;
 }
+// Each pair is a single observation. The first fallback sometimes loses signs,
+// so it must not replace a partially reported negative signed coordinate.
+export function vehicleCoordinates(raw: Record<string, unknown>) {
+  const lat = numberOf(raw['3']), lon = numberOf(raw['2']);
+  const missing = { latitude: null, longitude: null };
+  const pairs = [[lat, lon], [numberOf(raw['3725']), numberOf(raw['3724'])], [numberOf(raw['2190']), numberOf(raw['2191'])]];
+  for (const [index, [latitude, longitude]] of pairs.entries()) {
+    if (latitude === null || longitude === null) continue;
+    if (index === 1 && ((lat ?? 0) < 0 || (lon ?? 0) < 0)) continue;
+    return Math.abs(latitude) <= 90 && Math.abs(longitude) <= 180 ? { latitude, longitude } : missing;
+  }
+  return missing;
+}
+
 export function position(lat: number | null, lon: number | null, at: number, coordinate: Point['coordinate']): Point | null {
   return lat === null || lon === null || !Number.isFinite(lat) || !Number.isFinite(lon) || Math.abs(lat) > 90 || Math.abs(lon) > 180 || (!lat && !lon) ? null : { at, lat, lon, coordinate };
 }
@@ -395,6 +409,7 @@ function tripFrom(segment: Segment, id: string, source: 'ha' | 'phone' | 'live',
   const socSamples = trace.filter(frame => frame.changed.includes('soc')).map(frame => ({ at: frame.at, value: socPercent(frame.data.soc) }));
   return {
     id, startedAt: start, endedAt: end, source, distanceKm, durationMin, energyKwh,
+    ...(source === 'live' && { energyBasis: 'soc' as const }),
     efficiency: distanceKm && (source !== 'live' || distanceKm >= 0.5) && energyKwh !== null ? 100 * energyKwh / distanceKm : null,
     avgSpeedKmh: usableTime ? avg : null, ...(segment.reconstructed && { reconstructed: true }),
     ...(source === 'live' && { startOdometerKm: numberOf(first.odometer), endOdometerKm: numberOf(last.odometer), lastSampleAt: frames.at(-1)?.at }),
@@ -451,26 +466,40 @@ export function deriveArchive(archive: Archive) {
   for (const raw of observations) {
     const s = raw.signals_raw;
     const at = raw.received_at_ms;
-    const v = numberOf(s['1177'] ?? s['chargeVoltage'] ?? s['legacy_voltage']);
-    const a = numberOf(s['1178'] ?? s['chargeCurrent'] ?? s['legacy_current']);
+    const v = numberOf(s['1177'] ?? s.batteryVoltage ?? s.chargeVoltage ?? s.legacy_voltage);
+    const a = numberOf(s['1178'] ?? s.batteryCurrent ?? s.chargeCurrent ?? s.legacy_current);
     const charging = s.charge_status ?? s.legacy_charge_state;
-    const plug = stateOf(s['47'] ?? s.charge_plug ?? s['1149'] ?? s.charge_connection);
+    const status = numberOf(s['1149'] ?? s.chargeState ?? s.charge_connection);
+    const ac = stateOf(s['47'] ?? s.acInputSlowCharge ?? s.plugStatus ?? s.charge_plug);
+    const dc = stateOf(s['1197'] ?? s.dcInputFastCharge);
+    const plug = ac || dc || [1, 2, 3, 4, 6].includes(status ?? -1) ? true : ac ?? dc ?? stateOf(status);
     const speed = numberOf(s['1319'] ?? s.speed ?? s.legacy_speed_kmh);
     const type = s.legacy_charge_type ?? s.charge_type;
+    const parked = (speed ?? 0) < 1 && ![1,3].includes(numberOf(s['1010'] ?? s.gearStatus) ?? -1);
+    const fromMeter = v !== null && v > 0 && a !== null && (a >= 0 || plug && parked) ? Math.abs(v * a) / 1000 : null;
+    const power = fromMeter !== null && fromMeter <= 400 ? fromMeter : numberOf(s.legacy_power_kw);
+    const coords = raw.layout === 'legacy_points'
+      ? vehicleCoordinates({ '3': s.legacy_latitude_wgs84, '2': s.legacy_longitude_wgs84 })
+      : raw.layout === 'named_data' || raw.layout === 'named_signal'
+        ? vehicleCoordinates({ '3': s.latitude, '2': s.longitude }) : vehicleCoordinates(s);
     const data: Reading = {
       speed,
       odometer: numberOf(s['1318'] ?? s.totalMileage ?? s.odometer ?? s.legacy_odometer_km),
-      soc: numberOf(s['100003'] ?? s['1204'] ?? s.soc ?? s.legacy_soc_percent),
+      soc: numberOf(s['100003'] ?? s.socPrecise ?? s['1204'] ?? s.soc ?? s.legacy_soc_percent),
       charge: typeof charging === 'string' && chargeOf(charging) !== 'unknown' ? charging :
-        plug === false ? 'unplugged' : plug && v !== null && a !== null && v > 0 && a > 0 && (speed ?? 0) < 1 ? 'charging' : null,
+        plug === false ? 'unplugged' : parked && status === 2 ? 'done' :
+          parked && (status === 1 || plug && status === null && (power ?? 0) > 0) ? 'charging' : null,
       plug: plug === true ? 'on' : plug === false ? 'off' : null,
-      power: v !== null && a !== null && a >= 0 ? v * a / 1000 : numberOf(s.legacy_power_kw),
-      chargeType: typeof type === 'string' ? type : stateOf(s['1197']) === true ? 'dc' : null,
-      position: position(numberOf(s['3'] ?? s.latitude ?? s.legacy_latitude_wgs84),
-        numberOf(s['2'] ?? s.longitude ?? s.legacy_longitude_wgs84), at, raw.coordinate_system),
+      power,
+      chargeType: typeof type === 'string' ? type : dc === true ? 'dc' : ac === true ? 'ac' : null,
+      position: position(coords.latitude, coords.longitude, at, raw.coordinate_system),
     };
     const changed: Field[] = ['tracker', 'speed', 'power'];
-    if ('1182' in s) { data.batteryMinTemp = numberOf(s['1182']); changed.push('batteryMinTemp'); }
+    if (data.soc !== null) changed.push('soc');
+    if ('1182' in s || 'minSingleTemp' in s || 'minBatteryTemp' in s) {
+      data.batteryMinTemp = numberOf(s['1182'] ?? s.minSingleTemp ?? s.minBatteryTemp);
+      changed.push('batteryMinTemp');
+    }
     frames.set(raw.observation_id, { at, data, changed });
   }
   const fallback = deriveHistory([...frames.values()]);

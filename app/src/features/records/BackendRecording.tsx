@@ -1,0 +1,35 @@
+import type { BackendRecording } from '../../data/types';
+import { stamp } from '../../ui/components';
+
+const problems = {
+  upstream_auth: '请在后端重新登录零跑账号',
+  rate_limited: '后端正在等待限流解除',
+  archive_unavailable: '请检查后端档案和存储空间',
+  unavailable: '请检查后端连接和采集设置',
+};
+
+export function recordingLabel(report: BackendRecording) {
+  if (report.enabled === false) return '未开启';
+  if (report.problem || report.archiveReady === false) return '需检查';
+  if (report.collecting === true) return '采集中';
+  if (report.collecting === false) return '等待采集';
+  return report.enabled ? '已开启，状态待确认' : '状态未知';
+}
+
+type RecordingProps = { check?: { report: BackendRecording; checkedAt: number }; compact?: boolean };
+
+// Use a dated snapshot, never infer a running recorder from the timestamp of a manual refresh.
+export function RecordingStatus({ check, compact }: RecordingProps) {
+  if (!check) return null;
+  const { report, checkedAt } = check;
+  const problem = report.problem ?? (report.archiveReady === false ? 'archive_unavailable' : null);
+  const disabled = report.enabled === false;
+  return <div className="backend-recording" data-attention={!!problem || disabled}>
+    <p><strong>后端记录 · {recordingLabel(report)}</strong><span>{stamp(checkedAt)} 检查</span></p>
+    {problem && <p>{problems[problem]}。</p>}
+    {disabled && <p>仍可同步已有记录。要持续记录，请在后端为本车开启采集。</p>}
+    {(!compact || report.lastSampleAt && !disabled) &&
+      <p>最近有效采样 {report.lastSampleAt ? stamp(report.lastSampleAt) : '暂无'}
+        {report.gapCount != null && report.gapCount > 0 && <> · 检测到 {report.gapCount} 次中断</>}</p>}
+  </div>;
+}

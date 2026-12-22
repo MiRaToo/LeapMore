@@ -3,6 +3,13 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import { focusManager } from '@tanstack/react-query';
 import { hasBackgroundRecorder, recorder, type NativeReport, type RecorderBinding } from '../platform/recorder';
 
+function backendPause(reason: string) {
+  if (reason === 'studio_auth') return '请在连接设置中更新魔搭令牌，再继续记录。';
+  return reason === 'ha_auth' ? '请重新授权 Home Assistant，然后继续记录。' :
+    reason === 'upstream_auth' ? '请在后端重新登录零跑账号，然后继续记录。' :
+      reason === 'unauthorized' ? '本机授权已失效，请在后端检查设备授权。' : '';
+}
+
 export function useBackgroundVehicleRecorder(scope: string, selection: { scope: string } | null, chosePhoneRecording: boolean,
   binding: RecorderBinding | null, ready: boolean, onSample: (report: NativeReport) => void, onStop: (reason: string) => void) {
   const [activeScope, setActiveScope] = useState('');
@@ -35,7 +42,7 @@ export function useBackgroundVehicleRecorder(scope: string, selection: { scope: 
       setActiveScope(event.running ? scope : '');
       setNotice(event.running ? '' : event.reason === 'timeout' ? '已达到系统后台运行时限，返回前台后继续。' :
         event.reason === 'auth' ? '登录已失效，请重新登录后继续记录。' :
-        event.reason === 'revoked' ? '当前车辆已失去行程授权。' : '后台车况轮询已停止。');
+        event.reason === 'revoked' ? '当前车辆已失去行程授权。' : backendPause(event.reason) || '后台车况轮询已停止。');
     });
     return () => { sub(); for (const listener of [sample,status]) void listener.then(l => l.remove()).catch(() => {}); };
   }, [supported]);
@@ -87,14 +94,17 @@ export function useBackgroundVehicleRecorder(scope: string, selection: { scope: 
       setActiveScope(state.running ? scope : '');
       handled.current = selection;
       const userExit = !last?.stoppedAt && last?.processExitReason === 10;
+      const authorization = backendPause(state.paused || last?.reason || '');
       // Older versions persisted a pause on an ordinary swipe from Recents.
-      const paused = (!!state.paused && state.paused !== 'task-removed') ||
+      const paused = !!authorization || (!!state.paused && state.paused !== 'task-removed') ||
         ['user','notification','revoked','auth','binding'].includes(last?.reason ?? '') || userExit;
       if (state.running) {
         const { report } = await recorder.read({ scope: recordingScope(scope), queue: binding.queue, refresh: false });
         if (report && version === rev.current) current.current.onSample(report);
       } else if (selected || (chosePhoneRecording || last) && !paused) {
         await recorder.start({ scope: recordingScope(scope), binding });
+      } else if (authorization) {
+        setNotice(authorization);
       } else if (userExit) {
         setNotice('系统记录到用户操作导致应用退出，可手动继续记录。');
       }

@@ -1,4 +1,5 @@
 import { browser,wait } from './cdp.mjs';
+import { phoneSwitch, sourceIs } from './record-sources.mjs';
 import assert from 'node:assert/strict';
 import {writeFile} from 'node:fs/promises';
 import { join } from 'node:path';
@@ -66,7 +67,7 @@ try{
    [button.textContent, button.getAttribute('aria-label'), !!button.querySelector('svg'), button.offsetHeight >= 44])`),
  ['车辆', '记录', '统计', '我的'].map(label => [label, label, true, true]));
  assert.deepEqual(await b.run(`Array.from(document.querySelectorAll('.home-entries.card > .entry'), entry => entry.textContent)`),
- ['充电', '胎压', '控制']);
+ ['充电', '230 kPa', '控制']);
  assert.deepEqual(await b.run(`Array.from(document.querySelectorAll('.home-entries > .entry'), entry => {
    const i = getComputedStyle(entry, '::before');
    return [entry.offsetHeight >= 44, i.content !== 'none' && i.width === '1px' && parseFloat(i.height) < entry.offsetHeight];
@@ -78,7 +79,8 @@ try{
  await page('/records-source');
  assert.doesNotMatch(await b.run('document.querySelector(".records-source").innerText'), /充电费用/);
  const [lightSurface] = await cardSurfaces('.sec');
- await b.click('.source-opt:first-of-type');
+ assert.ok(await b.run(sourceIs(false, false)));
+ await b.click(phoneSwitch);
  for(const path of ['/home','/control','/climate','/charging','/location','/appearance','/energy','/records','/trips/demo-trip-0','/charges/demo-charge-0','/records-source','/background-guide','/ha','/ha-mapping','/mine','/mine/appearance','/vehicle-manage','/operation-pin','/amap','/vehicle-access','/states','/widgets','/driving-lock','/subaccount']) {
    await page(path);
    if (surfaceRoutes[path]) await sameSurfaces(lightSurface, surfaceRoutes[path]);
