@@ -1360,6 +1360,7 @@ sessionTests: try {
       await setOperationAuth(${JSON.stringify(scope)}, 'verify');
       location.hash = '/mine';
     })()`);
+    await text(tab, /桌面卡片与快捷方式/);
     await click(tab, '桌面卡片与快捷方式');
     await text(tab, /桌面卡片与快捷方式/);
     const toggle = '[role="switch"][aria-label="小组件免密码控车"]';
@@ -1431,6 +1432,7 @@ sessionTests: try {
   }
   if (recoveryOnly) {
     await tab.run('location.hash="/mine"');
+    await text(tab, /故障诊断与导出/);
     await click(tab, '故障诊断与导出');
     await text(tab, /3D 车模诊断/);
     await tab.click('a[href="#/states/identity"]');
