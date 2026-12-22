@@ -13,6 +13,8 @@ import { verifyHistory, checkBackendSession, capture, input, pressButton, shows,
   disconnectRecords } from './backend-integration.mjs';
 
 const packaged = process.argv.includes('--packaged');
+const harmony = process.argv.includes('--bridge=openharmony');
+if (harmony) assert.ok(packaged);
 const studioDirect = process.argv.includes('--studio-direct');
 if (studioDirect) {
   assert.ok(/^http:\/\/127\.0\.0\.1:\d+$/.test(process.env.LEAPMORE_CDP_ORIGIN ?? ''), 'Use a private loopback CDP profile');
@@ -233,7 +235,9 @@ async function run() {
     const params = JSON.parse(request.postData);
     controls.push({ kind: params.command?.kind || 'status', id: params.request_id });
   });
+  if (harmony) await (await import('./backend-native-lan.mjs')).installHarmonyServer(phone, base);
   await phone.navigate(origin + '/#/login');
+  if (harmony) assert.equal(await phone.run('window.CapacitorCustomPlatform?.name'), 'openharmony');
   await press('连接个人后端');
   await fillPairing(code);
   await press('验证并查看车辆');
@@ -339,6 +343,11 @@ async function run() {
   await shows(phone, '本机授权已失效');
   assert.equal(await phone.run('document.body.innerText.includes("原因待确认")'), false);
   if (packaged) {
+    if (harmony) {
+      const bridge = await phone.run('window.testLANBridge()');
+      assert.ok(bridge.messages > 0);
+      assert.deepEqual([bridge.saves, bridge.files, bridge.rejected], [1, 0, 0]);
+    }
     assert.deepEqual(phone.errors, []);
     assert.deepEqual(admin.errors, []);
     assert.equal(controls.filter(row => row.kind !== 'status').length, expectedSubmits);

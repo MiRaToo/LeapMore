@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import { fixtureAddress } from './backend-lan-fixture.mjs';
 
-function install({ platform, url, recovery, checkKey }) {
+function install({ platform, url, recovery, checkKey, standalone }) {
   const local = 'http://' + new URL(url).hostname;
   let attempts = 0, probes = 0;
   if (recovery) {
@@ -39,7 +39,7 @@ function install({ platform, url, recovery, checkKey }) {
   }
   const plugins = {
     LeapVault:['get','set','remove'], App:['getInfo','getLaunchUrl','addListener','removeListener'],
-    Browser:['addListener','removeListener','close'], LeapSettings:['setEdgeBackEnabled', 'saveTripFile'],
+    Browser:['addListener','removeListener','close'], LeapSettings:['setEdgeBackEnabled', 'saveTripFile', 'saveText'],
     Filesystem:['writeFile','appendFile','deleteFile'],
     ...(harmony ? {LeapNet:['request']} : {LeapLan:['post','probe'], CapacitorHttp:['request']}),
   };
@@ -111,6 +111,15 @@ function install({ platform, url, recovery, checkKey }) {
           releases.add(options.url);
           return {status:200, data:harmony ? '[]' : []};
         }
+        if (standalone) {
+          const target = new URL(options.url);
+          require(harmony && plugin === 'LeapNet' && target.origin === url && target.hostname === '127.0.0.1' &&
+            target.pathname.startsWith('/api/v1/') && options.method === 'POST' && options.noRedirect === true);
+          messages++;
+          const response = await fetch(target, { method:'POST', headers:options.headers,
+            body:options.body, redirect:'error', credentials:'omit', cache:'no-store' });
+          return {status:response.status, data:await response.text()};
+        }
         require(plugin === 'LeapNet' && options.url === url + '/api/leapmotor/lan/v1' &&
           options.method === 'POST' && options.noRedirect === true);
       }
@@ -141,6 +150,12 @@ function install({ platform, url, recovery, checkKey }) {
       return {};
     },
   };
+}
+
+export async function installHarmonyServer(phone, url) {
+  assert.match(url, /^http:\/\/127\.0\.0\.1:\d+$/);
+  const options = { url, platform: 'openharmony', standalone: true };
+  await phone.send('Page.addScriptToEvaluateOnNewDocument', { source:'(' + install.toString() + ')(' + JSON.stringify(options) + ')' });
 }
 
 export async function installNativeLAN(phone, platform, recovery = false, checkKey = false) {
