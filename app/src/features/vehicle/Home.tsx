@@ -1,5 +1,5 @@
 import { memo, useEffect, useState } from 'react';
-import type { RefObject } from 'react';
+import type { ReactNode, RefObject } from 'react';
 import { Capacitor } from '@capacitor/core';
 import { Link, useLocation, useSearchParams } from 'react-router-dom';
 import { useModelContext, useVehicleRefreshing } from '../context';
@@ -80,7 +80,9 @@ function BackendTimes({ reportedAt, receivedAt }: { reportedAt?: number; receive
   </dl>;
 }
 
-export function Home({ active, modelSlot, basicState }: { active: boolean; modelSlot: RefObject<HTMLDivElement>; basicState: boolean }) {
+export function Home({ active, modelSlot, basicState, modelToggle }: {
+  active: boolean; modelSlot: RefObject<HTMLDivElement>; basicState: boolean; modelToggle?: ReactNode;
+}) {
   const model = useModelContext();
   const c = useVehicleControls();
   const chargePlan = useChargingConfig(active);
@@ -127,6 +129,7 @@ export function Home({ active, modelSlot, basicState }: { active: boolean; model
           <span>{model.stateRecovering ? recoveryLabel : updateLabel}</span>
         </div></div>
         <div className="hero-tools">
+          {modelToggle}
           <RefreshVehicle />
         </div>
       </header>

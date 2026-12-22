@@ -4,6 +4,7 @@ import { asset, hasLocalCarAssets } from '../../ui/components';
 import { Icon } from '../../ui/Icon';
 import { useModelContext } from '../context';
 import { demoPaintPreview } from '../appearance/demoPaints';
+import { isReviewC10 } from '../appearance/c10Review';
 
 export function VehicleChoices({ selected, choose, manage, disableSelected }: {
   selected?: string; choose: (id: string) => void; manage?: boolean; disableSelected?: boolean;
@@ -17,7 +18,8 @@ export function VehicleChoices({ selected, choose, manage, disableSelected }: {
     return <button type="button" key={car.id} className={'vcard' + (current ? ' selected' : '')}
       aria-pressed={current} aria-description={manage ? [car.model, car.year, car.vin?.slice(-4), role].filter(Boolean).join(' · ') : undefined} disabled={disableSelected && current} onClick={() => choose(car.id)}>
       {model.simulated && car.model === 'C10' ? <img className="vehicle-landscape" src={demoPaintPreview(car.id === model.vehicleId ? model.paint : undefined)} alt="" /> :
-        hasLocalCarAssets && ['C10','B10'].includes(car.model) ? <img src={asset(car.model === 'B10' ? 'b10.png' : 'c10.png')} alt="" /> :
+        hasLocalCarAssets && (['C10','B10'].includes(car.model) || !model.expired && model.mode === 'backend' &&
+          isReviewC10(__LEAPMORE_C10_REVIEW__, model.backendInfo, car)) ? <img src={asset(car.model === 'B10' ? 'b10.png' : 'c10.png')} alt="" /> :
         <span className="vcard-icon"><Icon name="car" size={30} /></span>}
       <span className="info"><span className="name">{label}</span>
         {!manage && <><span className="meta">{car.model} {car.year || ''}{car.vin && ' · ••••' + car.vin.slice(-4)}</span>

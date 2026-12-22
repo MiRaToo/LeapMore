@@ -18,6 +18,8 @@ export default defineConfig(({ mode }) => {
       __LEAPMORE_COMMIT__: JSON.stringify(commit),
       __LEAPMORE_LOCAL_ASSETS__: JSON.stringify(env.LEAPMORE_LOCAL_CAR_ASSETS === '1'),
       __LEAPMORE_LOCAL_3D__: JSON.stringify(env.LEAPMORE_LOCAL_3D_DEMO === '1'),
+      __LEAPMORE_C10_REVIEW__: JSON.stringify(env.LEAPMORE_LOCAL_3D_DEMO === '1' && env.LEAPMORE_LOCAL_CAR_ASSETS === '1'
+        ? env.LEAPMORE_C10_REVIEW_ORIGIN ?? '' : ''),
     },
     plugins: [react(), {
       name: 'leapmore-public-assets',

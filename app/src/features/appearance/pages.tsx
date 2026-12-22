@@ -70,7 +70,7 @@ export function AppearancePage({ active, show, setShow, visual, setPaused, model
       visual.picture?.[0] === 'vin' ? 'VIN 原车图' : visual.picture?.[0] === 'market' ?
       [market?.model, market?.trim, market?.color].filter(Boolean).join(' · ') : visual.demoC10 && mode === '3d' ?
       shownPaint.name === '自定义' ? '静态示意 · 已匹配相近车漆' : '静态预览 · ' + shownPaint.name :
-      visual.picture?.[0] === 'local' ? '本地示例 · 原车外观' : '2D 车辆外观',
+      visual.picture?.[0] === 'local' ? visual.reviewC10 ? 'C10 · 本地静态图' : '本地示例 · 原车外观' : '2D 车辆外观',
   }[modelStatus];
   return <div className="stage3d appearance-layout" data-settings-open={!!show} data-wrap-editor={show === 'wrap' || undefined}
     data-static-settings={show === 'settings' && mode === '2d' || undefined}>
@@ -111,7 +111,8 @@ export function AppearancePage({ active, show, setShow, visual, setPaused, model
       {mode === '2d' && <div className="c3d-sec appearance-choice" data-has-photo={!!files.selection.photo || undefined}><div className="c3d-sec-h">2D 图片来源</div>
         <Seg options={files.selection.photo ? [['auto', '自动获取'], ['market', '商城选图'], ['imported', '本机图片']] : [['auto', '自动获取'], ['market', '商城选图']]}
           current={visual.source} choose={visual.setSource} label="2D 图片来源" />
-        {visual.source === 'auto' && <p className="market-note">{m.simulated ? '按当前演示车辆匹配本地原车图。' : '按当前车辆 VIN 读取官方原车图。'}</p>}</div>}
+        {visual.source === 'auto' && <p className="market-note">{visual.reviewC10 ? '使用本机 C10 日间和夜间车图，跟随应用主题。' :
+          m.simulated ? '按当前演示车辆匹配本地原车图。' : '按当前车辆 VIN 读取官方原车图。'}</p>}</div>}
       {picking && <MarketPicker key={[m.profileScope, m.vehicleId, m.vehicle?.vin].join('/')} selection={market} select={visual.setMarket} car={family}
         year={knownYear || metadata.data?.year} energy={m.current.powertrain === 'reev' ? '增程' : '纯电'} />}
       <AppearanceFiles key={files.key + mode} visual={visual} activate={() => setPaused(false)} />

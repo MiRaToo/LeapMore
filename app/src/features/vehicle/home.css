@@ -58,6 +58,13 @@ html[data-theme="dark"] .home {
 }
 .hero-refresh[aria-busy=true] svg { animation: spin .72s linear infinite; }
 .hero-refresh:active { background: #7289a61c; }
+.hero-tools:has(.prototype-toggle) { display: flex; flex: none; align-items: center; }
+.prototype-toggle {
+  width: var(--tap-size); height: var(--tap-size); border: 0; background: none; padding: 0;
+  color: var(--icon-outline); font: 600 13px/1 var(--numeric); display: grid; place-items: center;
+}
+.prototype-toggle span { border: 1.5px solid currentColor; border-radius: 7px; padding: 4px 5px; }
+.prototype-toggle:active { opacity: .65; }
 .hero-metrics { align-items: end; margin: 13px 6px 0 0; pointer-events: none; }
 .hero-metrics > * { pointer-events: auto; }
 .energy-val { font: 500 50px/53px var(--numeric); font-variant-numeric: tabular-nums; letter-spacing: -1.7px; margin-left: -2px; }
@@ -123,6 +130,12 @@ html[data-platform=android] .home-model[data-model-status=full]::before {
   -webkit-mask-image: linear-gradient(transparent, black 40% 80%, transparent 100%);
   mask-image: linear-gradient(transparent, black 40% 80%, transparent 100%);
 }
+/* The prototype's day/night frames include more sky than the square paint previews. */
+.home-model img.static3d[data-prototype] { width: 142%; left: -21%; object-fit: cover; object-position: 50% 23%; }
+.vehicle-scene .c3d-stage img.static3d[data-prototype] {
+  width: 142%; margin-left: -21%; object-fit: cover; object-position: 50% 44%; padding: 0;
+}
+[data-night-sky] .vehicle-scene img.static3d[data-prototype] { filter: none; }
 [data-night-sky] img[data-landscape] { filter: brightness(.63) saturate(.85); }
 [data-night-sky] .home-model img[data-landscape] {
   -webkit-mask-image: linear-gradient(transparent 28%, black 52% 81%, transparent);

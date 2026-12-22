@@ -9,6 +9,7 @@ import { useSetting } from '../../data/preferences';
 import { failureFacts } from '../../data/serviceFailure';
 import { CarModelNotProvided, CarPictureOnly } from '../../data/cloud/LiveClient';
 import { demoPaintPreview } from './demoPaints';
+import { c10Pose, isReviewC10 } from './c10Review';
 import { cloud3DQueryKey, dropCloud3D } from '../../data/cloud/modelCache';
 import { startModelTrace } from '../../data/modelDiagnostics';
 import { asset, hasLocalCarAssets } from '../../ui/components';
@@ -129,6 +130,13 @@ export function useVehicleVisual(paused = false, visible = true, diagnostic = fa
   const mediaDenied = m.mode === 'backend' && m.vehicle?.backendAccess?.media === false;
   const backendPreview = m.mode === 'backend' && !!m.cloudKey && !m.expired && !diagnostic &&
     canUseBackendPreview(m.vehicle, m.vehicleId);
+  const reviewC10 = backendPreview && isReviewC10(__LEAPMORE_C10_REVIEW__, m.backendInfo, m.vehicle);
+  const { trunkOpen, windowPercent, speedKmh, driving } = m.current;
+  const [lf, rf, lr, rr] = windowPercent ?? [];
+  const moving = driving === true && m.scenario === 'normal';
+  const pose = useMemo(() => reviewC10 && !usesModel && mode === '3d'
+    ? c10Pose(trunkOpen, [lf, rf, lr, rr], speedKmh, moving) : undefined,
+  [reviewC10, usesModel, mode, trunkOpen, lf, rf, lr, rr, speedKmh, moving]);
   useEffect(() => {
     if (!mediaDenied || !m.cloudKey) return;
     for (const part of ['3d', 'picture-manifest', 'car-picture-urls']) {
@@ -136,7 +144,8 @@ export function useVehicleVisual(paused = false, visible = true, diagnostic = fa
     }
   }, [mediaDenied, m.cloudKey, qc]);
   const read3D = !usesModel && !files.pending && !mediaDenied && visible && mode === '3d' && !!m.client && !!m.vehicleId && !paused && !m.expired;
-  const cloud = useQuery({ queryKey, enabled: read3D,
+  // A diagnostic read can cache "no model" for the simulator. Keep that result separate.
+  const cloud = useQuery({ queryKey: reviewC10 ? ['local', 'prototype-c10', m.cloudKey] : queryKey, enabled: read3D && !reviewC10,
     queryFn: async ({ signal }) => {
       const trace = startModelTrace(m.cloudKey);
       try {
@@ -175,7 +184,7 @@ export function useVehicleVisual(paused = false, visible = true, diagnostic = fa
   const fallback = backendPreview && read3D && !retryingModel && !cloud.isFetching && !autoPicture && !noModel
     ? fallbackSource(cloud.error, phase, preferredSource, market?.image, failed) : undefined;
   const source = fallback ?? requestedSource;
-  const readOfficial = !usesPhoto && !files.pending && !mediaDenied && visible && (mode === '2d' || autoPicture || !!fallback) && source === 'auto' && !!m.client && !!m.vehicle?.vin && !m.expired;
+  const readOfficial = !reviewC10 && !usesPhoto && !files.pending && !mediaDenied && visible && (mode === '2d' || autoPicture || !!fallback) && source === 'auto' && !!m.client && !!m.vehicle?.vin && !m.expired;
   const manifest = useQuery({ queryKey: manifestKey, enabled: readOfficial,
     queryFn: ctx => m.backendClient ? m.backendClient.getPictureManifest(m.vehicleId, ctx.signal) : m.client!.getPictureManifest(m.vehicleId),
     retry: false, staleTime: 600_000 });
@@ -187,7 +196,7 @@ export function useVehicleVisual(paused = false, visible = true, diagnostic = fa
   const photo = useQuery({ queryKey: photoKey, enabled: readOfficial && useLegacy,
     queryFn: ctx => m.backendClient ? m.backendClient.getCarPictures(m.vehicleId, ctx.signal) : m.client!.getCarPictures(m.vehicleId),
     retry: false, staleTime: 600_000 });
-  const localViewer = __LEAPMORE_LOCAL_3D__ && m.simulated && modelName === 'C10'
+  const localViewer = __LEAPMORE_LOCAL_3D__ && (reviewC10 || m.simulated && modelName === 'C10')
     ? import.meta.env.BASE_URL + 'car3d-demo/view.html?' + new URLSearchParams({
       car: 'C10', year: '2026', trim: '605激光雷达版', color: '2', seat: '5', radius: '19', offset: '.44',
     }) : '';
@@ -202,13 +211,15 @@ export function useVehicleVisual(paused = false, visible = true, diagnostic = fa
   }
   const family = marketFamily(m.vehicle?.carType, modelName);
   const demoC10 = m.simulated && family === 'C10';
-  const sample = demoC10 ? demoPaintPreview(mode === '3d' ? paint : undefined) :
+  const night = mode === '2d' ? m.colorScheme === 'dark' : scene === 'night' || scene === 'aurora';
+  const sample = reviewC10 ? asset(night ? 'hero-night.png' : 'hero-day.png') :
+    demoC10 ? demoPaintPreview(mode === '3d' ? paint : undefined) :
     m.simulated && family === 'B10' && hasLocalCarAssets ? asset('b10.png') : undefined;
   // Selecting the catalog opens a picker. Keep any cached original or demo
   // image until a paint is actually selected, without starting a VIN request.
   const legacyUrls = useLegacy && (!fallback || mayReadPicture(photo.error)) ? photo.data ?? [] : [];
   const picture = usesPhoto ? files.photo && !failed.includes(files.photo) ? ['imported', files.photo] as const : undefined :
-    usesModel ? undefined : vehiclePicture(source === 'market' && !market?.image ? 'auto' : source, [...urls, ...legacyUrls], market?.image, sample, failed);
+    usesModel ? undefined : vehiclePicture(source === 'market' && !market?.image ? 'auto' : source, reviewC10 ? [] : [...urls, ...legacyUrls], market?.image, sample, failed);
   const fetchingPhoto = readOfficial && (manifest.isFetching || useLegacy && photo.isFetching);
   const pictureNote = usesPhoto ? files.failed || files.photo ? '本机图片读取失败，请重新导入' : '正在读取本机图片' :
     source === 'market' ? market?.image ? '商城图片加载失败' : '请选择商城车型和车漆' :
@@ -223,6 +234,7 @@ export function useVehicleVisual(paused = false, visible = true, diagnostic = fa
     }
   };
   const retryModel = () => {
+    if (reviewC10) { setPhase('loading'); return; }
     if (fallback && !picture) {
       setFailure({ key: failureKey, urls: [] });
       // Retry a missing/broken picture only if this model attempt also fails.
@@ -245,7 +257,8 @@ export function useVehicleVisual(paused = false, visible = true, diagnostic = fa
     cacheId, mediaDenied, noModel, retryingModel, backendPreview, phase, setPhase, fallback, canRetryModel: read3D && !diagnostic,
     retryModel,
     modelRetryFailed: matchingRetry && modelRetry.isError,
-    paintOverride: m.hasCustomPaint || m.simulated ? m.paint.hex : '',
+    reviewC10, pose,
+    paintOverride: m.hasCustomPaint || m.simulated || reviewC10 ? m.paint.hex : '',
     viewer: !usesModel && !files.pending && !mediaDenied && mode === '3d' && !paused ? cloud.data?.url ?? localViewer : '' };
 }
 
@@ -361,6 +374,7 @@ export function VehicleModel({ visual, home = false, editingWrap = false, onStat
   const trace = cloudAsset?.trace;
   const isolated = !!cloudAsset?.webId;
   const image = visual.picture?.[1];
+  const prototypePhoto = visual.reviewC10 && visual.picture?.[0] === 'local';
   const { files } = visual;
   const loaded = useCallback(() => setPhase('full'), [setPhase]);
   const failed = useCallback(() => setPhase('unavailable'), [setPhase]);
@@ -386,6 +400,8 @@ export function VehicleModel({ visual, home = false, editingWrap = false, onStat
   latestAppearance.current = appearance;
   const latestVisibility = useRef(visible);
   latestVisibility.current = visible;
+  const latestPose = useRef(visual.pose);
+  latestPose.current = visual.pose;
   const surface = home ? 'home' : editingWrap ? 'wrap' : 'appearance';
   const latestSurface = useRef(surface);
   latestSurface.current = surface;
@@ -397,6 +413,7 @@ export function VehicleModel({ visual, home = false, editingWrap = false, onStat
       const floor = getComputedStyle(document.documentElement).getPropertyValue('--night-floor').trim();
       target.postMessage({ t: 'surface', view: latestSurface.current }, origin);
       target.postMessage({ ...latestAppearance.current, floor }, origin);
+      if (!isolated && latestPose.current) target.postMessage(latestPose.current, origin);
     }
     target?.postMessage({ t: 'visibility', visible: latestVisibility.current }, origin);
   }, [isolated]);
@@ -451,6 +468,10 @@ export function VehicleModel({ visual, home = false, editingWrap = false, onStat
   useEffect(() => {
     if (viewer) sendPresentation();
   }, [viewer, appearance, visible, surface, sendPresentation]);
+  useEffect(() => {
+    if (viewer && visible && !isolated && phase === 'full' && visual.pose)
+      frame.current?.contentWindow?.postMessage(visual.pose, location.origin);
+  }, [viewer, visible, isolated, phase, visual.pose]);
   let nativeUrl = viewer;
   if (!isolated && viewer) {
     const url = new URL(viewer, location.href);
@@ -480,8 +501,8 @@ export function VehicleModel({ visual, home = false, editingWrap = false, onStat
             if (frame.current?.contentWindow === target) { trace?.('transferError'); setPhase('unavailable'); }
           });
         }} />}
-    {status === 'loading' && (home && visual.demoC10 && image ?
-      <img className="static3d contain" data-landscape src={image} alt="车辆外观，正在加载 3D 车模" /> :
+    {status === 'loading' && (home && (visual.demoC10 || prototypePhoto) && image ?
+      <img className="static3d contain" data-landscape data-prototype={prototypePhoto || undefined} src={image} alt="车辆外观，正在加载 3D 车模" /> :
       <div className="c3d-loader" role="status" aria-label="加载 3D 车模" />)}
     {(status === 'missing' || status === 'unavailable') && <div className="car-image-missing">
       <Icon name="car" size={48} />
@@ -492,7 +513,7 @@ export function VehicleModel({ visual, home = false, editingWrap = false, onStat
     </div>}
     {viewer && visible && status === 'full' && <OrbitSurface key={String(home)} home={home} send={sendOrbit} />}
     {status === '2d' && <>
-      {image ? <img className="static3d contain" data-landscape={visual.demoC10 || undefined} src={image} alt="车辆外观" referrerPolicy="no-referrer" onError={() => visual.failPicture(image)} /> :
+      {image ? <img className="static3d contain" data-landscape={visual.demoC10 || prototypePhoto || undefined} data-prototype={prototypePhoto || undefined} src={image} alt="车辆外观" referrerPolicy="no-referrer" onError={() => visual.failPicture(image)} /> :
         <div className="car-image-missing"><Icon name="car" size={72} />{!home && <><span role="status">{visual.pictureNote}</span>
           {visual.canRetryPicture && <button className="link" onClick={visual.retryPicture}>重新加载外观图</button>}</>}</div>}
       {visual.fallback ? <div className="model-fallback">
