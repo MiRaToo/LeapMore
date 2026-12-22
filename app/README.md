@@ -21,6 +21,23 @@ pnpm dev --port 5175
 
 浏览器访问 `http://127.0.0.1:5175`，可用演示账号查看车况和记录。执行 `pnpm build` 可生成 Web 构建产物。安装版 App 才能使用设备安全存储、生物识别、桌面卡片等原生功能。
 
+## 本地审查和版本核对
+
+在有完整 Git 历史和标签的干净工作树内，使用 Node.js 24 与锁定依赖运行 `npm run build:identity`。输出包括版本、构建号、提交、原生代码目录树、协议源码摘要和本次 Web 产物的 SHA-256。构建号需高于历史发布版本。若已有同名版本标签，只有该标签指向的提交可以使用此版本。脚本只读取标签。
+
+构建完成后执行 `npm run test:browser:ci`。默认启动临时 `google-chrome`，可将 `CHROME_BIN` 指向本机 Chromium 兼容浏览器。脚本只使用回环端口、临时浏览器配置和模拟数据，检查真实 IndexedDB 中断、轨迹导出取消、底图失败和按需加载恢复。
+
+如本机还有已安装依赖的配套后端，可从 `app/` 运行三端离线回放。按本机路径设置这两个环境变量。用例与各宿主差异见[回放说明](tests/recording-parity.md)。
+
+```sh
+export LEAPMORE_SERVICE_ROOT=../../LeapToHA
+export LEAPMORE_PYTHON=../../venv/bin/python
+npm run test:pair
+"$LEAPMORE_PYTHON" "$LEAPMORE_SERVICE_ROOT/tools/check_app_contract.py" . --controls
+```
+
+**升级和回退。** 首次同步会按授权范围从旧快照分批构建索引，只有完整提交后才启用新数据。卸载应用可能清除本机记录。直接安装旧版无法读取新布局中的增量。降级前暂停采集和同步，备份当前存储并核对完整导出。维护端需在同一应用存储内，对每个已授权档案调用 `restoreLegacyArchive(config, vehicleId, signal)`，对直连帧调用对应实例的 `CloudFrameStore.restoreLegacy()`。重读验证游标、计数和最新记录后才可换回旧版。转换需要额外空间，失败时保留当前版本重试。以上为维护接口，未提供用户可点的降级操作。
+
 ## Android
 
 准备 JDK 21 和 Android SDK 36，并设置 `JAVA_HOME` 和 `ANDROID_HOME`。在 `app/` 执行：
