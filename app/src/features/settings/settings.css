@@ -22,34 +22,36 @@
 :is(.mine-page, .settings-detail) .list-row .ic { width: 20px; justify-content: center; }
 :is(.mine-page, .settings-detail) .list-row .ic svg { width: 21px; height: 21px; }
 :is(.mine-page, .settings-detail) .list-row .t { font-size: 16px; font-weight: 500; }
+:is(.mine-page, .settings-detail) .list-row .t small { font-size: 13px; font-weight: 400; line-height: 1.45; }
 :is(.mine-page, .settings-detail) .list-row .v { font-size: 13px; gap: 12px; max-width: 44%; overflow-wrap: anywhere; }
 :is(.mine-page, .settings-detail) .list-row .v svg { flex: none; width: 16px; height: 16px; }
 :is(.mine-page, .settings-detail) .list-row.tap:active, .profile-edit:active { opacity: .65; }
 .logout-action {
   display: block; width: 100%; min-height: 50px; font-size: 16px; font-weight: 500; border: 0;
-  border-radius: 15px; color: var(--error); background: var(--card-2);
+  border-radius: 15px; color: var(--danger-ink); background: var(--card-2);
 }
 .mine-page .settings-footer { margin-block: 16px 4px; font-size: 12px; }
-.settings-back {
-  display: flex; align-items: center; justify-content: space-between; position: sticky; top: 0; z-index: 9;
-  padding: max(10px, calc(var(--safe-top) + 4px)) calc(var(--page-side) - 6px) 0; background: var(--bg);
-}
-.settings-back > a {
-  display: inline-flex; align-items: center; min-width: 68px; min-height: var(--tap-size);
-  font-size: 14px; color: var(--text2); gap: 2px; border-radius: 12px;
-}
-.settings-back > a:active { opacity: .6; }
 .settings-title {
-  margin: 15px var(--page-side) 24px; color: var(--text); font-size: clamp(23px,6.75vw,28px);
-  font-weight: 630; letter-spacing: -.8px; line-height: 1.35;
+  margin: 0; font: inherit; line-height: 1.35; overflow-wrap: anywhere;
 }
-.settings-detail { font-size: 15px; }
+.page.settings-detail { padding-top: 14px; font-size: 15px; }
 .settings-detail p { color: var(--text2); font-size: 13px; line-height: 1.65; margin: 8px 0 16px; }
 .settings-detail .field { background: var(--card-2); box-shadow: none; margin-block: 7px; height: 49px; }
 .privacy-page p { font-size: 15px; line-height: 1.75; margin: 0 0 12px; }
 .settings-detail .btn:not(.sm) { min-height: var(--tap-size); font-size: 15px; }
-.settings-detail .btn.secondary { border: 0; background: var(--card-2); color: var(--text); }
-.btn.ink-button, .operation-page .btn.accent { color: var(--bg); background: var(--text); box-shadow: none; }
+.btn.ink-button { color: var(--bg); background: var(--text); box-shadow: none; }
+.page.settings-detail .seg button { min-height: var(--tap-size); }
+.settings-detail .control-catalog .iconbtn, .amap-key-form .key-status .iconbtn {
+  width: var(--tap-size); height: var(--tap-size);
+}
+/* Keep the visible switch compact and reserve the full touch area in layout. */
+.settings-detail .switch { width: max(46px, var(--tap-size)); height: var(--tap-size); background: transparent; }
+.settings-detail .switch::before {
+  content: ''; position: absolute; inset: 0; margin: auto; width: 46px; height: 27px;
+  background: var(--line-strong); border-radius: inherit;
+}
+.settings-detail .switch.on::before { background: var(--accent); }
+.settings-detail .switch::after { top: calc(50% - 10.5px); left: calc(50% - 20px); }
 .profile-page .profile-photo-edit { margin: 2px 0 24px; gap: 14px; }
 .profile-page .profile-photo-edit .link { min-height: var(--tap-size); display: inline-flex; align-items: center; font-size: 14px; }
 .profile-field { display: block; color: var(--text2); font-size: 13px; margin-bottom: 12px; }
@@ -72,8 +74,8 @@
 .amap-key-form .field { margin: 0 0 6px; background: var(--card-2); }
 .amap-key-form .field:focus-within { box-shadow: inset 0 0 0 1.5px var(--accent); }
 .amap-key-form .btn { margin-top: 14px; }
-.amap-palette .seg button { min-height: 40px; padding-inline: 4px; font-size: 13px; }
-.amap-key-form .btn.ghost { color: var(--error); box-shadow: none; }
+.amap-palette .seg button { padding-inline: 4px; font-size: 13px; }
+.amap-key-form .btn.ghost { color: var(--danger-ink); box-shadow: none; }
 .amap-key-form .settings-help { margin-top: 18px; }
 .amap-key-form summary { cursor: pointer; font-size: 14px; line-height: var(--tap-size); }
 .amap-example {
@@ -133,15 +135,6 @@ html .amap-example .amap-tiles .demo-roads {
 }
 .selected .vehicle-check { background: var(--accent); border-color: var(--accent); }
 .settings-detail .vcard + .sec { margin-top: 26px; }
-.grant-heading { display: flex; align-items: center; justify-content: space-between; width: 100%; min-height: var(--tap-size); }
-.vehicle-grants { list-style: none; display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); padding: 0; margin: 0; }
-.vehicle-grants li { display: flex; gap: 8px; padding: 12px 5px 12px 0; align-items: start; }
-.vehicle-grants li:nth-child(n+3) { border-top: 1px solid var(--line); }
-.vehicle-grants li:nth-child(even) { padding-inline-start: 8px; }
-.vehicle-grants li svg { flex: none; color: var(--icon-outline); margin-top: 1px; }
-.vehicle-grants b { font-size: 14px; font-weight: 580; }
-.vehicle-grants span, .vehicle-grants small { display: block; font-size: 12px; color: var(--text2); margin-top: 3px; }
-.vehicle-grants small { font-size: 11px; }
 .operation-page .secH { margin-bottom: 14px; }
 .operation-page .field + .btn { margin-top: 14px; }
 .about-brand, .reward-heading {
@@ -202,7 +195,8 @@ html .amap-example .amap-tiles .demo-roads {
 .operation-page .source-opt b { font-size: 16px; font-weight: 550; }
 .operation-page .source-opt small { font-size: 13px; line-height: 1.5; margin-top: 4px; }
 .operation-page .source-opt.on b { color: var(--accent); }
-.operation-page .forget-pin { color: var(--error); margin-top: 18px; min-height: var(--tap-size); box-shadow: none; }
+.operation-page .source-opt small.operation-warning { color: var(--warning-ink); }
+.operation-page .forget-pin { color: var(--danger-ink); margin-top: 18px; min-height: var(--tap-size); box-shadow: none; }
 .pin-form { display: grid; gap: 17px; }
 .pin-form label { display: grid; gap: 8px; font-size: 14px; font-weight: 550; }
 .pin-form input { width: 100%; padding: 14px; border: 0; border-radius: 14px; background: var(--card-2); color: var(--text); font-size: 18px; letter-spacing: .35em; }
@@ -220,6 +214,5 @@ html .amap-example .amap-tiles .demo-roads {
 .diagnostic-info dd { text-align: right; font-size: 14px; color: var(--text2); overflow-wrap: anywhere; margin: 0; }
 .diagnostic-pair { display: flex; gap: 10px; margin: 14px 0; }
 .diagnostic-pair .btn { flex: 1; font-size: 14px; padding-inline: 4px; margin: 0; }
-.diagnostic-pair .btn.accent { background: var(--card-2); color: var(--text); box-shadow: none; }
 .diagnostics-page .diagnostic-card > :is(p,button,.diagnostic-run) { margin-top: 10px; }
 .diagnostics-page :is(.diagnostic-folds,.card.diagnostic-fold) { background: none; border-radius: 0; padding: 0; border-top: 1px solid var(--line); box-shadow: none; }

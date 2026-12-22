@@ -5,7 +5,8 @@ import { useEffect, useState } from 'react';
 import { Link, Navigate, useNavigate, useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { aboutPath } from './AppUpdates';
-import { SettingsHeader, SettingsPage } from './SettingsPage';
+import { SettingsPage } from './SettingsPage';
+import { backendConnectionStatus } from '../account/connectionStatus';
 import { demoPlugLabels, useDemoPlug } from '../vehicle/controls';
 import { App } from '@capacitor/app';
 import { Capacitor } from '@capacitor/core';
@@ -22,7 +23,7 @@ import { themeAccents, themeModes, useSetting } from '../../data/preferences';
 import type { ThemeAccent, ThemeMode } from '../../data/preferences';
 import { AppBar, Hint, Row, Section, Seg, Sheet, SheetButtons, Switch, asset, stamp } from '../../ui/components';
 import { Icon } from '../../ui/Icon';
-import { ChildPageLink, useSavedPageView } from '../../ui/pageNavigation';
+import { ChildPageLink, useReturnToParent, useSavedPageView } from '../../ui/pageNavigation';
 import { defaultStateIdentity, stateIdentityLabels, type StateIdentity } from '../../data/cloud/stateIdentity';
 import { Diagnostics } from './Diagnostics';
 import { useHomeTileButtons } from '../appearance/VehicleModel';
@@ -150,6 +151,18 @@ export function CachePage() {
   </SettingsPage>;
 }
 
+function syncSummary(m: ReturnType<typeof useModelContext>) {
+  if (!m.canSee('mileage')) return '未授权里程';
+  if (m.demo) return '演示数据';
+  if (m.mode === 'backend' || m.usesHA) {
+    if (!m.ha.config) return m.recordService.loading ? '正在读取' : '待配置';
+    const frequency = m.usesHA && m.ha.config.auto ? '自动' : '手动';
+    if (m.mode === 'backend') return frequency + '同步';
+    return m.usesPhone ? '手机 + ' + frequency + '同步' : frequency + ' · 只读';
+  }
+  return m.usesPhone ? '手机记录' : '已暂停';
+}
+
 export function Mine({ showBack = true }: { showBack?: boolean }) {
   const m = useModelContext();
   const navigate = useNavigate();
@@ -158,14 +171,23 @@ export function Mine({ showBack = true }: { showBack?: boolean }) {
   const [sheet, setSheet] = useState<'logout' | 'demo' | null>(null);
   const [note, setNote] = useState('');
   const close = () => { setSheet(null); setNote(''); };
+  const ios = Capacitor.getPlatform() === 'ios';
+  const connection = m.mode === 'backend' ? backendConnectionStatus(m).summary :
+    m.mode === 'ha' ? 'Home Assistant · 只读' : m.demo ? '演示模式' : '手机直连';
+  const leave = m.mode === 'backend' ? null : m.mode === 'ha'
+    ? { label: '断开只读连接', detail: '本机将移除 Home Assistant 凭据并停止同步。已有记录保留，再次同步时需要重新授权。' }
+    : m.demo ? { label: '退出演示', detail: '返回登录页面，可随时重新进入演示。' }
+      : { label: '退出登录', detail: '本机将退出零跑账号、停止手机后台记录，并移除已保存的车辆操作密码。已有记录保留，再次使用时需要重新登录。' };
   if (search.get('about') === '1') return <Navigate to={aboutPath} replace />;
   return <><AppBar title="我的" className="root-heading" back={showBack ? '/home' : undefined} />
     <div className="page settings-page mine-page">
     <AccountProfile key={m.profileScope} />
-    <Section title="账号与连接">
-      <Row list icon="server" title={m.mode === 'backend' ? '管理个人后端' : '连接个人后端'} to="/backend" keepOrigin
-        right={m.backendInfo?.kind === 'ha' ? 'Home Assistant' : m.backendInfo ? '已配对' : m.mode === 'cloud' ? '手机直连' : undefined} />
-      {m.vehicle && !m.expired && <Row list icon="route" title={m.mode === 'backend' ? '记录同步' : '记录与数据源'} to="/records-source" keepOrigin />}
+    <Section title="账号与数据">
+      <Row list icon="server" title="账号与连接" sub={connection} to={m.mode === 'ha' ? '/ha' : '/backend'} keepOrigin />
+      {m.vehicle && !m.expired && <>
+        <Row list icon="route" title="记录同步" right={syncSummary(m)} to="/records-source" keepOrigin />
+        <Row list icon="layers" title="数据管理" to="/data-management" keepOrigin />
+      </>}
     </Section>
     <Section title="车辆">
       {m.vehicle && !m.expired ? <>
@@ -176,24 +198,25 @@ export function Mine({ showBack = true }: { showBack?: boolean }) {
     <Section title="应用设置">
       <Row list icon="sun" title="应用外观" right={themeModes[m.theme]} to="/mine/appearance" keepOrigin />
       {(m.mode !== 'backend' || Capacitor.getPlatform() === 'web') && <Row list icon="spark" title="实验功能" to="/mine/experiments" keepOrigin />}
-      <Row list icon="layout" title={Capacitor.getPlatform() === 'ios' ? '桌面卡片与控制中心' : '桌面卡片与快捷方式'} to="/widgets?from=mine" keepOrigin />
-      {Capacitor.getPlatform() === 'ios' && <Row list icon="layout" title="控制中心" to="/quick-controls" keepOrigin />}
+      <Row list icon="layout" title={ios ? '桌面小组件' : '桌面卡片与快捷方式'} to="/widgets?from=mine" keepOrigin />
+      {ios && <Row list icon="controlCenter" title="控制中心与快捷指令" to="/quick-controls" keepOrigin />}
       {Capacitor.getPlatform() === 'android' && <Row list icon="gear" title="快捷方式" to="/quick-controls" keepOrigin />}
-      <Row list icon="map" title="高德地图 Key" right={key ? '已配置' : '未配置'} to="/amap" keepOrigin />
+      <Row list icon="map" title="地图服务" right={key ? '已配置' : '未配置'} to="/amap" keepOrigin />
       <Row list icon="cache" title="缓存管理" to="/mine/cache" keepOrigin />
     </Section>
     <Section title="帮助与支持">
-      <Row list icon="file" title="故障诊断与导出" to="/states" keepOrigin />
+      <Row list icon="file" title="故障诊断" to="/states" keepOrigin />
       <Row list icon="shield" title="隐私与免责声明" to="/mine/privacy" keepOrigin />
       <Row list icon="info" title="关于 LeapMore" to={aboutPath} keepOrigin />
       <Row list icon="heart" title="赞赏作者" to="/mine/reward" keepOrigin />
       {m.demo && <Row list icon="climatePresets" title="演示情景" onClick={() => setSheet('demo')} />}
     </Section>
-    <button type="button" className="logout-action" onClick={() => setSheet('logout')}>退出登录</button>
+    {leave && <button type="button" className="logout-action" onClick={() => setSheet('logout')}>{leave.label}</button>}
     <p className="tiny muted settings-footer">LeapMore 是免费提供的非官方项目</p>
     {sheet === 'demo' && m.demo && <DemoSettings close={close} />}
-    {sheet === 'logout' && <Sheet title="退出登录？" close={close}><p className="confirm-desc">{m.mode === 'backend' ? '退出将撤销这部手机的配对。重新配对有独立的记录空间，若要保留本机历史，请先在「记录同步」生成迁移码。个人后端继续采集，其他设备不受影响。' : '退出后需重新登录。'}本机的记录与设置会保留。</p>
-      <SheetButtons cancel={close} label="退出登录" action={() => { void m.logout().then(() => navigate('/login', { replace: true })).catch(() => setNote('退出失败，请重试。')); }} />{note && <p role="status">{note}</p>}</Sheet>}
+    {sheet === 'logout' && leave && <Sheet title={leave.label + '？'} close={close}>
+      <p className="confirm-desc">{leave.detail}</p>
+      <SheetButtons danger={!m.demo} cancel={close} label={leave.label} action={() => { void m.logout().then(() => navigate('/login', { replace: true })).catch(() => setNote(leave.label + '失败，请重试。')); }} />{note && <p role="status">{note}</p>}</Sheet>}
   </div></>;
 }
 
@@ -210,8 +233,8 @@ export function PrivacyPage() {
 }
 
 export function AmapSettings() {
-  return <SettingsPage title="高德地图 Key" className="amap-settings">
-    <AmapKeyForm />
+  return <SettingsPage title="地图服务" className="amap-settings">
+    <Section title="高德地图 Key"><AmapKeyForm /></Section>
   </SettingsPage>;
 }
 
@@ -219,7 +242,9 @@ export function OperationPin() {
   const { live, mode, operationScope } = useModelContext();
   if (live && operationScope) return <CloudOperationPin key={operationScope} scope={operationScope} />;
   if (mode === 'demo') return <DemoOperationPin />;
-  return <><SettingsHeader title="车辆操作密码" back="/vehicle-manage" parent="车辆管理" /><div className="page no-nav settings-detail operation-page"><Hint>登录零跑账号并选择车辆后可设置。</Hint></div></>;
+  return <SettingsPage title="车辆操作密码" back="/vehicle-manage" className="operation-page">
+    <Hint>登录零跑账号并选择车辆后可设置。</Hint>
+  </SettingsPage>;
 }
 
 function PinStatus({ status }: { status: string }) {
@@ -235,9 +260,9 @@ function CloudOperationPin({ scope }: { scope: string }) {
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState('');
   const options = [
-    ['reuse', '点击验证', '保存后，点「确认发送」即可。'],
-    ['verify', '密码或者指纹面容验证', biometric.data ? '优先指纹或面容，失败后输入密码。' : '输入操作密码后发送。'],
-    ['instant', '不二次确认', '保存后点按即发送，容易误触。'],
+    ['reuse', '确认后发送', '保存操作密码后，每次点「确认发送」才会执行。'],
+    ['verify', '每次验证身份', biometric.data ? '优先验证指纹或面容，失败后输入操作密码。' : '每次输入操作密码后发送。'],
+    ['instant', '直接发送', '保存操作密码后，点按即发送，无需再次确认，容易误触。'],
   ] as const;
   async function update(mode?: OperationMode) {
     setBusy(true);
@@ -252,7 +277,7 @@ function CloudOperationPin({ scope }: { scope: string }) {
       setNote('无法更新本机控车设置，请重试。');
     } finally { setBusy(false); }
   }
-  return <><SettingsHeader title="车辆操作密码" back="/vehicle-manage" parent="车辆管理" /><div className="page no-nav settings-detail operation-page">
+  return <SettingsPage title="车辆操作密码" back="/vehicle-manage" className="operation-page">
     <PinStatus status={auth.isLoading ? '读取中…' : auth.isError ? '无法读取本机密码状态' : auth.data?.mode === 'verify' && auth.data.biometric && biometric.data ? '已启用指纹或面容验证' :
       auth.data?.saved || auth.data?.biometric ? '操作密码已加密保存' : '本机未保存操作密码'} />
     <Section title="发送前验证">
@@ -264,11 +289,11 @@ function CloudOperationPin({ scope }: { scope: string }) {
       {(auth.data?.saved || auth.data?.biometric) && <button className="btn ghost sm forget-pin" disabled={busy} onClick={() => void update()}>移除本机密码</button>}
       {note && <p role="status" className="tiny muted">{note}</p>}
     </Section>
-  </div></>;
+  </SettingsPage>;
 }
 
 function DemoOperationPin() {
-  const navigate = useNavigate();
+  const close = useReturnToParent('/vehicle-manage');
   const { vehicleId } = useModelContext();
   const key = 'operation-pin:' + vehicleId;
   const [pin, setPin] = useState('');
@@ -287,7 +312,7 @@ function DemoOperationPin() {
       setNote('操作密码已保存。');
     } catch { setNote('操作密码无法安全保存。'); }
   }
-  return <SettingsPage title="车辆操作密码" back="/vehicle-manage" parent="车辆管理" className="operation-page">
+  return <SettingsPage title="车辆操作密码" back="/vehicle-manage" className="operation-page">
     <PinStatus status={saved ? '操作密码已加密保存' : '尚未设置操作密码'} />
     <form className="pin-form" onSubmit={e => { e.preventDefault(); void save(); }}>
       <label>新密码<input type="password" inputMode="numeric" autoComplete="new-password" maxLength={4} value={pin}
@@ -297,7 +322,7 @@ function DemoOperationPin() {
       <button className="btn accent" disabled={pin.length !== 4 || again.length !== 4}>{saved ? '更新操作密码' : '保存操作密码'}</button>
     </form>
     <p className="tiny muted">密码校验值仅存本机。模拟指令确认后直接发送。</p><p role="status">{note}</p>
-    {saved && <button className="btn ghost" onClick={() => navigate('/vehicle-manage')}>完成</button>}
+    {saved && <button className="btn ghost" onClick={close}>完成</button>}
   </SettingsPage>;
 }
 
@@ -328,16 +353,16 @@ function CheckPill({ positive, labels }: { positive: boolean | null | undefined;
 
 export function BackgroundGuide() {
   const { phoneRecordingAvailable, mode } = useModelContext();
-  if (!phoneRecordingAvailable) return <><AppBar title="后台记录设置" back="/records-source" returnToOrigin /><div className="page no-nav">
+  if (!phoneRecordingAvailable) return <SettingsPage title="后台记录设置" back="/records-source">
     <Hint>{harmonyPhoneRecordingIssue}</Hint>
     <ChildPageLink className="btn secondary" to={mode === 'backend' ? '/backend' : '/records-source'}>管理记录来源</ChildPageLink>
-  </div></>;
+  </SettingsPage>;
   return Capacitor.getPlatform() === 'ios' ? <IOSBackgroundGuide /> : <BackgroundRecorderGuide />;
 }
 
 function IOSBackgroundGuide() {
   const m = useModelContext();
-  return <><AppBar title="后台记录设置" back="/records-source" returnToOrigin /><div className="page no-nav">
+  return <SettingsPage title="后台记录设置" back="/records-source">
     <Section title="iPhone 记录方式">
       {supportsManualTrips() ? <><p>单独开启「App 后台记录」或搭配同步使用时，LeapMore 会向 iOS 申请后台记录。运行时间由系统决定。中断前的采样会保存在本机，可在数据源、行程或充电页点「继续记录」。</p>
         <p>后台记录运行时，可在锁定屏幕查看进度，或长按灵动岛展开。停车等候下一次行程或充电时，实时活动也可能继续显示。点「结束记录」会同时停止手机后台采样。</p>
@@ -346,12 +371,12 @@ function IOSBackgroundGuide() {
     </Section>
     <Section title="锁屏期间持续记录">
       <p>可用 Home Assistant、魔搭或 Docker 在后端持续采集。先确认本车已开启后端记录。服务停机或休眠期间可能缺少采样。</p>
-      {m.mode === 'cloud' && <p>保留手机登录时，可以在「记录与数据源」选择「仅同步记录」。原有 HA 同步仍可使用。</p>}
-      <Row icon="server" title={m.mode === 'backend' ? '管理个人后端' : '连接个人后端'} to={m.mode === 'cloud' ? '/backend?use=records' : '/backend'} keepOrigin />
-      {!m.recordsViaBackend && <Row icon="server" title={m.ha.connected && !m.ha.expired ? '管理 Home Assistant 连接' : '连接 Home Assistant'} to="/ha" keepOrigin />}
-      <Row icon="route" title={m.mode === 'backend' ? '记录同步' : '选择记录数据源'} to="/records-source" keepOrigin />
+      {m.mode === 'cloud' && <p>保留手机登录时，可以在「记录同步」选择「仅同步记录」。原有 HA 同步仍可使用。</p>}
+      <Row list icon="server" title={m.mode === 'backend' ? '账号与连接' : '连接个人后端'} to={m.mode === 'cloud' ? '/backend?use=records' : '/backend'} keepOrigin />
+      {!m.recordsViaBackend && <Row list icon="server" title={m.ha.connected && !m.ha.expired ? '管理 Home Assistant 连接' : '连接 Home Assistant'} to="/ha" keepOrigin />}
+      <Row list icon="route" title="记录同步" to="/records-source" keepOrigin />
     </Section>
-  </div></>;
+  </SettingsPage>;
 }
 
 function BackgroundRecorderGuide() {
@@ -372,7 +397,7 @@ function BackgroundRecorderGuide() {
     try { await nativeSettings.open({ target }); }
     catch { setNote('请在系统设置中打开 LeapMore 的权限页。'); }
   }
-  return <><AppBar title="后台常驻设置" back="/records-source" returnToOrigin sub={status ? `${status.brand} · Android ${status.release}` : undefined} /><div className="page no-nav">
+  return <SettingsPage title="后台常驻设置" back="/records-source" sub={status ? `${status.brand} · Android ${status.release}` : undefined}>
     <Hint>App 后台记录通过零跑云查询车辆车况。轨迹使用车辆上报的位置，需要车辆定位授权。</Hint>
     {supported && <>
       <Section className="background-check" title="后台检查">
@@ -426,7 +451,7 @@ function BackgroundRecorderGuide() {
         </button>
         <p role="status" className="tiny muted">{note || m.background.notice}</p>
       </>}
-  </div></>;
+  </SettingsPage>;
 }
 
 function DemoSettings({ close }: { close: () => void }) {
@@ -456,13 +481,13 @@ function DemoSettings({ close }: { close: () => void }) {
 
 export function StateIdentitySettings() {
   const m = useModelContext();
-  return <><AppBar title="车况读取身份" back="/states" /><div className="page no-nav settings-page">
+  return <SettingsPage title="车况读取身份" back="/states" className="settings-page">
     {m.mode === 'backend' ? <Section title="由后端管理">
       <p>{m.cloudDiagnostics.identity && '当前使用' + stateIdentityLabels[m.cloudDiagnostics.identity] + '。'}此连接的车况读取身份由后端决定。</p>
     </Section> : m.live && m.vehicle && !m.expired
       ? <StateIdentityChoice key={m.operationScope} />
       : <Hint>登录零跑账号并选择车辆后可设置读取身份。</Hint>}
-  </div></>;
+  </SettingsPage>;
 }
 
 function StateIdentityChoice() {
@@ -492,9 +517,13 @@ export function States() {
   const m = useModelContext();
   const [platform, setPlatform] = useState(Capacitor.getPlatform() + ' · ' + __LEAPMORE_VERSION__);
   const helpOpen = useSavedPageView()?.folds['diagnostic-help'] ?? !!(m.ha.error || m.expired || m.ha.expired);
-  useEffect(() => { if (Capacitor.isNativePlatform()) void App.getInfo().then(info => setPlatform(Capacitor.getPlatform() + ' · ' + info.version)).catch(() => {}); }, []);
-  return <><SettingsHeader title="故障诊断与导出" back={!m.mode || m.expired ? "/login" : !m.vehicle ? "/vehicles" : "/mine"}
-    parent={!m.mode || m.expired ? '登录' : !m.vehicle ? '车辆' : '我的'} /><div className="page no-nav settings-page settings-detail diagnostics-page">
+  useEffect(() => {
+    if (Capacitor.isNativePlatform()) void App.getInfo().then(info => {
+      if (info.version) setPlatform(Capacitor.getPlatform() + ' · ' + info.version);
+    }).catch(() => {});
+  }, []);
+  return <SettingsPage title="故障诊断" back={!m.mode || m.expired ? '/login' : !m.vehicle ? '/vehicles' : '/mine'}
+    className="settings-page diagnostics-page">
     <Diagnostics platform={platform} key={JSON.stringify([m.profileScope, m.cloudKey])} />
     <div className="card diagnostic-folds">
       <details className="diagnostic-fold" data-page-fold="diagnostic-help" open={helpOpen}>
@@ -503,12 +532,12 @@ export function States() {
           <div><strong>车况未更新</strong><p>{m.ha.error || '断网时保留上次车况。可查看采集时间，恢复连接后刷新。'}</p>
             <button className="link" disabled={refreshing} onClick={() => void m.refresh(true)}>刷新车况</button></div>
           <div><strong>会话失效</strong><p>自动续期失败时，需要重新授权。</p>
-            <Link className="link" to={m.mode === 'backend' ? '/backend' : m.ha.expired || m.mode === 'ha' ? '/ha' : '/login'}>重新登录</Link></div>
+            <ChildPageLink className="link" to={m.mode === 'backend' ? '/backend' : m.ha.expired || m.mode === 'ha' ? '/ha' : '/login'}>重新登录</ChildPageLink></div>
           <div><strong>功能或数据缺失</strong><p>共享权限、车辆状态和车型能力会影响可用功能。缺失字段显示「—」。</p>
             <ChildPageLink className="link" to="/vehicle-access">查看车辆授权</ChildPageLink></div>
           <div><strong>操作结果待确认</strong><p>车端尚未返回回执，可刷新车况核对结果。</p></div>
         </div>
       </details>
     </div>
-  </div></>;
+  </SettingsPage>;
 }

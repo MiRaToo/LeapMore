@@ -45,6 +45,16 @@ function Periods({ type, rows, update }: { type: string; rows: TariffPeriod[]; u
   </div>;
 }
 
+export function TariffButton() {
+  const [editing, setEditing] = useState(false);
+  return <>
+    <button type="button" className="link tariff-action" aria-haspopup="dialog" onClick={() => setEditing(true)}>
+      电价设置<Icon name="chevron" size={14} />
+    </button>
+    {editing && <TariffSheet close={() => setEditing(false)} />}
+  </>;
+}
+
 export function TariffSheet({ close }: { close: () => void }) {
   const m = useModelContext();
   const [draft, setDraft] = useState(m.baseTariff);

@@ -711,7 +711,7 @@ function useModel(widgetControl: boolean, setToast: (notice: Notice) => void) {
   const cabin = useMemo(() => cabinCapabilities(cabinVehicle), [cabinVehicle]);
   const canSee = (grant: Grant) => !expired && !!vehicle && grants[grant];
   const recorderCheck = !canSee('mileage') ? undefined : mode === 'backend'
-    ? cloudVehicles.isSuccess && vehicle?.recording
+    ? cloudVehicles.dataUpdatedAt > 0 && vehicle?.recording
       ? { report: vehicle.recording, checkedAt: cloudVehicles.dataUpdatedAt } : undefined
     : recordBackend.recording && recordBackend.checkedAt
       ? { report: recordBackend.recording, checkedAt: recordBackend.checkedAt } : undefined;
@@ -1078,7 +1078,8 @@ function useModel(widgetControl: boolean, setToast: (notice: Notice) => void) {
     deviceControlForbidden: checkDevice && deviceAccess.error instanceof BackendError && deviceAccess.error.code === 'forbidden',
     upstreamAccessFailed: !!backendClient && cloudVehicles.error instanceof BackendError && cloudVehicles.error.code === 'upstream_unavailable',
     backendControlUnavailable: cloudVehicles.isSuccess && listedVehicle?.backendAccess?.control === true && listedControl === false,
-    backendInfo: backend && { kind: backend.kind, url: backend.url, label: backend.label, lan: backend.lan },
+    backendInfo: backend && { kind: backend.kind, url: backend.url, label: backend.label, lan: backend.lan,
+      deviceSuffix: backend.deviceId.length > 6 ? backend.deviceId.slice(-6) : undefined },
     updateStudio,
     recordsViaBackend: mode === 'backend' || recordsOnly, recorderCheck, hadPhoneSupplement,
     recordService: {

@@ -10,15 +10,17 @@ import { readFailure } from '../../data/readDiagnostics';
 import { checkNames, probeHost, runtimeFacts, timedCheck, type CheckName, type CheckResult } from '../../platform/diagnostics';
 import { skipToken, useQuery, useQueryClient } from '@tanstack/react-query';
 import { keyDiagnosticsReader } from '../vehicle/vehicleBluetooth';
-import { Link, useSearchParams } from 'react-router-dom';
+import { Link, useLocation, useSearchParams } from 'react-router-dom';
 import { diagnosticCsv, diagnosticText, diagnosticFamily, diagnosticRuns, diagnosticSteps, diagnosticYear, modelFinding, subscribeDiagnostics } from '../../data/modelDiagnostics';
 import { saveTextFile } from '../../platform/settings';
 import { stateIdentityLabels } from '../../data/cloud/stateIdentity';
 import { Row, Section, Sheet, stamp } from '../../ui/components';
 import { Icon, type IconName } from '../../ui/Icon';
+import { ChildPageLink } from '../../ui/pageNavigation';
 import { useVehicleVisual, VehicleModel } from '../appearance/VehicleModel';
 import { useModelContext } from '../context';
 import { recordingLabel } from '../records/BackendRecording';
+import { backendConnectionStatus } from '../account/connectionStatus';
 
 const powertrainReasons = {
   manual: '车主手动指定', model: '车型名称已标明动力类型', 'fuel-range': '燃油续航大于零',
@@ -47,6 +49,7 @@ export function Diagnostics({ platform }: { platform: string }) {
   const loginFailure = [readFailure(m.profileScope, 'sms'), readFailure(m.profileScope, 'login')]
     .filter(f => f != null).sort((a, b) => b.at.localeCompare(a.at))[0];
   const [search, setSearch] = useSearchParams();
+  const { state: origin } = useLocation();
   const qc = useQueryClient();
   const runs = useSyncExternalStore(subscribeDiagnostics, () => diagnosticRuns(m.cloudKey));
   const scope = md5(JSON.stringify([m.profileScope, m.cloudKey]));
@@ -112,7 +115,7 @@ export function Diagnostics({ platform }: { platform: string }) {
   async function start() {
     setNotice('');
     await qc.resetQueries({ queryKey: cloud3DQueryKey(m.cloudKey), exact: true });
-    setSearch({ check: '3d' }, { replace: true });
+    setSearch({ check: '3d' }, { replace: true, state: origin });
   }
   async function save(format: 'csv' | 'txt') {
     if (saving) return;
@@ -199,22 +202,27 @@ export function Diagnostics({ platform }: { platform: string }) {
     m.expired ? '恢复连接后可检测本车车模。' :
     m.live ? '选择已授权车辆后可检测本车车模。' : '登录零跑账号并选车后可检测本车车模。';
   const source = m.simulated ? '本机演示' : m.mode === 'ha' ? 'Home Assistant' : m.mode === 'backend' ? m.backendInfo?.kind === 'ha' ? 'HA 车辆服务' : '个人后端' : m.live ? '零跑云' : '未登录';
-  const recent = m.current.reportedAt || m.current.at;
+  const backend = m.mode === 'backend' ? backendConnectionStatus(m) : undefined;
+  const recent = m.current.reportedAt || (!backend ? m.current.at : undefined);
   const state = !m.mode ? '尚未登录' : m.expired || m.mode === 'ha' && m.ha.expired ? '会话已失效' :
-    !m.vehicle ? '未选择车辆' : m.scenario === 'offline' || m.mode === 'ha' && m.ha.error ? '连接中断' :
-    m.scenario === 'stale' ? '车况待更新' : !recent ? '等待同步' : '车况已同步';
+    !m.vehicle ? '未选择车辆' : m.scenario === 'offline' || backend?.label === '连接中断' || m.mode === 'ha' && m.ha.error ? '连接中断' :
+    m.scenario === 'stale' ? '车况待更新' : !recent || backend && backend.label !== '已连接' ? '等待车况' : '车况已更新';
+  const historyIssue = m.recordService.issue || m.ha.historyIssue || m.ha.error;
+  const lastKnown = state !== '车况已更新' || !!historyIssue;
+  const recordSync = m.recordsViaBackend ? m.ha.lastRecordSync : m.ha.lastSync;
   return <>
-    <div className="diagnostic-status" data-online={state === '车况已同步'}>
-      <i /><div><strong>{state}</strong><small>{recent && m.vehicle ? '最近车况 · ' + stamp(recent) : source}</small></div>
+    <div className="diagnostic-status" data-online={state === '车况已更新'}>
+      <i /><div><strong>{state}</strong><small>{recent && m.vehicle ? '车况上报 · ' + stamp(recent) : source}</small></div>
     </div>
     <Section title="运行信息" className="diagnostic-card">
       <dl className="diagnostic-info">
         <div><dt>数据来源</dt><dd>{source}</dd></div>
-        {m.recordService.configured && <><div><dt>历史记录</dt><dd>{m.recordService.info?.kind === 'ha' ? 'HA 后端' : '个人后端'} · 只读</dd></div>
-          <div><dt>记录同步</dt><dd>{m.recordService.issue ? '需要检查' : !m.usesHA ? '已暂停' : stamp(m.ha.lastSync || undefined)}</dd></div></>}
-        {m.backendInfo && <><div><dt>后端接收</dt><dd>{stamp(m.current.receivedAt ?? undefined)}</dd></div>
-          <div><dt>记录同步</dt><dd>{stamp(m.ha.lastSync || undefined)}</dd></div></>}
-        {m.recorderCheck && <><div><dt>后端记录</dt><dd>{recordingLabel(m.recorderCheck.report)}</dd></div>
+        {m.backendInfo && <div><dt>后端接收车况</dt><dd>{stamp(m.current.receivedAt)}</dd></div>}
+        {m.recordService.configured && <div><dt>历史记录</dt><dd>{m.recordService.info?.kind === 'ha' ? 'HA 后端' : '个人后端'} · 只读</dd></div>}
+        {(m.backendInfo || m.recordService.configured || m.mode === 'ha') &&
+          <div><dt>上次记录同步</dt><dd>{historyIssue ? '需检查 · ' : !m.usesHA && !backend ? '已暂停 · ' : ''}{recordSync ? stamp(recordSync) : '尚未同步'}</dd></div>}
+        {m.recorderCheck && <><div><dt>后端采集</dt><dd>{lastKnown && '上次状态 · '}{recordingLabel(m.recorderCheck.report)}</dd></div>
+          <div><dt>上次采集检查</dt><dd>{stamp(m.recorderCheck.checkedAt)}</dd></div>
           <div><dt>最近有效采样</dt><dd>{stamp(m.recorderCheck.report.lastSampleAt)}</dd></div></>}
         <div><dt>当前车辆</dt><dd>{m.vehicle ? m.name : '未选择'}</dd></div>
         <div><dt>应用版本</dt><dd>{platform}</dd></div>
@@ -222,7 +230,7 @@ export function Diagnostics({ platform }: { platform: string }) {
       </dl>
       <div className="diagnostic-pair">
         <button className="btn accent" disabled={testing} onClick={() => void checkNetwork()}>{testing ? '检查中…' : '检测网络与车辆'}</button>
-        <button className="btn ink-button" disabled={testing || !!saving} onClick={() => { setNotice(''); setExportOpen(true); }}>导出报告</button>
+        <button className="btn secondary" aria-haspopup="dialog" disabled={testing || !!saving} onClick={() => { setNotice(''); setExportOpen(true); }}>导出报告</button>
       </div>
       {loginFailure && <p>最近失败 · {stamp(Date.parse(loginFailure.at))} · {loginFailure.stage ? loginStages[loginFailure.stage] : '账号请求'}
         {' · ' + failureLabels[loginFailure.kind]}{loginFailure.nativeCode ? '（鸿蒙 ' + loginFailure.nativeCode + '）' : ''}</p>}
@@ -243,7 +251,7 @@ export function Diagnostics({ platform }: { platform: string }) {
           {networkReport.environment.webViewVersion && ' · WebView ' + networkReport.environment.webViewVersion}</p>
       </details>}
     </Section>
-    {selected && <div className="list-card"><Row list icon="key" title="车况读取身份" to={m.mode === 'backend' ? undefined : '/states/identity'}
+    {selected && <div className="list-card"><Row list icon="key" title="车况读取身份" keepOrigin to={m.mode === 'backend' ? undefined : '/states/identity'}
       sub={m.mode === 'backend' ? '由后端管理' : undefined}
       right={m.cloudDiagnostics.identity ? stateIdentityLabels[m.cloudDiagnostics.identity] : undefined} /></div>}
     {recording && <RecordingDiagnostics scope={m.cloudKey} eligible={eligible} />}
@@ -272,7 +280,7 @@ export function Diagnostics({ platform }: { platform: string }) {
       {checking && <DiagnosticViewer />}
       {canCheck && !runs.length && <p>检测本车素材获取和模型加载过程。</p>}
       {!canCheck && <p>{explanation}</p>}
-      {canCheck && (checking ? <Link className="btn ghost sm" to="/states" replace>结束检测</Link> :
+      {canCheck && (checking ? <Link className="btn ghost sm" to="/states" replace state={origin}>结束检测</Link> :
         <button className="btn ghost sm" onClick={() => void start()}>检测本车 3D 车模</button>)}
       {runs.map(run => <details key={run.id} className="diagnostic-run">
         <summary>{stamp(run.at)} · {modelFinding(run)}</summary>
@@ -303,7 +311,7 @@ export function Diagnostics({ platform }: { platform: string }) {
       <div className="diagnostic-fold-body">
         <p>当前按{m.powertrainInfo.type === 'reev' ? '增程' : '纯电'}显示。{powertrainReasons[m.powertrainInfo.reason]}。</p>
         <p>{rangeSources[m.rangeSource]}{m.current.range !== null && ' · ' + m.current.range + ' km'}</p>
-        <Link className="link" to="/vehicle-manage">管理本车动力类型</Link>
+        <ChildPageLink className="link" to="/vehicle-manage">管理本车动力类型</ChildPageLink>
       </div>
     </details>}
   </>;

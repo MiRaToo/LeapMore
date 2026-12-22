@@ -3,7 +3,7 @@ import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { useModelContext } from '../context';
 import { useQuery } from '@tanstack/react-query';
 import { Icon } from '../../ui/Icon';
-import { AppBar, Row, Section, Sheet } from '../../ui/components';
+import { Row, Section, Sheet } from '../../ui/components';
 import { permitsCommand, preparationContent, allowsPreparationContent } from '../../data/cloud/preparation';
 import { readSetting, saveSetting } from '../../data/localDatabase';
 import { widgetBridge } from '../../platform/widgets';
@@ -12,6 +12,7 @@ import { SettingsPage } from '../settings/SettingsPage';
 import { applyRecordingShortcut, usePendingRecordingShortcut } from '../../platform/iosTrip';
 import { loadPreparationPresets, presetSummary } from './PreparationPresets';
 import { useVehicleControls } from './controls';
+import { ShortcutControlSettings } from './Widgets';
 import { cabinCapabilities } from '../../data/cabin';
 import { windowCommandId } from '../../data/cloud/windowControl';
 import type { Vehicle } from '../../data/types';
@@ -86,7 +87,7 @@ export function PublishQuickControls() {
     if (!car) issue = '绑定的车辆已不可用，请重新选择车辆';
     else if (car.car.id !== m.vehicleId) { m.setVehicleId(car.car.id); return; }
     else if (!m.usesPhone) issue = m.mode === 'backend' ? '行程和充电由后端记录，手机快捷指令无法更改后端采集' :
-      '请先在「记录方式」中启用手机后台记录';
+      '请先在「记录同步」中启用手机后台记录';
     else if (!m.grants.mileage || !recorder.available) issue = '当前账号没有这辆车的记录权限';
     else if (recorder.busy || !recorder.state && !recorder.issue) return;
     else if (!recorder.state) issue = recorder.issue;
@@ -106,8 +107,13 @@ function ControlCenterGuide({ back }: { back: string }) {
     refetchOnWindowFocus: true, staleTime: 0,
   });
   const added = status.data?.kinds;
-  return <SettingsPage title="控制中心" back={back} parent={back.startsWith('/widgets') ? '桌面卡片与控制中心' : '我的'}
+  return <SettingsPage title="控制中心与快捷指令" back={back}
     className="widget-guide control-center-guide">
+    <ShortcutControlSettings />
+    <Section title="快捷指令">
+      <p>打开「快捷指令」，新建指令并搜索 LeapMore。选择「开启空调」「一键备车」等操作，再选车辆或备车预设。</p>
+    </Section>
+    <Section title="添加到控制中心">
     {status.data?.available === false ? <p>添加车辆控制需要 iOS 18 或更高版本。</p> : <>
       <ol>
         <li><span>1</span><div><b>打开控制中心</b><p>从屏幕右上角向下轻扫。有主屏幕按钮的机型从底部向上轻扫。</p></div></li>
@@ -122,12 +128,12 @@ function ControlCenterGuide({ back }: { back: string }) {
       </div>
       {!added && !status.isFetching && <p role="status">暂时无法读取已添加的控制，请在控制中心查看。</p>}
     </>}
+    </Section>
     {groups.map(group => <Section title={group.title} key={group.title}>
       {group.slots.filter(slot => slot !== 'prepare-2').map(slot =>
         <Row list key={slot} title={slots[slot]} icon={controlIcon(slot)}
           right={added?.includes('com.leapmore.' + slot) ? '已添加' : undefined} />)}
     </Section>)}
-    <p>控车时仍需确认操作。可在「桌面卡片与控制中心」管理本车的密码验证设置。</p>
   </SettingsPage>;
 }
 
@@ -136,6 +142,8 @@ const controlIcon = (slot: Slot) => prepareSlot(slot) ? 'spark' : slot === 'find
 
 export function QuickControlSettings() {
   const cars = useQuickTargets();
+  const { state } = useLocation();
+  const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
   const editing = params.get('slot');
   const [bindings, setBindings] = useState(() => readSetting<Bindings>(bindingKey, {}));
@@ -144,9 +152,10 @@ export function QuickControlSettings() {
   const back = params.get('from') === 'widgets' ? '/widgets' + (params.get('entry') === 'mine' ? '?from=mine' : '') : '/mine';
   const availableCars = validSlot(editing) ? cars.filter(car => car.writable && supportsSlot(editing, car.car)) : cars;
   function editSlot(slot?: Slot) {
+    if (!slot && state?.quickControlDialog) return navigate(-1);
     const next = new URLSearchParams(params);
     if (slot) next.set('slot', slot); else next.delete('slot');
-    setParams(next, { replace: !slot });
+    setParams(next, { replace: !slot, state: slot ? { ...state, quickControlDialog: true } : state });
   }
   function bind(slot: Slot, id: string) {
     const next = { ...readSetting<Bindings>(bindingKey, {}), [slot]: id };
@@ -155,12 +164,12 @@ export function QuickControlSettings() {
     window.dispatchEvent(new Event(changed));
   }
   if (ios) return <ControlCenterGuide back={back} />;
-  return <><AppBar title="快捷方式" back={back} /><div className="page no-nav">
+  return <SettingsPage title="快捷方式" back={back}>
     {groups.map(group => <Section key={group.title} title={group.title}>{group.slots.map(slot => {
       const car = cars.find(car => car.writable && supportsSlot(slot, car.car) &&
         (prepareSlot(slot) ? car.presets.some(p => p.id === bindings[slot]) : car.id === bindings[slot]));
       const preset = car?.presets.find(p => p.id === bindings[slot]);
-      return <Row key={slot} title={slots[slot]} sub={car ? [car.title, preset?.title].filter(Boolean).join(' · ') : '选择绑定车辆'}
+      return <Row list key={slot} title={slots[slot]} sub={car ? [car.title, preset?.title].filter(Boolean).join(' · ') : '选择绑定车辆'}
         icon={controlIcon(slot)} onClick={() => { setNotice(''); editSlot(slot); }} />;
     })}</Section>)}
     <p className="tiny muted">系统快捷设置磁贴使用绑定车辆的密码设置。可在「桌面卡片与快捷方式」为车辆开启「快捷方式免密码控车」。</p>
@@ -177,7 +186,7 @@ export function QuickControlSettings() {
         editSlot();
       }}>添加到快捷设置</button>}
     </Sheet>}
-  </div></>;
+  </SettingsPage>;
 }
 
 export function QuickAction() {

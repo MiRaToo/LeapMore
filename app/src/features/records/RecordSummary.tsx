@@ -59,7 +59,7 @@ function tripSummary(selected: Trip[], period: RecordPeriod) {
   const pairedKm = sum(paired.map(row => row.distanceKm)).total;
   const efficiency = pairedKm ? 100 * (sum(paired.map(row => row.energyKwh)).total ?? 0) / pairedKm : null;
   return <Summary title={prefix + '行程'} metrics={[
-    [prefix + '行驶', value(distance.total, 1), 'km', distance.partial],
+    [prefix + '已记录里程', value(distance.total, 1), 'km', distance.partial],
     ['行程次数', String(selected.length), '段'],
     ['累计用时', value(minutes.total), '分钟', minutes.partial],
     ['行程耗电', value(energy.total, 1), 'kWh', energy.partial],

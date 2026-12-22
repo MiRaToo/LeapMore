@@ -11,7 +11,7 @@ import { Login, Subaccount, VehicleAccess, VehicleList, VehicleName } from './fe
 import { LocationPage } from './features/vehicle/Location';
 import { VehicleSurfaces } from './features/appearance/VehicleSurfaces';
 import { useVehicleScene, VehicleVisualProvider } from './features/appearance/VehicleModel';
-import { ChargeDetail, RecordsSource, TripDetail } from './features/records/pages';
+import { ChargeDetail, DataManagement, RecordsSource, TripDetail } from './features/records/pages';
 import { RecordSurfaces } from './features/records/RecordSurfaces';
 import { HAConnect } from './features/records/HA';
 import { RewardPage } from './features/settings/RewardSheet';
@@ -335,6 +335,7 @@ function Screen() {
         <Route path="/trips/:id" element={<TripDetail />} />
         <Route path="/charges/:id" element={<ChargeDetail />} />
         <Route path="/records-source" element={<RecordsSource />} />
+        <Route path="/data-management" element={<DataManagement />} />
         <Route path="/energy" element={null} />
         <Route path="/backend" element={<BackendConnect />} />
         <Route path="/ha" element={m.server ? <Navigate to="/backend" replace /> : <HAConnect />} />

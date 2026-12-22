@@ -1,24 +1,22 @@
 import type { ReactNode } from 'react';
-import { ParentPageLink } from '../../ui/pageNavigation';
-import { Icon } from '../../ui/Icon';
+import { AppBar } from '../../ui/components';
 
-export function SettingsHeader({ title, back = '/mine', parent = '我的', action }: {
-  title: string; back?: string; parent?: string; action?: ReactNode;
-}) {
-  return <>
-    <header className="settings-back">
-      <ParentPageLink to={back} aria-label="返回" data-page-back><Icon name="back" size={18} />{parent}</ParentPageLink>
-      {action}
-    </header>
-    {title && <h1 className="settings-title">{title}</h1>}
-  </>;
+type HeaderProps = {
+  title: string; back?: string; sub?: ReactNode; action?: ReactNode;
+  /** Older callers supply a parent label. Navigation uses the originating route and back fallback. */
+  parent?: string;
+};
+
+export function SettingsHeader({ title, back = '/mine', sub, action }: HeaderProps) {
+  return <AppBar className="settings-back" title={<h1 className="settings-title">{title}</h1>}
+    back={back} returnToOrigin sub={sub} action={action} />;
 }
 
-export function SettingsPage({ title, back, parent, className = '', children }: {
-  title: string; back?: string; parent?: string; className?: string; children: ReactNode;
+export function SettingsPage({ className = '', children, ...header }: HeaderProps & {
+  className?: string; children: ReactNode;
 }) {
   return <>
-    <SettingsHeader title={title} back={back} parent={parent} />
+    <SettingsHeader {...header} />
     <div className={'page no-nav settings-detail ' + className}>{children}</div>
   </>;
 }

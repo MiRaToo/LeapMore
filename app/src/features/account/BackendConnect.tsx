@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { Browser } from '@capacitor/browser';
 import { Capacitor } from '@capacitor/core';
 import { useModelContext } from '../context';
@@ -8,10 +8,13 @@ import { parseInvitation, pairingAddress, takeInvitation } from '../../data/back
 import { canProbeLan, isLanInvitation, lanAddress, LanDiagnostic, pastedLanInvitation, probeLan } from '../../data/backend/lan';
 import { backendVehicles } from '../../data/backend/protocol';
 import { studioAddress, studioAuthHint, studioManageUrl, studioOrigin, studioTokenPage, validStudioToken } from '../../data/backend/studio';
-import { AppBar, Hint, Row, Section, Seg, Sheet, SheetButtons, stamp } from '../../ui/components';
+import { Hint, Row, Section, Seg, Sheet, SheetButtons } from '../../ui/components';
+import { ChildPageLink, useReturnToParent } from '../../ui/pageNavigation';
+import { SettingsPage } from '../settings/SettingsPage';
 import { Icon } from '../../ui/Icon';
 import { hasCloudSession } from './session';
-import { recordingLabel, RecordingStatus } from '../records/BackendRecording';
+import { recordingLabel } from '../records/BackendRecording';
+import { ConnectionDetails } from './ConnectionDetails';
 
 async function revokePending(connection: BackendConnection) {
   await requestBackend(connection, 'devices/revoke', { device_id: connection.deviceId });
@@ -20,17 +23,16 @@ async function revokePending(connection: BackendConnection) {
 export function BackendConnect() {
   const m = useModelContext();
   const navigate = useNavigate();
-  const { key } = useLocation();
-  const [params] = useSearchParams();
-  const [usage, setUsage] = useState<'records' | 'full'>(params.get('use') === 'full' ? 'full' : 'records');
-  const [kind, setKind] = useState<'server' | 'ha'>(params.get('kind') === 'ha' ? 'ha' : 'server');
-  const [useStudio, setUseStudio] = useState(params.get('kind') === 'studio');
+  const { key, state } = useLocation();
+  const returnToSync = useReturnToParent('/records-source');
+  const [params, setParams] = useSearchParams();
+  const usage = params.get('use') === 'full' ? 'full' : 'records';
+  const kind = params.get('kind') === 'ha' ? 'ha' : 'server';
   const [platformToken, setPlatformToken] = useState('');
   const [renewing, setRenewing] = useState(false);
-  const [useLan, setUseLan] = useState(params.get('transport') === 'lan');
   const [confirmLan, setConfirmLan] = useState('');
   const [openAdmin, setOpenAdmin] = useState(false);
-  const lan = kind === 'ha' && useLan;
+  const lan = kind === 'ha' && params.get('transport') === 'lan';
   const [url, setUrl] = useState('');
   const [code, setCode] = useState('');
   const [note, setNote] = useState('');
@@ -54,7 +56,7 @@ export function BackendConnect() {
   const haUrl = m.ha.haAuthorized && !m.ha.expired ? m.ha.settings?.url : undefined;
   const authorizeHA = recordsOnly ? '/ha?pair=records' : '/ha?pair=full';
   const address = kind === 'ha' && !lan ? haUrl : url;
-  const studio = kind === 'server' && (useStudio || !!studioAddress(url));
+  const studio = kind === 'server' && (params.get('kind') === 'studio' || !!studioAddress(url));
   const pairedStudio = current?.kind === 'server' && studioOrigin(current.url);
   const formNote = (lan || studio) && !connected && !pairedRecords && !review;
   // An IP entered without a port still means port 80. Offer HA's usual
@@ -101,8 +103,16 @@ export function BackendConnect() {
     setConfirmLan('');
     changeAddress(suggestedAddress);
   }
-  function selectTransport(next: 'https' | 'lan') {
-    setUseLan(next === 'lan');
+  // Preserve the connection choices across the HA authorization page while
+  // keeping addresses, invitations and credentials out of navigation history.
+  function selectOptions(host: 'server' | 'studio' | 'ha', local: boolean, use = usage) {
+    const choices = new URLSearchParams({ kind: host });
+    if (canChoose || params.has('use')) choices.set('use', use);
+    if (host === 'ha' && local) choices.set('transport', 'lan');
+    setParams(choices, { replace: true, state, preventScrollReset: true });
+  }
+  function selectTransport(next: 'https' | 'lan', host: 'server' | 'studio' | 'ha' = 'ha') {
+    selectOptions(host, next === 'lan');
     setNote('');
     setCode('');
     setConfirmLan('');
@@ -115,10 +125,8 @@ export function BackendConnect() {
   const back = recordsOnly && m.vehicle ? '/records-source' : m.mode && m.vehicle ? '/mine' : connected ? '/vehicles' : '/login';
   function prefill(invitation: NonNullable<ReturnType<typeof parseInvitation>>) {
     if (studioAddress(invitation.url) !== studioAddress(url)) setPlatformToken('');
-    setUseStudio(invitation.kind === 'server' && !!studioAddress(invitation.url));
-    setUseLan(false);
+    selectOptions(invitation.kind === 'server' && studioAddress(invitation.url) ? 'studio' : invitation.kind, false);
     setConfirmLan('');
-    setKind(invitation.kind);
     setUrl(invitation.url);
     setCode(invitation.code);
     setNote('请核对配对链接中的服务器地址和授权来源。');
@@ -136,6 +144,10 @@ export function BackendConnect() {
       if (pending.current) void revokePending(pending.current).catch(() => {});
     };
   }, [connected]);
+  function showRecordSettings() {
+    if (state?.pageOrigin?.path === '/records-source') returnToSync();
+    else navigate('/records-source', { replace: true });
+  }
   async function pair(approvedAddress?: string) {
     if (request.current) return;
     if (!address) { setNote('请填写服务器地址。'); return; }
@@ -168,7 +180,7 @@ export function BackendConnect() {
         setCode('');
         setConfirmLan('');
         m.setToast('已连接记录后端，保留手机直连');
-        navigate('/records-source', { replace: true });
+        showRecordSettings();
         return;
       }
       const result = await pairBackend(kind, server, secret, controller.signal, undefined, lan, studio ? platformToken : undefined);
@@ -216,7 +228,7 @@ export function BackendConnect() {
       if (recordsOnly) {
         await sync.disconnect();
         m.setToast('已断开记录后端，手机直连不变');
-        navigate('/records-source', { replace: true });
+        showRecordSettings();
         return;
       }
       await m.logout();
@@ -273,74 +285,29 @@ export function BackendConnect() {
       <button type="button" className="btn ghost sm" disabled={busy} onClick={() => {
         setPlatformToken(''); setRenewing(false); setNote('');
       }}>取消</button>
-    </form> : <button type="button" className="btn secondary sm" disabled={busy}
-      onClick={() => { setNote(''); setRenewing(true); }}>更新魔搭令牌</button>);
+    </form> : <Row list icon="key" title="更新魔搭令牌" disabled={busy}
+      onClick={() => { setNote(''); setRenewing(true); }} />);
   function manage(approved = false) {
     if (!current) return;
     if (current.lan && !approved) { setOpenAdmin(true); return; }
     setOpenAdmin(false);
     const target = (pairedStudio && studioManageUrl(current.url)) || current.url + (current.kind === 'ha' ? '/config/integrations/integration/leapmotor' : '/');
-    if (Capacitor.isNativePlatform()) void Browser.open({ url: target }).catch(() => setNote('请在浏览器中打开后端管理页。'));
+    if (Capacitor.isNativePlatform()) void Browser.open({ url: target }).catch(() => setNote('请在浏览器中打开后端管理台。'));
     else window.open(target, '_blank', 'noopener,noreferrer');
   }
-  return <><AppBar title={connected ? '账号与连接' : '连接个人后端'} back={back} returnToOrigin />
-    <div className="page no-nav ha-settings backend-settings">
+  return <SettingsPage title={connected ? '账号与连接' : pairedRecords ? '记录后端' : '连接个人后端'}
+    back={back} className="ha-settings backend-settings">
       {canChoose && !review && <Section title="连接用途">
         <Seg label="连接用途" current={usage} disabled={busy} options={[[ 'records', '仅同步记录' ], [ 'full', '切换到后端' ]] as const}
-          choose={next => { setUsage(next); setPlatformToken(''); setRenewing(false); setCode(''); setNote(''); }} />
+          choose={next => { selectOptions(studio ? 'studio' : kind, lan, next); setPlatformToken(''); setRenewing(false); setCode(''); setNote(''); }} />
         <p className="small muted">{recordsOnly ? '保留手机登录。车况、车控、蓝牙钥匙与签到继续使用手机直连，后端只提供历史记录。' :
           '由后端管理零跑登录、车况与车控。确认切换后，手机会退出零跑账号并暂停蓝牙钥匙。'}</p>
       </Section>}
-      {recordsOnly && sync.issue && <Hint kind="warn" icon="alert">{sync.issue}</Hint>}
-      {connected ? <>
-        {!m.expired && m.ha.historyIssue && <Hint kind="warn" icon="alert">{m.ha.historyIssue} 可点「检查连接」重新核验。</Hint>}
-        {m.expired && <Hint kind="warn" icon="alert">{m.backendIssue === 'studio_auth' ? studioAuthHint :
-          m.backendIssue === 'ha_auth' ? 'Home Assistant 授权已失效。请重新授权后检查连接。' : m.backendIssue === 'upstream_auth' ? '请在个人后端重新登录零跑账号，然后检查连接。' :
-          '本机授权已失效。请检查后端中的设备授权，或断开后重新配对。'}</Hint>}
-        {current && <section className="card ha-connected">
-          <div className="ha-server"><Icon name="server" size={23} /><div><h2>{current.kind === 'ha' ? 'Home Assistant' : '个人后端'}</h2>
-            <span>{new URL(current.url).host}</span></div><span className={'pill ' + (m.expired || m.scenario === 'offline' ? 'pending' : 'green')}>
-            {m.expired ? '需授权' : m.scenario === 'offline' ? '离线' : '已配对'}</span></div>
-          <dl><div><dt>授权车辆</dt><dd>{m.vehicles.length} 辆</dd></div><div><dt>本车后端接收</dt><dd>{stamp(m.current.receivedAt)}</dd></div></dl>
-          <RecordingStatus check={m.recorderCheck} />
-          {m.vehicle?.backendAccess && <p className="small muted">
-            {m.vehicle.backendAccess.media ? '已授权车图和媒体' : '未授权车图和媒体'} · {m.vehicle.backendAccess.bluetoothStatus ? '可查询蓝牙资格' : '未授权蓝牙资格查询'}
-          </p>}
-          <button className="btn accent sm" type="button" disabled={busy || m.ha.historyChecking} onClick={() => void restore()}>{m.ha.historyChecking ? '正在核验…' : busy ? '请稍候…' : '检查连接'}</button>
-          {tokenSettings}
-          {current.lan && <p className="small muted">局域网 HTTP · 应用内加密</p>}
-          {current.kind === 'ha' && !current.lan && <Link className="btn secondary sm" to="/ha?pair=1">重新授权 Home Assistant</Link>}
-          <button className="btn ghost sm" type="button" onClick={() => manage()}>打开后端管理页</button>
-        </section>}
-        <Section>
-          {!m.expired && <Row icon="car" title="选择车辆" to="/vehicles" />}
-          {!m.expired && m.vehicle && <Row icon="key" title="车辆授权" to="/vehicle-access" keepOrigin
-            right={m.vehiclesError || m.cloudDiagnostics.listStatus === 'pending' ? '控车权限待核实' :
-              m.canSee('control') ? '已授权控车' : '未授权控车'} />}
-          {!m.expired && m.vehicle && <Row icon="route" title="记录同步" to="/records-source" />}
-          <Row icon="file" title="故障诊断与导出" to="/states" />
-        </Section>
-        <button type="button" className="btn secondary" disabled={busy} onClick={() => setDisconnect(true)}>断开连接或切回手机直连</button>
-        {disconnect && <Sheet title="断开这部手机？" close={busy ? undefined : () => setDisconnect(false)}>
-          <p className="confirm-desc">断开不会删除本机记录，重新配对后会使用独立的存储空间。切换前可在「记录同步」生成本机迁移码。其他设备与后端采集不受影响。</p>
-          <p className="small muted">用同一子账号在手机登录可能使后端下线。重新登录还可能清除旧设备的蓝牙钥匙记录。请先查看「蓝牙钥匙」里的本机记录。</p>
-          {m.historyOwner && <Link className="btn secondary sm" to="/records-source">前往本机历史迁移</Link>}
-          <SheetButtons danger disabled={busy} label="断开连接" cancel={() => setDisconnect(false)} action={() => void leave()} />
-        </Sheet>}
-      </> : pairedRecords && current ? <>
-        <section className="card ha-connected">
-          <div className="ha-server"><Icon name="server" size={23} /><div><h2>{current.kind === 'ha' ? 'Home Assistant' : '个人后端'}</h2>
-            <span>{new URL(current.url).host}</span></div><span className="pill">只读</span></div>
-          <dl><div><dt>当前车辆</dt><dd>{m.vehicle ? '••••' + m.vehicle.vin.slice(-4) : '尚未选车'}</dd></div>
-            <div><dt>上次同步</dt><dd>{!m.usesHA ? '已暂停' : m.ha.lastSync ? stamp(m.ha.lastSync) : '尚未同步'}</dd></div></dl>
-          <RecordingStatus check={m.recorderCheck} />
-          <button className="btn secondary sm" type="button" disabled={busy || m.ha.historyChecking} onClick={() => void restore()}>{m.ha.historyChecking ? '正在核验…' : busy ? '请稍候…' : '检查连接'}</button>
-          {tokenSettings}
-          {current.lan && <p className="small muted">局域网 HTTP · 应用内加密</p>}
-          {current.kind === 'ha' && !current.lan && <Link className="btn secondary sm" to={authorizeHA}>重新授权 Home Assistant</Link>}
-          <button className="btn ghost sm" type="button" onClick={() => manage()}>打开后端管理页</button>
-        </section>
-        <Link className="btn accent" to="/records-source">记录与数据源</Link>
+      {recordsOnly && !pairedRecords && sync.issue && <Hint kind="warn" icon="alert">{sync.issue}</Hint>}
+      {connected || pairedRecords ? <>
+        {current ? <ConnectionDetails connection={current} recordsOnly={recordsOnly} note={note}
+          busy={busy} check={() => void restore()} manage={() => manage()} tokenSettings={tokenSettings} /> :
+          <Hint kind="warn">本机连接信息不可用，请重新配对。</Hint>}
       </> : review ? <>
         <Section title="确认授权范围">
           <div className="ha-server"><Icon name="server" size={22} /><div><h2>{review.kind === 'ha' ? 'Home Assistant' : '个人后端'}</h2>
@@ -354,7 +321,7 @@ export function BackendConnect() {
           </div>)}
           {!review.vehicles.length && <p>未找到可用车辆，请在后端检查设备权限。</p>}
         </Section>
-        {direct && <Hint kind="warn" icon="alert">切换后会清除手机上的零跑会话，停止本机直连采集并暂停直连蓝牙钥匙。切回直连时需重新登录、开通蓝牙钥匙并授权快捷操作。若要带走本机历史，请先取消配对，到「记录与数据源」生成迁移码。</Hint>}
+        {direct && <Hint kind="warn" icon="alert">切换后会清除手机上的零跑会话，停止本机直连采集并暂停直连蓝牙钥匙。切回直连时需重新登录、开通蓝牙钥匙并授权快捷操作。若要迁移本机历史，请先取消配对，到「数据管理」生成迁移码。</Hint>}
         <p className="small muted">本机历史与设置会保留。配对不会自动开通蓝牙钥匙。车主和共享用户可到「车辆控制」里的「蓝牙钥匙」查看本机资格。</p>
         <button className="btn accent" type="button" disabled={busy || direct === undefined || !review.vehicles.length} onClick={() => void confirm()}>确认连接</button>
         <button className="btn ghost" type="button" disabled={busy} onClick={() => void cancel()}>取消配对</button>
@@ -362,21 +329,20 @@ export function BackendConnect() {
         <Section title="后端类型">
           <Seg label="后端类型" current={studio ? 'studio' : kind} disabled={busy}
             options={[[ 'studio', '魔搭' ], [ 'server', 'Docker' ], [ 'ha', 'Home Assistant' ]] as const}
-            choose={next => { setKind(next === 'ha' ? 'ha' : 'server'); setUseStudio(next === 'studio');
-              setPlatformToken(''); selectTransport('https'); }} />
+            choose={next => { setPlatformToken(''); selectTransport('https', next); }} />
           {kind === 'ha' && <div className="backend-transport">
             <Seg label="HA 连接方式" current={lan ? 'lan' : 'https'} disabled={busy}
               options={[[ 'https', 'HTTPS' ], [ 'lan', '局域网 HTTP' ]] as const} choose={selectTransport} />
           </div>}
           <p className="small muted">{studio ? '从创空间管理台复制配对链接，粘贴到下方地址栏，再填写魔搭令牌。' :
-            kind === 'server' ? '在个人实例的设备管理页生成一次性配对码。' : lan ?
+            kind === 'server' ? '在后端管理台的「配对新手机」生成一次性配对码。' : lan ?
             '在 HA 的零跑汽车集成选项中开启 LeapMore，' + (recordsOnly ? '选择仅同步记录，' : '') +
               '生成局域网加密配对码。先复制长码，再提交保存，5 分钟内完成配对。' :
             '先完成 Home Assistant 授权，再在 LeapToHA 集成选项中生成 12 位配对码。'}</p>
         </Section>
         {lan && <Hint kind="warn" icon="alert">仅限可信家庭网络。App 会加密车辆请求和回复，HA 网页和网页上显示的配对码仍可能被窃听。</Hint>}
         <Section>
-          {kind === 'ha' && !lan && !haUrl ? <Link className="btn accent" to={authorizeHA}>授权 Home Assistant</Link> :
+          {kind === 'ha' && !lan && !haUrl ? <ChildPageLink className="btn accent" to={authorizeHA}>授权 Home Assistant</ChildPageLink> :
             <form className="ha-login-form" onSubmit={event => { event.preventDefault(); void pair(); }}>
               {kind === 'server' || lan ? <><div className="backend-field-label">
                 <label htmlFor="backend-address">{studio ? '创空间地址或配对链接' : lan ? 'HA 局域网地址' : '服务器地址'}</label>
@@ -431,13 +397,22 @@ export function BackendConnect() {
         </Section>
         <Hint icon="shield">{recordsOnly ? '请使用只读记录授权。手机与后端应使用不同零跑账号，共享同一车辆，避免互相挤下线。' :
           '仅连接你信任的后端。后端会处理已授权的车况、位置、操作密码与控制请求。无需在手机输入零跑账号或管理员密钥。'}</Hint>
-        {kind === 'ha' && <>{!lan && haUrl && <Link className="btn ghost sm" to={authorizeHA}>重新授权 Home Assistant</Link>}
-          {!sync.configured && <Link className="link" to="/ha">使用原有 HA 历史同步</Link>}</>}
+        {kind === 'ha' && !lan && haUrl &&
+          <ChildPageLink className="btn ghost sm" to={authorizeHA}>重新授权 Home Assistant</ChildPageLink>}
+        {(kind === 'ha' || m.mode === 'ha') && !sync.configured &&
+          <ChildPageLink className="link" to="/ha">使用原有 HA 历史同步（只读）</ChildPageLink>}
       </>}
-      {recordsOnly && sync.configured && <>
-        <button type="button" className="btn secondary" disabled={busy} onClick={() => setDisconnect(true)}>断开记录后端</button>
-        {disconnect && <Sheet title="断开记录后端？" close={busy ? undefined : () => setDisconnect(false)}>
-          <p className="confirm-desc">手机直连和本机记录保留。旧后端记录将不再显示，请先在「记录与数据源」导出或生成本机迁移码。断开后可重新选择原有 HA 同步。</p>
+      {(connected || recordsOnly && sync.configured) && <>
+        <button type="button" className="logout-action" disabled={busy} onClick={() => setDisconnect(true)}>
+          {recordsOnly ? '断开记录后端' : '断开这部手机'}</button>
+        {disconnect && <Sheet title={recordsOnly ? '断开记录后端？' : '断开这部手机？'}
+          close={busy ? undefined : () => setDisconnect(false)}>
+          {recordsOnly ? <p className="confirm-desc">手机直连和本机记录会保留，原后端记录将不再显示。断开后可重新选择原有 HA 同步。</p> : <>
+            <p className="confirm-desc">断开后需要重新登录或配对。本机记录会保留，重新配对将使用独立的记录空间。其他设备与后端采集不受影响。</p>
+            <p className="small muted">在手机上登录同一子账号可能使后端下线，也可能清除旧设备的蓝牙钥匙记录。请先在「蓝牙钥匙」核对本机记录。</p>
+          </>}
+          {m.historyOwner && !busy && <ChildPageLink className="btn secondary sm" to="/data-management?open=transfer">
+            前往本机历史迁移</ChildPageLink>}
           <SheetButtons danger disabled={busy} label="断开连接" cancel={() => setDisconnect(false)} action={() => void leave()} />
         </Sheet>}
       </>}
@@ -456,6 +431,7 @@ export function BackendConnect() {
         <p className="confirm-desc">即将访问 {current.url}。网页内容和登录信息不受 App 加密保护，请仅在可信家庭网络继续。</p>
         <SheetButtons label="继续打开" cancel={() => setOpenAdmin(false)} action={() => manage(true)} />
       </Sheet>}
-      {note && !formNote && !confirmLan && <p className="small muted" role="status">{note}</p>}
-    </div></>;
+      {note && !formNote && !confirmLan && !(current && (connected || pairedRecords)) &&
+        <p className="small muted" role="status">{note}</p>}
+    </SettingsPage>;
 }

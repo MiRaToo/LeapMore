@@ -37,7 +37,7 @@ export function ExportRecords({ trips, charges, close, saved, singleCharge = fal
       setIssue('无法保存 CSV，请重试或选择其他保存位置。');
     } finally { setBusy(false); }
   }
-  return <Sheet title={singleCharge ? '导出充电记录' : '导出记录'} close={dismiss} swipeToClose={!busy} className="record-export-sheet">
+  return <Sheet title={singleCharge ? '导出充电记录' : '导出本机记录 CSV'} close={dismiss} swipeToClose={!busy} className="record-export-sheet">
     {singleCharge ? <p>{stamp(charges[0].startedAt)} · 脱敏 CSV</p> :
       <Seg label="导出范围" current={mode} choose={setMode} options={[['all', '全部记录'], ['range', '日期范围']]} disabled={busy} />}
     {mode === 'range' && <div className="record-export-dates">
@@ -46,6 +46,7 @@ export function ExportRecords({ trips, charges, close, saved, singleCharge = fal
     </div>}
     <p className="small muted" role="status">{mode === 'range' && !validRange ? '请选择有效的开始和结束日期。' : selected.length ?
       `${tripCount} 段行程 · ${selected.length - tripCount} 次充电` : '此范围内没有可导出的记录。'}</p>
+    {!singleCharge && <p className="tiny muted">仅含本机已加载的记录，不含位置。日期、里程和能耗仍属个人数据，请妥善保管。</p>}
     {issue && <p className="small error" role="alert">{issue}</p>}
     <SheetButtons cancel={dismiss} action={() => void save()} label={busy ? '正在导出…' : '导出 CSV'} disabled={!selected.length || busy} />
   </Sheet>;

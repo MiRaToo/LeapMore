@@ -16,7 +16,7 @@ import type { ControlSurface } from '../../platform/operationAuth';
 import { RemoteCommandError } from '../../data/cloud/remote';
 import { vehicleCredentialsRejected } from '../../data/cloud/LiveClient';
 import { SentryIndicator } from './Sentry';
-import { ChildPageLink } from '../../ui/pageNavigation';
+import { ChildPageLink, useOpenChildPage } from '../../ui/pageNavigation';
 import { SettingsPage } from '../settings/SettingsPage';
 import { DemoRoads } from './DemoRoads';
 import { AmapView, homeMapAnchor } from './AmapView';
@@ -171,6 +171,11 @@ function WidgetSyncStatus() {
   </Section>;
 }
 
+export function ShortcutControlSettings({ shortcutsTo }: { shortcutsTo?: string }) {
+  const scope = widgetDirectScope(useModelContext());
+  return <SurfaceControlSettings key={scope} surface="shortcut" scope={scope} shortcutsTo={shortcutsTo} />;
+}
+
 function SurfaceControlSettings({ scope, surface, shortcutsTo }: { scope: string; surface: ControlSurface; shortcutsTo?: string }) {
   const model = useModelContext();
   const qc = useQueryClient();
@@ -225,12 +230,12 @@ function SurfaceControlSettings({ scope, surface, shortcutsTo }: { scope: string
     isError || widget && support.isError ? '无法读取控车设置。' :
     widget && support.data === false ? '当前系统版本的桌面卡片会打开 App。' :
     widget ? '仅对本车的桌面小、中、大卡片生效。' :
-    ios ? '此设置同时用于本车的控制中心和快捷指令。' : '仅对本车的系统快捷设置磁贴生效。';
-  return <Section title={widget ? '桌面控车' : shortcutTitle}>
+    ios ? '同时用于本车的控制中心和快捷指令。开启后仍需确认操作。' : '仅对本车的系统快捷设置磁贴生效。';
+  return <Section title={widget ? '桌面控车' : ios ? '控车验证' : shortcutTitle}>
     <Row list icon="doorLock" title={widget ? '免密码控车' : label} sub={detail}
       right={<Switch checked={enabled === true && supported} label={label}
         disabled={busy || !canEnable} action={() => { setNote(''); if (enabled) void change(false); else setEditing(true); }} />} />
-    {shortcutsTo && <Row list icon="gear" title={ios ? '添加控制到控制中心' : '配置快捷方式'} to={shortcutsTo} />}
+    {shortcutsTo && <Row list icon="gear" title="配置快捷方式" to={shortcutsTo} keepOrigin />}
     {!editing && note && <p className="tiny muted" role="status">{note}</p>}
     {editing && <Sheet title={'开启' + label} swipeToClose={!busy} close={() => {
       if (!busy) { setEditing(false); setPin(''); setNote(''); }
@@ -334,12 +339,12 @@ function WidgetLocation() {
 export function WidgetPreview() {
   const platform = Capacitor.getPlatform();
   const phone = platform === 'android' || (platform === 'web' && /Android/i.test(navigator.userAgent)) ? 'android' : 'ios';
-  const title = platform === 'ios' ? '桌面卡片与控制中心' : '桌面卡片与快捷方式';
+  const title = platform === 'ios' ? '桌面小组件' : '桌面卡片与快捷方式';
   const [size, setSize] = useState<WidgetSize>('medium');
-  const navigate = useNavigate();
+  const openChild = useOpenChildPage();
   const qc = useQueryClient();
   async function pin() {
-    if (!await widgetBridge.pin(size, size === 'small' ? 2 : width)) return navigate('/widgets/guide');
+    if (!await widgetBridge.pin(size, size === 'small' ? 2 : width)) return openChild('/widgets/guide');
     // Recheck placement after the system's confirmation sheet closes.
     window.setTimeout(() => void qc.invalidateQueries({ queryKey: ['large-widget-installed'] }), 4000);
   }
@@ -350,7 +355,7 @@ export function WidgetPreview() {
   const colors = Object.fromEntries(Object.entries(widgetPalette[model.colorScheme]).map(([role, color]) => ['--widget-' + role, color]));
   const fromMine = params.get('from') === 'mine';
   const scope = widgetDirectScope(model);
-  if (guide) return <SettingsPage title="添加到桌面" parent={title} back="/widgets" className="widget-guide">
+  if (guide) return <SettingsPage title="添加到桌面" back="/widgets" className="widget-guide">
     <ol>{widgetSteps[phone].map(([title, text], index) =>
       <li key={title}><span>{index + 1}</span><div><b>{title}</b><p>{text}</p></div></li>)}</ol>
   </SettingsPage>;
@@ -359,7 +364,7 @@ export function WidgetPreview() {
   const soc = value(current.soc) + (current.soc === null ? '' : '%');
   const fuel = value(current.fuel) + (current.fuel === null ? '' : '%');
   const available = !model.expired && model.scenario !== 'offline' && model.scenario !== 'stale';
-  return <SettingsPage title={title} back={fromMine ? '/mine' : '/home'} parent={fromMine ? '我的' : '首页'} className="widget-page">
+  return <SettingsPage title={title} back={fromMine ? '/mine' : '/home'} className="widget-page">
     <ControlNotice />
     <figure className="widget-desktop" data-phone={phone} data-columns={size === 'small' ? 2 : columns}>
       <section className={'widget widget-' + size} style={colors as CSSProperties} aria-label="桌面预览">
@@ -412,8 +417,7 @@ export function WidgetPreview() {
     </button>}
     {platform === 'ios' && <WidgetSyncStatus />}
     <SurfaceControlSettings key={'widget:' + scope} surface="widget" scope={scope} />
-    {(platform === 'ios' || platform === 'android') &&
-      <SurfaceControlSettings key={'shortcut:' + scope} surface="shortcut" scope={scope} shortcutsTo={'/quick-controls?from=widgets' + (fromMine ? '&entry=mine' : '')} />}
+    {platform === 'android' && <ShortcutControlSettings shortcutsTo={'/quick-controls?from=widgets' + (fromMine ? '&entry=mine' : '')} />}
     <Row list icon="layout" title={platform === 'android' ? '手动添加指南' : '添加到桌面'} to="/widgets/guide" keepOrigin />
   </SettingsPage>;
 }

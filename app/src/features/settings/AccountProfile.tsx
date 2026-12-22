@@ -97,11 +97,10 @@ export function AccountProfile({ edit = false }: { edit?: boolean }) {
   return <div className="profile">
     <ChildPageLink className="profile-edit" aria-label="编辑个人资料" to="/mine/profile">
       <Avatar image={profile.avatar} />
-      <span className="profile-name"><b>{profile.name || defaultName}</b>
-        <small className="muted">{m.mode === 'ha' ? '只读连接' : m.backendInfo ? new URL(m.backendInfo.url).host : '车辆账号' + (phone ? ' · ' + phone.replace(/\*+/g, '••••') : '')}</small>
+      <span className="profile-name"><b>{profile.name || '未设置昵称'}</b>
+        <small className="muted">编辑个人资料{phone && ' · ' + phone.replace(/\*+/g, '••••')}</small>
       </span><Icon name="chevron" size={16} />
     </ChildPageLink>
-    {m.expired && (m.mode === 'backend' ? <Link className="link" to="/backend">管理后端连接</Link> :
-      <Link className="link" to="/login">重新登录</Link>)}
+    {m.expired && m.mode !== 'backend' && <Link className="link" to="/login">重新登录</Link>}
   </div>;
 }

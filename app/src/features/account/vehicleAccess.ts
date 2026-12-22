@@ -1,4 +1,4 @@
-import type { Vehicle } from '../../data/types.ts';
+import type { Capability, Vehicle } from '../../data/types.ts';
 
 const direct = [
   ['basic', 'lock', '基础授权', '解锁、闭锁车辆'],
@@ -14,9 +14,17 @@ const backend = [
   direct[3],
 ] as const;
 
-// With a history-only connection the vehicle, state and controls still belong to the phone account.
-export function vehicleAccessRows(fullBackend: boolean, car: Vehicle, canSee: (grant: keyof NonNullable<Vehicle['grants']>) => boolean,
+// Match the names in the standalone server's pairing and access controls.
+const serverLabels = {
+  state: '基础车况', control: '远程控车', location: '位置与轨迹', mileage: '行程、里程与能耗',
+  media: '车图与媒体', bluetoothStatus: '检查蓝牙绑定资格',
+} as const;
+
+// A record-only connection keeps the phone account's grants. With an older
+// backend whose kind is unknown, retain the original labels.
+export function vehicleAccessRows(source: boolean | 'server' | 'ha', car: Vehicle, canSee: (grant: keyof NonNullable<Vehicle['grants']>) => boolean,
   uncertain = false, checkingControl = false) {
+  const fullBackend = !!source;
   const access = car.backendAccess;
   const rows = fullBackend && access ? [
     ...backend,
@@ -28,9 +36,26 @@ export function vehicleAccessRows(fullBackend: boolean, car: Vehicle, canSee: (g
       key === 'media' || key === 'bluetoothStatus' ? access?.[key] === true :
       key === 'basic' || canSee(key);
     const pending = fullBackend && (uncertain && granted || key === 'control' && checkingControl);
-    return { key, icon, label, description, granted: granted && !pending,
+    const title = source === 'server' && key !== 'basic' ? serverLabels[key] : label;
+    return { key, icon, label: title, description, granted: granted && !pending,
       status: pending ? '待核实' : key === 'basic' ? '必选' : granted ? '已授权' : '未授权' };
   });
+}
+
+export function accessSummary(rows: ReturnType<typeof vehicleAccessRows>) {
+  if (rows.some(row => row.status === '待核实')) return '待核实';
+  const missing = rows.filter(row => !row.granted).length;
+  return missing ? missing + ' 项未授权' : '已授权 ' + rows.length + ' 项';
+}
+
+export function capabilityGroups(rows: readonly Capability[]) {
+  const available: Capability[] = [], limited: Capability[] = [], bluetooth: Capability[] = [];
+  for (const row of rows) {
+    if (row.key === 'bluetooth') bluetooth.push(row);
+    else if (row.status === 'available') available.push(row);
+    else limited.push(row);
+  }
+  return { available, limited, bluetooth };
 }
 
 export function controlAccessSummary(options: {
@@ -57,7 +82,7 @@ export function controlAccessSummary(options: {
 
 export function backendControlHint(kind: 'ha' | 'server' | undefined, upstreamUnavailable: boolean) {
   if (upstreamUnavailable) return '后端已授权，当前零跑账号暂无可用的控车权限，请检查车辆分享授权。';
-  return (kind === 'ha' ? '在 HA「零跑汽车」中打开这辆车的配置' :
-    '在后端管理页打开「已配对设备」，找到这辆车') +
-    '，分别调整本机的远程控制、位置、车图和媒体权限。保存后点「刷新授权」，无需重新配对。';
+  return (kind === 'ha' ? '在 HA「零跑汽车」中打开这辆车的配置，分别调整本机的远程控制、位置、车图和媒体权限。' :
+    '在后端管理台的「已配对的手机」中找到这部手机和车辆，可调整远程控车、位置与轨迹、车图与媒体权限。') +
+    '保存后点「刷新授权」，无需重新配对。';
 }

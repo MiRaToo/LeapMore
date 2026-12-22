@@ -4,7 +4,8 @@ import { QueryClient } from '@tanstack/react-query';
 import { backendRangeKm, backendReportTime, backendStateDelayed, capabilityKey, recheckBackendAccess, visibleCapabilities } from '../src/data/backend/access.ts';
 import { backendState, backendVehicles, restrictVehicle, type BackendState } from '../src/data/backend/protocol.ts';
 import type { Vehicle, Capability } from '../src/data/types.ts';
-import { backendControlHint, vehicleAccessRows } from '../src/features/account/vehicleAccess.ts';
+import { accessSummary, backendControlHint, capabilityGroups, vehicleAccessRows } from '../src/features/account/vehicleAccess.ts';
+import { backendConnectionStatus, connectionTime } from '../src/features/account/connectionStatus.ts';
 
 const now = 1_800_000_000_000;
 const car = (control: boolean): Vehicle => ({
@@ -26,6 +27,53 @@ const queryClient = () => new QueryClient({ defaultOptions: { queries: { staleTi
 const scope = 'backend:phone:car-1';
 const key = ['cloud', 'state', scope];
 const signal = () => new AbortController().signal;
+
+test('pairing and previous recording health do not override live connection failures or unknown state', () => {
+  const live = {
+    backendInfo: { kind: 'server' as const, url: 'https://private.invalid' },
+    scenario: 'normal', expired: false, vehicle: car(true), current: report(true),
+    cloudDiagnostics: { listStatus: 'success', stateStatus: 'success' } as const,
+    recorderCheck: { status: 'healthy' },
+  };
+  const status = (update: Partial<Parameters<typeof backendConnectionStatus>[0]>) => backendConnectionStatus({ ...live, ...update });
+  assert.deepEqual(status({}), { label: '已连接', summary: '个人后端 · 已连接', attention: false });
+  assert.equal(status({ vehicle: undefined }).label, '已配对');
+  assert.equal(status({ cloudDiagnostics: { listStatus: 'pending', stateStatus: 'pending' } }).label, '正在连接');
+  assert.equal(status({ scenario: 'stale' }).label, '上报延迟');
+  assert.equal(status({ scenario: 'stale', current: { reportedAt: null } }).label, '待检查');
+  for (const cloudDiagnostics of [{ listStatus: 'error', stateStatus: 'success' }, { listStatus: 'success', stateStatus: 'error' }] as const) {
+    const failed = status({ scenario: 'stale', cloudDiagnostics });
+    assert.equal(failed.label, '连接中断');
+    assert.equal(failed.attention, true);
+  }
+  assert.equal(status({ scenario: 'offline', expired: true }).label, '需重新授权');
+  assert.equal(status({ scenario: 'offline', backendIssue: 'upstream_auth' }).label, '需重新授权');
+  assert.equal(status({ backendInfo: { kind: 'ha' } }).summary, 'Home Assistant · 已连接');
+});
+
+test('connection times use local seconds, include the full date before today and never fill an unknown clock', () => {
+  const today = new Date(2026, 0, 1, 0, 0, 1).getTime();
+  assert.equal(connectionTime(today, today), '00:00:01');
+  assert.equal(connectionTime(today - 2000, today), '2025-12-31 23:59:59');
+  for (const missing of [undefined, null, 0, -1, NaN, Infinity]) assert.equal(connectionTime(missing, today), '未知');
+});
+
+test('the management summary counts grants, not capabilities, and only known available features are folded', () => {
+  const selected = car(true);
+  const rows = vehicleAccessRows('server', selected, key => selected.grants![key]);
+  assert.deepEqual(rows.map(row => row.label), ['基础车况', '远程控车', '位置与轨迹', '行程、里程与能耗', '车图与媒体', '检查蓝牙绑定资格']);
+  assert.equal(accessSummary(rows), '4 项未授权');
+  assert.equal(accessSummary(vehicleAccessRows('server', selected, () => true, true)), '待核实');
+  assert.equal(accessSummary(vehicleAccessRows(false, selected, () => true)), '已授权 4 项');
+  const available = capabilities(true);
+  const limited: Capability[] = [
+    { key: 'windows', label: '车窗', status: 'signal_missing', reason: '尚无上报' },
+    { key: 'charge', label: '预约充电', status: 'pending' },
+    { key: 'healthCharging', label: '健康充电', status: 'unsupported', reason: '车型不支持' },
+  ];
+  const bluetooth: Capability[] = [{ key: 'bluetooth', label: '蓝牙资格', status: 'available' }];
+  assert.deepEqual(capabilityGroups([...limited, ...available, ...bluetooth]), { limited, available, bluetooth });
+});
 
 test('refresh applies grants and revocations without a new pairing, even when the car report clock does not move', async () => {
   const qc = queryClient();
@@ -152,7 +200,7 @@ test('state visibility, device settings and upstream controls remain independent
   assert.deepEqual(rows.filter(r => r.granted).map(r => r.key), ['state']);
   assert.match(backendControlHint('ha', true), /分享授权/);
   assert.match(backendControlHint('ha', false), /HA.*这辆车的配置.*远程控制.*位置.*车图和媒体.*无需重新配对/);
-  assert.match(backendControlHint('server', false), /已配对设备.*远程控制.*位置.*车图和媒体.*无需重新配对/);
+  assert.match(backendControlHint('server', false), /已配对的手机.*远程控车.*位置与轨迹.*车图与媒体.*无需重新配对/);
   assert.equal(restrictVehicle(checked, report(true)).grants?.control, false);
   const legacy = { media: false, bluetoothStatus: false, historyOnly: false };
   assert.doesNotThrow(() => backendVehicles([{ ...car(true), backendAccess: legacy }]));

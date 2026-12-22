@@ -24,3 +24,10 @@
   .period-row { grid-template-columns: minmax(0,.93fr) minmax(0,1.07fr) auto; gap: 4px; }
   .tariff-stepper button { width: 28px; }
 }
+.expense-tariff {
+  display: flex; justify-content: space-between; align-items: center; gap: 8px;
+  color: var(--text2); font-size: 12px; margin: 5px 0 -8px;
+}
+.expense-tariff .tariff-action, .charge-cost-actions .tariff-action {
+  display: inline-flex; align-items: center; gap: 3px; min-height: var(--tap-size); flex: none; font-size: 13px;
+}
