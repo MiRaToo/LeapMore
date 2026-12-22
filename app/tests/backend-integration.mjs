@@ -148,6 +148,9 @@ export async function openPhoneRecords(phone, origin, vin) {
     localStorage.setItem('leapmore.source', JSON.stringify('phone'));
   })()`);
   await phone.reload();
+  // The management window or a transfer preview may still own focus. The
+  // phone starts polling only once its WebView returns to the foreground.
+  await phone.send('Page.bringToFront');
   await until(phone, '!!document.querySelector(".resume-login")', 'direct session');
   const mod = await phone.run(`performance.getEntriesByType('resource')
     .find(entry => new URL(entry.name).pathname === '/src/data/cloud/LiveClient.ts').name`);
