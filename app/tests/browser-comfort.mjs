@@ -33,7 +33,7 @@ try {
   await b.click('.consent .link');
   await until('!!document.querySelector(".welcome-sheet")');
   await b.click('.welcome-sheet .btn');
-  await b.click('.login-alternatives button');
+  await b.run(`[...document.querySelectorAll('.login-alternatives button')].find(button => button.textContent.trim() === '使用演示账号').click()`);
   await until('!!document.querySelector(".vcard")');
   await b.run('[...document.querySelectorAll(".vcard")].find(node => node.textContent.includes("C16")).click()');
   await b.run('[...document.querySelectorAll("button")].find(node => node.textContent === "进入车辆").click()');

@@ -389,7 +389,9 @@ async function run() {
   // when the global service, phone control, and the existing history are all working.
   await admin.run(`const second = document.querySelectorAll('#vehicles form')[1];
     second.querySelector('[type=checkbox]').click(); second.querySelector('button').click()`);
-  await shows(admin, '已更新后台记录设置');
+  await until(admin, `(document.body.innerText.includes('后台采集已关闭') || document.body.innerText.includes('已更新后台记录设置')) &&
+    document.querySelectorAll('#vehicles form')[0].querySelector('[type=checkbox]').checked &&
+    !document.querySelectorAll('#vehicles form')[1].querySelector('[type=checkbox]').checked`, 'second car paused independently');
   await admin.run(`document.querySelectorAll('#cars input')[1].click();
     if (!document.querySelector('#scopes [value=control]').checked) document.querySelector('#scopes [value=control]').click();
     document.querySelector('#history-purpose').click();`);

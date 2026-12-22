@@ -236,7 +236,9 @@ wss.on('connection', socket => {
         const start = at - 40 * 86_400_000;
         return ok({ ...scope, vin, contract_version: 1, snapshot_id: 'older-expenses', coverage: 'complete',
           requested_range: { from_ms: msg.from_ms, to_ms: msg.to_ms }, rows: [{ record_id: 'older-dc',
-            phase: 'completed', started_at_ms: start, ended_at_ms: start + 40 * minute, charge_type: 'dc', energy: { kwh: 20 } }], has_more: false });
+            phase: 'completed', started_at_ms: start, ended_at_ms: start + 40 * minute, charge_type: 'dc',
+            energy: { kwh: 20, basis: 'battery_vehicle_estimate', evidence: 'estimated', sources: ['power'], coverage: 'complete' } }],
+          has_more: false });
       }
     }
     if (msg.vin === secondVin && msg.type === 'leapmotor/trips/list') return ok({ vin: secondVin, trips: [{ id: 'second-trip',
