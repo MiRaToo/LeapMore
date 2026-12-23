@@ -1,3 +1,4 @@
+import { vinTrackQuery } from './vinTrack';
 import { TariffButton, TariffSheet } from './TariffSheet';
 import { RecordingStatus } from './BackendRecording';
 import { EndTripButton, ManualTripCard } from './ManualTripCard';
@@ -311,6 +312,7 @@ export function RecordsPage({ tab, active, view, changeView, readings }: {
     <div className="page records-page" data-platform={Capacitor.getPlatform()}>
     <PullToRefresh enabled={active && permitted} refreshing={refreshing} onRefresh={refresh} label="刷新记录" />
     {!permitted ? <MileageNotice /> : <>
+      {m.vinHistoryError && <Hint kind="warn">暂时无法合并本机其他账号的历史，当前连接的记录仍可查看。</Hint>}
       {m.usesHA && (m.recordService.issue || m.ha.error) && <RecordConnectionNotice key={m.tripScope} />}
       {!m.recordsViaBackend && m.source === 'ha' && !m.ha.vin && <Hint>{m.ha.identifying ? '正在识别 HA 车辆…' : '需要连接 HA 并识别到车辆。'} <Link className="link" to="/ha">设置 HA</Link></Hint>}
       {cloudRecords && m.background.supported && !m.background.active && !m.background.busy &&
@@ -618,8 +620,10 @@ function TripDetailContent({ trip, loading = false, restoringSession = false, ac
     },
   });
   const temperatures = useRecordTemperatures(trip, active);
-  const samples = useMemo(() => tripTimeline(trip, showRoute ? track.data : undefined), [trip, showRoute, track.data]);
-  const speedSamples = showRoute && track.data?.length ? track.data : trip?.speeds;
+  const cached = useQuery(vinTrackQuery(showRoute && !track.data?.length ? m.localTrack(trip) : undefined, trip, 'detail'));
+  const points = showRoute ? track.data?.length ? track.data : cached.data : undefined;
+  const samples = useMemo(() => tripTimeline(trip, points), [trip, points]);
+  const speedSamples = points?.length ? points : trip?.speeds;
   const route = useMemo(() => showRoute ? samples.flatMap(sample => sample.position && sample.position.coordinate !== 'unknown'
     ? [{ ...mapPoint(sample.position), speed: sample.value }]
     : []) : [], [showRoute, samples]);
@@ -633,7 +637,7 @@ function TripDetailContent({ trip, loading = false, restoringSession = false, ac
   const resolveEndpoints = showRoute && !m.simulated && !active && trip?.endedAt != null;
   const firstAddress = useAmapAddress(resolveEndpoints ? first : null).data;
   const lastAddress = useAmapAddress(resolveEndpoints ? last : null).data;
-  const routePending = !first && (loading || track.isFetching || singleTrack.isFetching || !!haId && m.ha.identifying);
+  const routePending = !first && (loading || track.isFetching || cached.isFetching || singleTrack.isFetching || !!haId && m.ha.identifying);
   const displayMap = restoringSession || showRoute;
   const liveTrip = trip?.source === 'live';
   const showSamples = samples.some(row => row.value != null || row.soc != null) || temperatures.some(row => row.value != null);
@@ -675,7 +679,7 @@ function TripDetailContent({ trip, loading = false, restoringSession = false, ac
         { icon: 'battery', label: liveTrip || trip?.energyBasis === 'soc' ? '估算耗电' : '耗电', reading: value(trip?.energyKwh, 1), unit: 'kWh' },
         { icon: 'bolt', label: '百公里电耗', reading: value(trip?.efficiency, 1), unit: 'kWh/100km' },
         { icon: 'gauge', label: active ? '实时车速' : '平均速度', reading: value(active ? speed : trip?.avgSpeedKmh), unit: 'km/h' },
-        { icon: 'locate', label: '轨迹点', reading: value(showRoute ? trip?.pointCount : null), unit: '个' },
+        { icon: 'locate', label: '轨迹点', reading: value(showRoute ? route.length || trip?.pointCount : null), unit: '个' },
       ]} />
       {trip && <MoreTripMetrics trip={trip} samples={samples} topHandle={topHandle}
         footer={trip.gap && <div className="detail-source">采样存在缺口</div>} />}
@@ -941,7 +945,7 @@ function ClearRecords({ close }: { close: () => void }) {
   }
   return <Sheet title="清除本机记录？" sub={isVehicleVin(vin) ? '本车 · 尾号 ' + vin.slice(-4) : undefined}
     close={busy ? undefined : close} dismissOnBackdrop={false} swipeToClose={!busy}>
-    <p id={description} className="confirm-desc">将永久删除这部手机上本车的记录，并暂停本机记录和自动同步。后端和云端数据保留。建议先导出备份。</p>
+    <p id={description} className="confirm-desc">将清除当前连接下本车的本机记录，隐藏其他账号已合并的历史，并暂停本机记录和自动同步。其他账号的原记录和服务器数据保留。建议先导出备份。</p>
     <form onSubmit={event => { event.preventDefault(); void clear(); }}>
       <label className="small">输入「{clearConfirmation}」确认
         <span className="field"><input aria-label="输入清除本机记录" aria-describedby={description} disabled={busy}
@@ -1005,10 +1009,10 @@ export function DataManagement() {
     </Section>
     {owner && <Section title="切换连接">
       <Row icon="refresh" title="本机历史迁移" label="本机历史迁移"
-        sub="用一次性迁移码在本机复制同一辆车的记录" onClick={() => open('transfer')} />
+        sub="同车历史自动合并，也可用迁移码保存独立副本" onClick={() => open('transfer')} />
     </Section>}
     <Section className="record-clear">
-      <Row icon="trash" title={clearConfirmation} label={clearConfirmation} sub="仅清除本车的本机数据，无法撤销" onClick={() => open('clear')} />
+      <Row icon="trash" title={clearConfirmation} label={clearConfirmation} sub="清除当前连接的记录并隐藏本车已合并历史" onClick={() => open('clear')} />
     </Section>
     {visible === 'transfer' && <TransferHistory close={close} />}
     {visible === 'archive' && <ExportArchive close={close} />}

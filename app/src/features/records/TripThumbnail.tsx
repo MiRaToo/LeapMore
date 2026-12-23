@@ -1,3 +1,4 @@
+import { vinTrackQuery } from './vinTrack';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useQueries } from '@tanstack/react-query';
 import { useModelContext } from '../context';
@@ -25,7 +26,7 @@ function drawableRuns(points: (Point | undefined)[]) {
 }
 
 export function TripThumbnail({ trips, mapStyle, daily = false }: { trips: Trip[]; mapStyle: MapStyle; daily?: boolean }) {
-  const { ha, canSeeTripLocation, usesHA, simulated } = useModelContext();
+  const { ha, canSeeTripLocation, usesHA, simulated, localTrack } = useModelContext();
   const permitted = trips.some(canSeeTripLocation);
   const element = useRef<HTMLDivElement>(null);
   const [near, setNear] = useState(false);
@@ -52,12 +53,18 @@ export function TripThumbnail({ trips, mapStyle, daily = false }: { trips: Trip[
       enabled: connected, staleTime: 30 * 60_000, gcTime: 30 * 60_000, retry: false,
     };
   }) });
+  const cached = useQueries({ queries: !near || !permitted ? [] : trips.flatMap(trip => {
+    const track = canSeeTripLocation(trip) && localTrack(trip);
+    if (!track || remote.some((row, index) => row === trip && previews[index].data?.length)) return [];
+    return [vinTrackQuery(track, trip, 'preview')];
+  }) });
   const local = useMemo(() => near && permitted ? trips.filter(canSeeTripLocation).flatMap(trip => drawableRuns(trip.route)) : [],
     [near, permitted, trips, config?.hideLocation]);
-  const runs = previews.length ? local.concat(
+  const runs = local.concat(
+    cached.flatMap(query => drawableRuns(query.data?.map(sample => sample.position) ?? [])),
     previews.flatMap(query => drawableRuns(query.data?.map(sample => sample.position) ?? [])),
-  ) : local;
-  const loading = permitted && (!near || previews.some(query => query.isFetching));
+  );
+  const loading = permitted && (!near || cached.some(query => query.isFetching) || previews.some(query => query.isFetching));
   const unavailable = previews.some(query => query.isError || !connected && !query.data);
   const label = !permitted ? '定位未授权' : runs.length ? daily ? '当日合并轨迹' : '行程轨迹缩略图' :
     loading ? '正在读取轨迹' : unavailable ? '轨迹暂不可用' : daily ? '当天无轨迹' : '暂无轨迹';

@@ -3,7 +3,6 @@ import { useQuery } from '@tanstack/react-query';
 import { localDay } from '../../data/ha/measurements';
 import { haChargeSessions, haOlderChargeSessions } from '../../data/ha/ledger';
 import { chargeCostTotals, chargeWindowStart } from '../../data/tariff';
-import { combineCharges } from '../../data/combinedRecords';
 import { chargeEnergy } from '../../data/recordEnergy';
 import { StatIcon } from './PeriodMetric';
 import { TariffButton } from './TariffSheet';
@@ -32,10 +31,10 @@ export function useExpenseCharges(m: ReturnType<typeof useModelContext>, days: n
     if (!useHA || m.simulated) return m.records.charges;
     const rows = [...new Map([...(days === 90 && older.data ? older.data.charges : []),
       ...m.ha.records.charges, ...(recent.data ?? [])].map(charge => [charge.id, charge])).values()];
-    const combined = combineCharges(m.cloudRecords.charges, rows);
+    const combined = m.combineHistory({ trips: [], charges: m.cloudRecords.charges }, { trips: [], charges: rows }, true).charges;
     const visible = m.visibleCharges(combined.charges, combined.aliases);
     return m.live ? visible.map(row => chargeEnergy(row, m.energySettings)) : visible;
-  }, [days, useHA, m.live, m.simulated, m.records.charges, m.ha.records.charges, m.cloudRecords.charges, m.visibleCharges, m.energySettings, recent.data, older.data]);
+  }, [days, useHA, m.live, m.simulated, m.records.charges, m.ha.records.charges, m.cloudRecords.charges, m.visibleCharges, m.combineHistory, m.energySettings, recent.data, older.data]);
   const partial = m.usesHA && useHA && (recent.isError ||
     (days === 90 && !older.isFetching && (older.isError || older.data?.coverage !== 'complete')));
   return { charges, partial, loading: useHA && (recent.isLoading || days === 90 && older.isLoading) };

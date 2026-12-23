@@ -324,8 +324,8 @@ export function BackendConnect() {
           </div>)}
           {!review.vehicles.length && <p>未找到可用车辆，请在后端检查设备权限。</p>}
         </Section>
-        {direct && <Hint kind="warn" icon="alert">切换后会清除手机上的零跑会话，停止本机直连采集并暂停直连蓝牙钥匙。切回直连时需重新登录、开通蓝牙钥匙并授权快捷操作。若要迁移本机历史，请先取消配对，到「数据管理」生成迁移码。</Hint>}
-        <p className="small muted">本机历史与设置会保留。配对不会自动开通蓝牙钥匙。车主和共享用户可到「车辆控制」里的「蓝牙钥匙」查看本机资格。</p>
+        {direct && <Hint kind="warn" icon="alert">切换后会清除手机上的零跑会话，停止本机直连采集并暂停直连蓝牙钥匙。切回直连时需重新登录、开通蓝牙钥匙并授权快捷操作。</Hint>}
+        <p className="small muted">同一 VIN 的本机历史和手填电费将自动合并，轨迹和充电地点需当前账号有定位权限。配对不会自动开通蓝牙钥匙。车主和共享用户可到「车辆控制」里的「蓝牙钥匙」查看本机资格。</p>
         <button className="btn accent" type="button" disabled={busy || direct === undefined || !review.vehicles.length} onClick={() => void confirm()}>确认连接</button>
         <button className="btn ghost" type="button" disabled={busy} onClick={() => void cancel()}>取消配对</button>
       </> : <>
@@ -413,8 +413,8 @@ export function BackendConnect() {
           {recordsOnly ? '断开记录后端' : '断开这部手机'}</button>
         {disconnect && <Sheet title={recordsOnly ? '断开记录后端？' : '断开这部手机？'}
           close={busy ? undefined : () => setDisconnect(false)}>
-          {recordsOnly ? <p className="confirm-desc">手机直连和本机记录会保留，原后端记录将不再显示。断开后可重新选择原有 HA 同步。</p> : <>
-            <p className="confirm-desc">断开后需要重新登录或配对。本机记录会保留，重新配对将使用独立的记录空间。其他设备与后端采集不受影响。</p>
+          {recordsOnly ? <p className="confirm-desc">手机直连和已保存在本机的同车历史会保留。断开后可重新选择原有 HA 同步。</p> : <>
+            <p className="confirm-desc">断开后需要重新登录或配对。本机记录会保留，同一车辆重新获得里程授权后会自动合并历史。其他设备与后端采集不受影响。</p>
             <p className="small muted">在手机上登录同一子账号可能使后端下线，也可能清除旧设备的蓝牙钥匙记录。请先在「蓝牙钥匙」核对本机记录。</p>
           </>}
           {m.historyOwner && !busy && <ChildPageLink className="btn secondary sm" to="/data-management?open=transfer">

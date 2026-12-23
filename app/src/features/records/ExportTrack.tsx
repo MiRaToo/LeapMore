@@ -1,3 +1,4 @@
+import { vinTrackQuery } from './vinTrack';
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { haTripTrack } from '../../data/ha/ledger';
@@ -31,7 +32,9 @@ export function ExportTrack({ trip, close }: { trip: Trip; close: () => void }) 
     networkMode: 'offlineFirst', staleTime: 5 * 60_000, retry: false,
   });
   const temperatures = useRecordTemperatures(trip);
-  const record = useMemo(() => withTrackSamples(trip, track.data, temperatures), [trip, track.data, temperatures]);
+  const cached = useQuery(vinTrackQuery(permitted && !track.data?.length ? m.localTrack(trip) : undefined, trip, 'export'));
+  const points = track.data?.length ? track.data : cached.data;
+  const record = useMemo(() => withTrackSamples(trip, points, temperatures), [trip, points, temperatures]);
   const count = useMemo(() => trackPointCount(record), [record]);
   const [format, setFormat] = useState<'csv' | 'png'>('csv');
   const map = useAmapKey(format === 'png');
@@ -51,7 +54,7 @@ export function ExportTrack({ trip, close }: { trip: Trip; close: () => void }) 
       action.current = undefined;
     };
   }, [m.profileScope, m.tripScope, m.vehicleId, trip.id, permitted]);
-  const loading = track.isLoading || !!id && m.ha.identifying && !vin;
+  const loading = cached.isLoading || track.isLoading || !!id && m.ha.identifying && !vin;
   const disabled = !permitted || busy || loading || !count || (format === 'png' && !map.ready);
   async function save(withMap = true) {
     if (disabled || action.current) return;

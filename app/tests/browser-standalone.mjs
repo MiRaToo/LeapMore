@@ -87,7 +87,8 @@ async function receiveTransfer(code) {
   };
   await phone.run('location.hash="/records?tab=charges"');
   await shows(phone, '充电');
-  assert.equal(await phone.run('document.body.innerText.includes("23.45")'), false);
+  await shows(phone, '23.45');
+  console.log('PASS same VIN after switching accounts, manual cost visible before entering any transfer code');
   await localHistory();
   await press('接收历史');
   const matching = () => phone.run(`(async () => {

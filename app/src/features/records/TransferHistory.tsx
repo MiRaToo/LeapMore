@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import { useModelContext } from '../context';
+import { readVinTrack } from '../../data/vinHistory';
 import { copyHistory } from '../../data/historyCopy';
 import { acceptTransfer, cancelTransfer, prepareTransfer } from '../../data/historyTransfer';
 import { haTripTrack } from '../../data/ha/ledger';
@@ -37,11 +38,14 @@ export function TransferHistory({ close }: { close: () => void }) {
         if (!signal.aborted) setCode('');
       } else if (tab === 'make') {
         const rows = copyHistory({ trips, charges }, includeLocation, m.chargeFees);
-        if (includeLocation && m.ha.config && m.ha.vin === from.vin && !m.ha.config.hideLocation) {
+        if (includeLocation) {
           for (const [index, trip] of trips.entries()) {
-            if (!trip.id.startsWith('ha-trip-') || !m.canSeeTripLocation(trip)) continue;
+            if (!m.canSeeTripLocation(trip)) continue;
             signal.throwIfAborted();
-            const track = await haTripTrack(m.ha.config, m.ha.vin, trip.id.slice(8), signal, 20_000, 'saved-only');
+            const cached = m.localTrack(trip);
+            const current = trip.id.startsWith('ha-trip-') && m.ha.config && m.ha.vin === from.vin && !m.ha.config.hideLocation
+              ? await haTripTrack(m.ha.config, m.ha.vin, trip.id.slice(8), signal, 20_000, 'saved-only') : [];
+            const track = current.length || !cached ? current : await readVinTrack(cached, trip, false);
             const route = track.flatMap(sample => sample.position ? [sample.position] : []);
             if (route.length <= rows.trips[index].route.length) continue;
             rows.trips[index].route = route.map(({ at, lat, lon, coordinate, gapBefore }) => ({ at, lat, lon, coordinate, gapBefore }));
