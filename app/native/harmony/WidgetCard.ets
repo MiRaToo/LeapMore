@@ -78,13 +78,16 @@ struct WidgetCard {
   private get hasPressure(): boolean { return this.tireAlert || this.tireBars.length > 0; }
   private get compact(): boolean { return this.metrics.tier === 0; }
   private get splitRange(): boolean { return !this.small && !!this.electricRange && !!this.fuelRange; }
+  private get detailLabel(): number { return this.compact ? 10 : this.metrics.tier === 2 ? 12 : 11; }
+  private get detailValue(): number { return this.compact ? 12 : this.metrics.tier === 2 ? 16 : 14; }
+  private get socSize(): number { return this.small ? (this.compact ? 12 : 15) : this.splitRange ? 11 : 13; }
   private get rangeSize(): number {
     if (this.splitRange) return this.compact ? 14 : this.metrics.tier === 2 ? 19 : 17;
     return Math.min(this.metrics.range, this.metrics.tight ? 20 : this.compact ? 24 : this.metrics.tier === 2 ? 32 : 28);
   }
   private get carHeight(): number { return this.compact ? 56 : this.metrics.tier === 2 ? 82 : 70; }
   private get actionGap(): number { return this.small ? 3 : this.metrics.tight ? 1 : 2; }
-  private get titleSize(): number { return this.small ? 11 : this.compact ? 12 : this.large ? 15 : 13; }
+  private get titleSize(): number { return this.small ? (this.compact ? 11 : 12) : this.compact ? 12 : this.large ? 15 : 13; }
   private get dark(): boolean { return this.colorScheme === 'dark'; }
   private get surface(): Resource { return this.dark ? $r('app.color.widget_surface_dark') : $r('app.color.widget_surface_light'); }
   private get tile(): Resource { return this.dark ? $r('app.color.widget_tile_dark') : $r('app.color.widget_tile_light'); }
@@ -139,7 +142,7 @@ struct WidgetCard {
   }
 
   @Builder socText() {
-    Text(this.soc).fontSize(this.small || this.splitRange ? 11 : 13).minFontSize(9).maxFontSize(this.small || this.splitRange ? 11 : 13)
+    Text(this.soc).fontSize(this.socSize).minFontSize(9).maxFontSize(this.socSize)
       .fontWeight(FontWeight.Medium).fontColor(this.ink).maxLines(1).accessibilityText('电量 ' + this.soc)
   }
 
@@ -160,7 +163,7 @@ struct WidgetCard {
   }
 
   @Builder charge() {
-    Text(this.power || this.charging).fontSize(this.small ? 10 : 11).minFontSize(8).maxFontSize(this.small ? 10 : 11)
+    Text(this.power || this.charging).fontSize(this.small ? this.detailLabel + 1 : 11).minFontSize(8).maxFontSize(this.small ? this.detailLabel + 1 : 11)
       .fontColor(this.chargeInk).maxLines(1).accessibilityText(this.charging + ' ' + this.power)
   }
 
@@ -213,29 +216,29 @@ struct WidgetCard {
       }.height('100%').layoutWeight(1).alignItems(HorizontalAlign.Start).justifyContent(FlexAlign.Center)
       if (this.hasArt) {
         Image(this.vehicleArt === 'c10' ? $r('app.media.widget_vehicle_c10') : $r('app.media.widget_vehicle_b10'))
-          .width(this.splitRange ? '42%' : '46%').height('100%').objectFit(ImageFit.Contain).accessibilityLevel('no')
+          .width(this.small || this.splitRange ? '42%' : '46%').height('100%').objectFit(ImageFit.Contain).accessibilityLevel('no')
       }
     }.width('100%').layoutWeight(1)
   }
 
   @Builder pressure(label: string, value: string) {
     Row({ space: 3 }) {
-      Text(label).fontSize(10).fontColor(this.muted).maxLines(1)
-      Text(value || '—').fontSize(12).minFontSize(9).maxFontSize(12).fontWeight(FontWeight.Medium).fontColor(this.ink).maxLines(1)
+      Text(label).fontSize(this.detailLabel).fontColor(this.muted).maxLines(1)
+      Text(value || '—').layoutWeight(1).textAlign(TextAlign.End).fontSize(this.detailValue).minFontSize(9).maxFontSize(this.detailValue).fontWeight(FontWeight.Bold).fontColor(this.ink).maxLines(1)
     }.layoutWeight(1).accessibilityGroup(true)
   }
 
   @Builder metric(label: string, value: string) {
     Row({ space: 4 }) {
-      Text(label).fontSize(this.demoMap ? 10 : 11).fontColor(this.muted).maxLines(1)
-      Text(value).layoutWeight(1).textAlign(TextAlign.End).fontSize(this.demoMap ? 11 : 13).minFontSize(9).maxFontSize(this.demoMap ? 11 : 13)
+      Text(label).fontSize(this.detailLabel).fontColor(this.muted).maxLines(1)
+      Text(value).layoutWeight(1).textAlign(TextAlign.End).fontSize(this.detailValue).minFontSize(9).maxFontSize(this.detailValue)
         .maxLines(1).fontWeight(FontWeight.Medium).fontColor(this.ink)
     }.width('100%').accessibilityGroup(true)
   }
 
   @Builder pressures() {
-    Column({ space: this.demoMap ? 2 : this.compact ? 5 : 8 }) {
-      Text(this.tireAlert ? '胎压异常 · bar' : '胎压 · bar').fontSize(11)
+    Column({ space: this.demoMap ? (this.compact ? 2 : 4) : this.compact ? 5 : 8 }) {
+      Text(this.tireAlert ? '胎压异常 · bar' : '胎压 · bar').fontSize(this.detailLabel)
         .fontColor(this.tireAlert ? this.sentryInk : this.muted).maxLines(1)
       Row({ space: 4 }) {
         this.pressure('左前', this.tireBars[0])
@@ -249,7 +252,7 @@ struct WidgetCard {
   }
 
   @Builder readings() {
-    Column({ space: this.demoMap ? 1 : this.compact ? 4 : 7 }) {
+    Column({ space: this.demoMap ? (this.compact ? 1 : 4) : this.compact ? 4 : 7 }) {
       this.metric('车门', this.locked === '锁状态未知' ? '—' : this.locked)
       this.metric('车内温度', this.inside)
       if (this.odometer) { this.metric('总里程', this.odometer) }

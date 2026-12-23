@@ -5,18 +5,18 @@
         android:layout_width="match_parent" android:textSize="10dp" />
     <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:baselineAligned="false">
         <TextView android:id="@+id/widget_front_left" style="@style/LeapWidgetLabel" android:layout_width="0dp"
-            android:layout_weight="1" android:textSize="10dp" android:autoSizeTextType="uniform"
-            android:autoSizeMinTextSize="8dp" android:autoSizeMaxTextSize="11dp" android:autoSizeStepGranularity="1dp" />
+            android:layout_weight="1" android:fontFamily="sans-serif-medium" android:textSize="12dp" android:autoSizeTextType="uniform"
+            android:autoSizeMinTextSize="8dp" android:autoSizeMaxTextSize="14dp" android:autoSizeStepGranularity="1dp" />
         <TextView android:id="@+id/widget_front_right" style="@style/LeapWidgetLabel" android:layout_width="0dp"
-            android:layout_weight="1" android:gravity="end" android:textSize="10dp" android:autoSizeTextType="uniform"
-            android:autoSizeMinTextSize="8dp" android:autoSizeMaxTextSize="11dp" android:autoSizeStepGranularity="1dp" />
+            android:layout_weight="1" android:gravity="end" android:fontFamily="sans-serif-medium" android:textSize="12dp" android:autoSizeTextType="uniform"
+            android:autoSizeMinTextSize="8dp" android:autoSizeMaxTextSize="14dp" android:autoSizeStepGranularity="1dp" />
     </LinearLayout>
     <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:baselineAligned="false">
         <TextView android:id="@+id/widget_rear_left" style="@style/LeapWidgetLabel" android:layout_width="0dp"
-            android:layout_weight="1" android:textSize="10dp" android:autoSizeTextType="uniform"
-            android:autoSizeMinTextSize="8dp" android:autoSizeMaxTextSize="11dp" android:autoSizeStepGranularity="1dp" />
+            android:layout_weight="1" android:fontFamily="sans-serif-medium" android:textSize="12dp" android:autoSizeTextType="uniform"
+            android:autoSizeMinTextSize="8dp" android:autoSizeMaxTextSize="14dp" android:autoSizeStepGranularity="1dp" />
         <TextView android:id="@+id/widget_rear_right" style="@style/LeapWidgetLabel" android:layout_width="0dp"
-            android:layout_weight="1" android:gravity="end" android:textSize="10dp" android:autoSizeTextType="uniform"
-            android:autoSizeMinTextSize="8dp" android:autoSizeMaxTextSize="11dp" android:autoSizeStepGranularity="1dp" />
+            android:layout_weight="1" android:gravity="end" android:fontFamily="sans-serif-medium" android:textSize="12dp" android:autoSizeTextType="uniform"
+            android:autoSizeMinTextSize="8dp" android:autoSizeMaxTextSize="14dp" android:autoSizeStepGranularity="1dp" />
     </LinearLayout>
 </LinearLayout>

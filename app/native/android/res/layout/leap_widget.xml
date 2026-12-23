@@ -36,6 +36,8 @@
                     </LinearLayout>
                     <FrameLayout android:id="@+id/widget_fuel_below" android:layout_width="match_parent"
                         android:layout_height="wrap_content" android:visibility="gone" />
+                    <TextView android:id="@+id/widget_soc_below" style="@style/LeapWidgetLabel"
+                        android:fontFamily="sans-serif-medium" android:visibility="gone" />
                     <include layout="@layout/leap_widget_charge" />
                 </LinearLayout>
                 <FrameLayout android:id="@+id/widget_vehicle_slot" android:layout_width="0dp" android:layout_height="match_parent"
