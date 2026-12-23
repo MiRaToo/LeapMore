@@ -16,6 +16,7 @@ export interface BackendRecording {
   lastSampleAt: number | null;
   gapCount: number | null;
   problem: 'upstream_auth' | 'rate_limited' | 'archive_unavailable' | 'unavailable' | null;
+  pauseReason?: 'forbidden' | 'vehicle_unavailable' | 'logout';
 }
 
 export interface Vehicle {

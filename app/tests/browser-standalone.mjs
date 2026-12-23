@@ -127,7 +127,7 @@ async function adminRecovery() {
     if (!backup) await wait(50);
   }
   assert.ok(backup);
-  await admin.click('details summary');
+  await admin.click('details:has(#restore-file) > summary');
   const {root} = await admin.send('DOM.getDocument');
   const {nodeId} = await admin.send('DOM.querySelector', {nodeId:root.nodeId, selector:'#restore-file'});
   await admin.send('DOM.setFileInputFiles', {nodeId, files:[join(dir, backup)]});
@@ -135,7 +135,22 @@ async function adminRecovery() {
   await shows(admin, '当前实例未切换');
   assert.ok(await admin.run('/^[a-f0-9]{24}$/.test(document.querySelector("#restore-id").value)'));
   assert.ok(await admin.run('!document.querySelector("#restore-file").files.length'));
-  await admin.click('details summary');
+  await admin.click('details:has(#restore-file) > summary');
+}
+async function toggleSecondRecorder(enabled) {
+  await admin.run(`(() => {
+    const form = document.querySelectorAll('#vehicles form')[1];
+    const record = form.querySelector('input[name=record]');
+    record.click();
+    if (!record.matches('[role=switch]')) form.querySelector('button').click();
+  })()`);
+  const state = enabled ? '已开启' : '已关闭';
+  await until(admin, `(() => {
+    const [first, second] = document.querySelectorAll('#vehicles form input[name=record]');
+    const saved = second?.matches('[role=switch]') ? document.querySelector('#notice').textContent.includes('后台记录${state}') :
+      document.body.innerText.includes('后台采集${state}') || document.body.innerText.includes('已更新后台记录设置');
+    return saved && first.checked && second.checked === ${enabled};
+  })()`, 'second car recording saved independently');
 }
 async function checkFullDefaults() {
   assert.ok(await admin.run(`!!document.querySelector('#scopes input[type=checkbox]:not([value]):checked:disabled') &&
@@ -262,8 +277,10 @@ async function run() {
   await checkBackendSession(phone, packaged);
   await capture(phone, 'paired');
   await checkVehicleClocks(phone);
+  const beforeSettings = fullOperations.length;
   await phone.run('location.hash="/records-source"');
   await shows(phone, '后端记录 · 采集中');
+  assert.ok(fullOperations.slice(beforeSettings).includes('vehicles'), 'settings check the current vehicle list');
   await shows(phone, '最近有效采样');
   await capture(phone, 'recording-active');
   await phone.run('location.hash="/home"');
@@ -398,11 +415,7 @@ async function run() {
 
   // Keep the first vehicle recording. This phone should see the second car is paused even
   // when the global service, phone control, and the existing history are all working.
-  await admin.run(`const second = document.querySelectorAll('#vehicles form')[1];
-    second.querySelector('[type=checkbox]').click(); second.querySelector('button').click()`);
-  await until(admin, `(document.body.innerText.includes('后台采集已关闭') || document.body.innerText.includes('已更新后台记录设置')) &&
-    document.querySelectorAll('#vehicles form')[0].querySelector('[type=checkbox]').checked &&
-    !document.querySelectorAll('#vehicles form')[1].querySelector('[type=checkbox]').checked`, 'second car paused independently');
+  await toggleSecondRecorder(false);
   await admin.run(`document.querySelectorAll('#cars input')[1].click();
     if (!document.querySelector('#scopes [value=control]').checked) document.querySelector('#scopes [value=control]').click();
     document.querySelector('#history-purpose').click();`);
@@ -429,6 +442,16 @@ async function run() {
   await shows(phone, '后端记录 · 未开启');
   await shows(phone, '仍可同步已有记录');
   await capture(phone, 'recording-off');
+  await toggleSecondRecorder(true);
+  await phone.run('location.hash="/records"');
+  const refresh = '[data-pull-refresh][aria-label="刷新记录"]:enabled';
+  await until(phone, `!!document.querySelector('${refresh}')`, 'records ready');
+  const beforePull = operations.length;
+  await phone.click(refresh);
+  await until(phone, `!!document.querySelector('${refresh}')`, 'record pull completed');
+  assert.ok(operations.slice(beforePull).includes('vehicles'), 'record pull checks the recorder');
+  await phone.run('location.hash="/records-source"');
+  await until(phone, '/后端记录 · (采集中|等待采集)/.test(document.body.innerText)', 'recorder re-enabled without re-pairing');
   await disconnectRecords(phone, operations);
   if (studio) await studio.verify(expectedSubmits);
   console.log('PASS explicit history location without direct control rights, mandatory records code preserved and paused car still shows history');

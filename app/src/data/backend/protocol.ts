@@ -31,13 +31,14 @@ const record = (value: unknown) => !!value && typeof value === 'object' && !Arra
 
 function sampling(value: BackendRecording | undefined): BackendRecording | undefined {
   if (!value || !record(value)) return;
-  const { enabled, collecting, archiveReady, lastSampleAt, gapCount, problem } = value;
+  const { enabled, collecting, archiveReady, lastSampleAt, gapCount, problem, pauseReason } = value;
   if (![enabled, collecting, archiveReady].every(item => item === null || typeof item === 'boolean')
       || lastSampleAt !== null && (!time(lastSampleAt) || lastSampleAt < 1_000_000_000_000 || lastSampleAt > Date.now() + 60_000)
       || gapCount !== null && (!Number.isSafeInteger(gapCount) || gapCount < 0)
       || problem !== null && !['upstream_auth', 'rate_limited', 'archive_unavailable', 'unavailable'].includes(problem)) return;
+  const paused = enabled === false && (pauseReason === 'forbidden' || pauseReason === 'vehicle_unavailable' || pauseReason === 'logout');
   return { enabled, collecting: enabled === false || problem || archiveReady === false ? false : collecting,
-    archiveReady, lastSampleAt, gapCount, problem };
+    archiveReady, lastSampleAt, gapCount, problem, ...(paused && { pauseReason }) };
 }
 
 export function backendVehicles(rows: Vehicle[]): Vehicle[] {

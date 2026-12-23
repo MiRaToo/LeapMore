@@ -181,6 +181,7 @@ export function Diagnostics({ platform }: { platform: string }) {
           'recorder.lastSampleAt': iso(m.recorderCheck.report.lastSampleAt ?? undefined),
           'recorder.gapCount': String(m.recorderCheck.report.gapCount ?? 'unknown'),
           'recorder.problem': m.recorderCheck.report.problem ?? 'none',
+          ...(m.recorderCheck.report.pauseReason && { 'recorder.pauseReason': m.recorderCheck.report.pauseReason }),
         }),
         ...(m.recordService.configured && { 'records.backend': m.recordService.info?.kind ?? 'unavailable',
           'records.authorization': m.recordService.issue ? 'error' : 'paired', 'records.lastSync': iso(m.ha.lastSync || undefined) }),

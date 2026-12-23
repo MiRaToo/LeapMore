@@ -277,12 +277,14 @@ export function RecordsPage({ tab, active, view, changeView, readings }: {
     setMotionRefresh(n => n + 1);
     try {
       const ha = m.usesHA && m.ha.connected && m.ha.autoSync;
-      const [results, cloud] = await Promise.all([
+      const [results, cloud, recorderChecked] = await Promise.all([
         ha ? m.ha.refresh() : undefined,
         cloudRecords && tab ? m.cloudRecords.refreshCharges({ cancelRefetch: false }) : undefined,
+        m.checkRecorder?.(),
         cloudRecords && !tab ? m.refresh(true) : undefined,
       ]);
       if (cloud?.isError || results?.some(r => r && 'isError' in r && r.isError)) m.setToast('部分记录暂时无法刷新');
+      else if (recorderChecked === false) m.setToast('暂时无法核验后端采集状态，请检查连接');
       else if (m.simulated) m.setToast('当前为本机演示记录');
       else if (ha || cloud) m.setToast('已刷新' + label + '记录');
       else if (!cloudRecords) m.setToast(m.recordsViaBackend ? '自动同步已关，可在「记录同步」中点立即同步' : '当前仅显示本机记录');
@@ -823,6 +825,18 @@ function BackendHistorySettings({ chooseRange }: { chooseRange: () => void }) {
   const { ha } = m;
   const full = m.mode === 'backend';
   const [syncing, setSyncing] = useState(false);
+  const canCheck = !!m.checkRecorder;
+  const [checking, setChecking] = useState(canCheck);
+  useEffect(() => {
+    // This component is keyed by the selected vehicle. Recheck on entry or
+    // when saved credentials finish loading, not on each telemetry frame.
+    if (!m.checkRecorder) { setChecking(false); return; }
+    let active = true;
+    setChecking(true);
+    const finish = () => { if (active) setChecking(false); };
+    void m.checkRecorder().then(finish, finish);
+    return () => { active = false; };
+  }, [canCheck]);
   const { config } = ha;
   const automatic = m.usesHA && !!config?.auto;
   function toggleAuto() {
@@ -845,13 +859,15 @@ function BackendHistorySettings({ chooseRange }: { chooseRange: () => void }) {
   const connection = full ? backendConnectionStatus(m) : undefined;
   const needsCheck = ha.historyIssue || m.recordService.issue || ha.error;
   const historical = !!(needsCheck || connection?.attention || connection?.label === '正在连接');
-  const problem = m.recorderCheck?.report.problem || m.recorderCheck?.report.archiveReady === false;
+  const problem = m.recorderCheck?.report.problem || m.recorderCheck?.report.archiveReady === false ||
+    m.recorderCheck?.report.enabled === false;
   return <>
     <Section title="后端采集">
       {!m.canSee('mileage') ? <Hint kind="warn">当前车辆未授权里程，无法同步行程和充电记录。</Hint> :
+        checking ? <p role="status" className="tiny muted">正在核验后端采集状态…</p> :
         m.recorderCheck ? <RecordingStatus check={m.recorderCheck} compact historical={historical} /> :
         <p className="tiny muted">{historical ? '上次检查 · 暂无采集记录' : '暂未获取后端采集状态。'}</p>}
-      {!needsCheck && (problem || connection?.attention) && <Row icon="server" title="账号与连接" keepOrigin
+      {!checking && !needsCheck && (problem || connection?.attention) && <Row icon="server" title="账号与连接" keepOrigin
         to={full ? '/backend' : '/backend?use=records'} right={connection?.attention ? connection.label : '需检查'} />}
       {needsCheck && <RecordConnectionNotice key={m.tripScope} />}
       {ha.privacyUnavailable && <Hint kind="warn">未授权定位，当前后端无法移除历史中的位置。同步已暂停，请升级后端后重试。</Hint>}

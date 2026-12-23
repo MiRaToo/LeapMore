@@ -71,6 +71,17 @@ test('recording reports only describe a mileage-authorized vehicle and never rev
   assert.equal(backendVehicles([{ ...car, recording: report }])[0].recording, undefined);
   assert.equal(restrictVehicle(enabled, { ...snapshot, mileageAllowed: false }).recording, undefined);
   assert.equal(backendVehicles([{ ...enabled, recording: { ...report, enabled: false } }])[0].recording?.collecting, false);
+  for (const pauseReason of ['forbidden', 'vehicle_unavailable', 'logout'] as const) {
+    const stopped = { ...report, enabled: false, pauseReason };
+    assert.equal(backendVehicles([{ ...enabled, recording: stopped }])[0].recording?.pauseReason, pauseReason);
+    assert.equal(backendVehicles([{ ...car, recording: stopped }])[0].recording, undefined);
+    assert.deepEqual(backendVehicles([{ ...enabled, recording: { ...report, pauseReason } }])[0].recording, report);
+  }
+  for (const pauseReason of ['private details', null, 123]) {
+    const stopped = { ...report, enabled: false, pauseReason };
+    assert.deepEqual(backendVehicles([{ ...enabled, recording: stopped as never }])[0].recording,
+      { ...report, enabled: false, collecting: false });
+  }
   assert.equal(backendVehicles([{ ...enabled, recording: { ...report, archiveReady: false } }])[0].recording?.collecting, false);
   assert.equal(backendVehicles([{ ...enabled, recording: { ...report, problem: 'rate_limited' } }])[0].recording?.collecting, false);
   for (const invalid of [{ collecting: 'yes' }, { gapCount: -1 }, { lastSampleAt: 45 }, { problem: 'non-public-error' }]) {

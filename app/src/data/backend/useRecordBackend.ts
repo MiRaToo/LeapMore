@@ -80,7 +80,7 @@ export function useRecordBackend(account: string | undefined, vin: string | unde
     return () => { revision.current++; };
   }, [key]);
 
-  const refresh = useCallback(async (signal?: AbortSignal) => {
+  const readVehicles = useCallback(async (signal?: AbortSignal) => {
     if (!connection || !key) return;
     const generation = revision.current, attempt = ++refreshNumber.current;
     const active = () => !signal?.aborted && generation === revision.current && attempt === refreshNumber.current && key === current.current.key;
@@ -129,6 +129,19 @@ export function useRecordBackend(account: string | undefined, vin: string | unde
       if (active()) setLoaded({ owner: key, connection: null, configured: true, issue: '无法更新记录授权，请检查本机安全存储。' });
     }
   }, [connection, key]);
+  // Opening settings and pulling to refresh can coincide with the periodic check.
+  // Keep cancellable permission recovery separate, and never reuse another pairing's result.
+  const pendingRead = useRef<{ read: typeof readVehicles; generation: number; task: ReturnType<typeof readVehicles> }>();
+  const refresh = useCallback((signal?: AbortSignal) => {
+    if (signal) return readVehicles(signal);
+    const pending = pendingRead.current;
+    if (pending?.read === readVehicles && pending.generation === revision.current) return pending.task;
+    const task = readVehicles().finally(() => {
+      if (pendingRead.current?.task === task) pendingRead.current = undefined;
+    });
+    pendingRead.current = { read: readVehicles, generation: revision.current, task };
+    return task;
+  }, [readVehicles]);
   const refreshRef = useRef(refresh);
   refreshRef.current = refresh;
   useEffect(() => {

@@ -713,6 +713,11 @@ function useModel(widgetControl: boolean, setToast: (notice: Notice) => void) {
   useEffect(() => { if (memoryKey && cabinReport) rememberCabin(memoryKey, cabinReport); }, [memoryKey, cabinReport]);
   const cabin = useMemo(() => cabinCapabilities(cabinVehicle), [cabinVehicle]);
   const canSee = (grant: Grant) => !expired && !!vehicle && grants[grant];
+  // Recorder settings come from the authorized vehicle list, independently of
+  // telemetry, control access checks and the option to download history.
+  const checkRecorder = !canSee('mileage') || widgetControl ? undefined
+    : mode === 'backend' && backendClient ? async () => (await cloudVehicles.refetch({ cancelRefetch: false })).isSuccess
+    : usesHA && recordBackend.vehicleRef ? async () => !!await recordBackend.refresh() : undefined;
   const recorderCheck = !canSee('mileage') ? undefined : mode === 'backend'
     ? cloudVehicles.dataUpdatedAt > 0 && vehicle?.recording
       ? { report: vehicle.recording, checkedAt: cloudVehicles.dataUpdatedAt } : undefined
@@ -1112,7 +1117,7 @@ function useModel(widgetControl: boolean, setToast: (notice: Notice) => void) {
     backendInfo: backend && { kind: backend.kind, url: backend.url, label: backend.label, lan: backend.lan,
       deviceSuffix: backend.deviceId.length > 6 ? backend.deviceId.slice(-6) : undefined },
     updateStudio,
-    recordsViaBackend: mode === 'backend' || recordsOnly, recorderCheck, hadPhoneSupplement,
+    recordsViaBackend: mode === 'backend' || recordsOnly, recorderCheck, checkRecorder, hadPhoneSupplement,
     recordService: {
       configured: linkedRecords || recordBackend.configured, loading: recordBackend.loading,
       issue: (recordBackend.waitingForMatch && ha.historyIssue) || recordBackend.issue || (recordsOnly && ha.historyIssue) ||
