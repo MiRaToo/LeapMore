@@ -19,9 +19,8 @@ html[data-theme="dark"] {
 }
 html[data-accent]:not([data-accent="blue"]) { --nav-active: var(--accent); }
 body { color: var(--text); }
-.app-screen { font-size: 14px; }
-/* The four tabs share a stationary wash. Match the sticky headers to its top edge. */
-.app-screen.with-nav {
+.app-screen {
+  font-size: 14px;
   --tab-wash:
     radial-gradient(ellipse 76% 47% at 3% 9%, #e5edf7, transparent),
     radial-gradient(ellipse 75% 51% at 105% 47%, #e5f1f2, transparent),
@@ -31,9 +30,8 @@ body { color: var(--text); }
   --tab-glass: linear-gradient(134deg, #ffffff7a, #ffffff52 75%, #ffffff61);
   --tab-shadow: inset 0 0 0 1px #ffffff80, inset 0 1px 0 #ffffff66, 0 2px 7px #273c5b0a;
   --tab-filter: blur(16px) saturate(120%);
-  background: var(--tab-wash);
 }
-html[data-theme=dark] .app-screen.with-nav {
+html[data-theme=dark] .app-screen {
   --tab-wash:
     radial-gradient(ellipse 82% 58% at 0 5%, #1d2937, transparent),
     radial-gradient(ellipse 80% 64% at 100% 48%, #182a30, transparent), var(--night-floor);
@@ -42,23 +40,33 @@ html[data-theme=dark] .app-screen.with-nav {
   --tab-filter: blur(20px) saturate(120%);
   --tab-shadow: inset 0 0 0 1px #d4e8ff19, inset 0 1px 0 #ffffff0a, 0 2px 7px #0001;
 }
+/* Keep the stationary wash aligned across sticky headers and swipe previews. */
+.app-screen:is(.with-nav, [data-route=trips], [data-route=charges]),
+.app-screen:is([data-route=trips], [data-route=charges]).swipe-back-previewing > .app-view,
 .with-nav.tab-swipe-active > .app-view,
-.with-nav .appbar:is(.records-appbar, .root-heading) {
+.with-nav .appbar:is(.records-appbar, .root-heading),
+.app-screen .appbar.record-detail-header {
   background: var(--tab-wash);
   background-size: 100% var(--sh);
 }
-.with-nav :is(.home-cards .climate, .home-entries .entry, .energy-grid .card, .record-rows[data-view=cards] .record-swipe) {
+.with-nav :is(.home-cards .climate, .home-entries .entry, .energy-grid .card, .record-rows[data-view=cards] .record-swipe),
+.location-page :is(.location-bar, .location-card),
+.record-detail .record-face {
   background: var(--tab-glass);
   box-shadow: var(--tab-shadow);
   -webkit-backdrop-filter: var(--tab-filter);
   backdrop-filter: var(--tab-filter);
 }
 @media (prefers-reduced-transparency: reduce), (prefers-contrast: more), (forced-colors: active) {
-  html[data-theme] .app-screen.with-nav {
+  html[data-theme] .app-screen {
     --tab-glass: var(--card);
     --tab-shadow: inset 0 0 0 1px var(--line-strong);
     --tab-filter: none;
   }
+}
+/* Without blur, map labels would show through the address and controls. */
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .location-page { --tab-glass: var(--card); }
 }
 .app-screen .tabbar { left: 18px; right: 18px; }
 .app-screen .tabbar:not(.nav-glass) {

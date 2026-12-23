@@ -1,6 +1,6 @@
 .app-screen .record-detail-header {
   display: grid; grid-template-columns: var(--tap-size) minmax(0, 1fr) var(--tap-size);
-  align-items: center; padding: max(12px, calc(var(--safe-top) + 7px)) 9px 10px; gap: 2px; background: var(--bg);
+  align-items: center; padding: max(12px, calc(var(--safe-top) + 7px)) 9px 10px; gap: 2px;
 }
 .record-detail-header .grow { text-align: center; }
 .record-detail-title { display: inline-flex; flex-wrap: wrap; justify-content: center; align-items: baseline; gap: 5px; font-size: 14px; font-weight: 500; }
@@ -56,7 +56,7 @@ html[data-theme=dark] .amap-tiles .demo-roads { --map-land: #e8edf1; --map-park:
 .trip-leg-body strong { display: block; font-size: 14px; font-weight: 580; overflow-wrap: anywhere; }
 .record-detail-content .trip-leg time { font-size: 12px; }
 .record-stack { position: relative; isolation: isolate; padding-bottom: var(--tap-size); }
-.record-face { position: relative; z-index: 1; background: var(--card); box-shadow: var(--shadow-card); border-radius: var(--r); }
+.record-face { position: relative; z-index: 1; border-radius: var(--r); }
 .record-face-title { margin: 0; padding: 14px 14px 5px; display: flex; gap: 8px; align-items: center; font-size: 14px; font-weight: 600; }
 .record-face-title svg { color: var(--text2); }
 .record-face-switch {
@@ -64,7 +64,7 @@ html[data-theme=dark] .amap-tiles .demo-roads { --map-land: #e8edf1; --map-park:
   color: var(--text2); background: none; border: 0; padding: 0; border-radius: 0 0 var(--r) var(--r);
 }
 .record-face-switch span {
-  display: block; width: 100%; background: var(--card-2); box-shadow: var(--shadow-small); padding-top: 20px;
+  display: block; width: 100%; background: var(--tab-glass); box-shadow: var(--tab-shadow); padding-top: 20px;
   margin-top: -20px; border-radius: 0 0 var(--r) var(--r); line-height: 26px; font-size: 12px;
 }
 .record-face-switch:active span { background: var(--bg-soft); color: var(--accent); }

@@ -12,7 +12,7 @@
 .location-map-empty { display: grid; place-items: center; height: 100%; margin: 0; padding: 16px; color: var(--text2); text-align: center; }
 .app-screen .location-bar {
   position: relative; z-index: 1; padding: 9px 15px 9px 3px; gap: 7px; align-items: center;
-  border-radius: var(--r); background: var(--card); box-shadow: var(--shadow-card);
+  border-radius: var(--r);
 }
 .location-bar .title, .location-updated { color: var(--text2); font-weight: 500; font-size: 11px; line-height: 16px; }
 .location-bar .sub { margin-top: 2px; }
