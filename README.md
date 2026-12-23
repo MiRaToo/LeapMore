@@ -10,6 +10,8 @@
 
 ## 魔搭免上传部署
 
+**已经有自己的空间？** 请看[魔搭空间更新教程](https://github.com/MiRaToo/ha-leapmotor-cn/blob/main/docs/STUDIO-UPDATE.md)。在原空间升级即可，无需重新复制或配对。
+
 **[打开部署模板，生成密文](https://modelscope.cn/studios/Sumitt/leapmore-backend)** · [已有密文，直接复制创空间](https://modelscope.cn/studios/fork?target=Sumitt/leapmore-backend)
 
 > **先把「公开」改成「非公开」。** 魔搭复制页可能沿用公开模板的可见性。请确认所有者是自己的账号，再填写密文。

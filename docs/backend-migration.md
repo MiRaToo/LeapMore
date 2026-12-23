@@ -4,6 +4,8 @@
 
 ## 魔搭怎么配对
 
+**已经有自己的空间？** 请看[魔搭空间更新教程](https://github.com/MiRaToo/ha-leapmotor-cn/blob/main/docs/STUDIO-UPDATE.md)。在原空间升级即可，无需重新复制或配对。
+
 > 复制页会沿用源空间的可见性。公开模板的副本默认选中「公开」，务必先改成「非公开」，再填密文。
 
 首次使用先[打开模板](https://modelscope.cn/studios/Sumitt/leapmore-backend)，在浏览器生成并备份两份密文，再[复制到自己的魔搭账号](https://modelscope.cn/studios/fork?target=Sumitt/leapmore-backend)。将可见性选为「非公开」，选 Docker 和免费 CPU，填写两份同名密文。复制完成后先用模拟车测试。仅在自己的非公开空间将 `LEAPMORE_SIMULATE` 设为 `0`，重启后用子账号登录并核对记录开关。正式车辆需要重新配对，模拟车的配对不能沿用。
