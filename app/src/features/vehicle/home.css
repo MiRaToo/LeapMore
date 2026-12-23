@@ -2,7 +2,6 @@
   --stage-height: calc(max(303px, var(--sw) * .82) + var(--page-top) - 2px);
   --home-side: 18px;
   --disc: #fbfdffed;
-  --tile: #f4f5f7;
   --float: #fffffff0;
   --float-rim: #ffffffeb;
   --tile-ink: #24384a;
@@ -12,7 +11,6 @@
 }
 html[data-theme="dark"] .home {
   --disc: #263544;
-  --tile: #24282e;
   --float: #19232de8;
   --float-rim: #a5bbd238;
   --tile-ink: #edf3f8;
@@ -26,12 +24,12 @@ html[data-theme="dark"] .home {
   --model-top: calc(var(--stage-height) - var(--sw) * .8974);
   position: relative; padding: var(--page-top) var(--hero-right) 0 var(--hero-left);
   height: calc(var(--stage-height) + var(--action-space));
-  background: linear-gradient(#d8e6f4, #ccd8e8 38%, #e1e6ec 65%, var(--bg) 85%);
+  background: linear-gradient(#d8e6f4, #ccd8e8 38%, #e1e6ec 65%, var(--tab-floor, var(--bg)) 85%, transparent);
 }
 .hero-top, .hero-metrics {
   --home-ink: #384b5e; --icon-outline: #344353; --sky-ok: #086844; --sky-fuel: #974207; color: #192632;
 }
-[data-night-sky] .hero { background: linear-gradient(#0d1728, #132238 46%, var(--night-floor) 66%, var(--bg) 86%); }
+[data-night-sky] .hero { background: linear-gradient(#0d1728, #132238 46%, var(--night-floor) 66%, var(--tab-floor, var(--bg)) 86%, transparent); }
 [data-night-sky] :is(.hero-top, .hero-metrics) {
   --home-ink: #e1ecf7; --icon-outline: #d4dfe9; --sky-ok: #65e3a0; --sky-fuel: #ffa857; color: #edf3f8;
 }
@@ -176,7 +174,7 @@ html[data-platform=android] .home-cards .grid2 { transform: translateZ(0); }
 .home-cards .grid2 > .card { min-width: 0; aspect-ratio: 1; border-radius: 23px; box-shadow: none; }
 .home-cards .grid2 > :is(.climate,.map-card) { padding: 0; isolation: isolate; }
 .home-cards .grid2 { position: relative; --fan-top: 14px; --fan-right: 14px; }
-.home-cards .climate { background: var(--tile); color: var(--tile-ink); z-index: 1; }
+.home-cards .climate { color: var(--tile-ink); z-index: 1; }
 .climate-link, .home-map-link { position: absolute; inset: 0; border-radius: inherit; overflow: hidden; }
 .climate-link { display: flex; flex-direction: column; padding: 12px 16px; align-items: flex-start; }
 .temp-main { font: 500 36px/42px var(--numeric); letter-spacing: -1.5px; }
@@ -251,7 +249,7 @@ html[data-theme=dark] .home-map-link::after { background: linear-gradient(#26333
   min-width: 0; flex: 1 1 0; height: clamp(54px, 7.25vh, 66px);
   display: flex; align-items: center; justify-content: center; gap: 9px;
   position: relative; isolation: isolate; overflow: hidden;
-  background: var(--tile); color: var(--tile-ink); box-shadow: none;
+  color: var(--tile-ink);
   border-radius: 16px; padding: 0 6px; border: 0; font: inherit; cursor: pointer;
 }
 .home-entries .entry-title { font-size: 16px; font-weight: 600; letter-spacing: -.22px; }
@@ -289,7 +287,7 @@ html[data-theme=dark] .home-map-link::after { background: linear-gradient(#26333
 /* On short displays the tools can scroll behind the bar. Fade content below the navigation inset. */
 .with-nav.home-screen::after {
   content: ""; position: absolute; z-index: 18; pointer-events: none; inset: auto 0 0;
-  height: calc(70px + var(--nav-bottom)); background: linear-gradient(transparent, var(--bg) 54%);
+  height: calc(70px + var(--nav-bottom)); background: linear-gradient(transparent, var(--tab-floor) 54%);
 }
 .anchored-dialog.app-dialog::backdrop, .anchored-dialog.app-dialog + .backdrop { background: transparent; }
 .anchored-dialog.app-dialog .sheet {

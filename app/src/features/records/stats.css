@@ -7,6 +7,7 @@
 .stats-actions .appbar-action svg { color: var(--icon-outline); }
 .stats-actions .finish-editing { height: var(--tap-size); font-size: 16px; font-weight: 550; padding: 0 7px; }
 .energy-page { padding: 12px 15px 18px; }
+html[data-theme=light] .energy-page { --text2: #526377; }
 .energy-page, .card-library, .expense-card, .composition-card {
   --stat-green: #257e6d; --stat-blue: #3c6f9f; --stat-orange: #b95938; --stat-purple: #705ab3;
   --stat-part-1: #c3b7dd; --stat-part-2: #dfd7f0; --stat-part-3: #efebf7;
@@ -15,10 +16,12 @@ html[data-theme=dark] :is(.energy-page,.card-library,.expense-card,.composition-
   --stat-green: #78cdb8; --stat-blue: #86b5df; --stat-orange: #ec9b7d; --stat-purple: #bdabf6;
   --stat-part-1: #9187bd; --stat-part-2: #71669b; --stat-part-3: #4f4668;
 }
-.energy-grid { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 10px; }
+.energy-grid { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 12px 10px; }
 .energy-grid > .energy-card { --tone: var(--stat-green); position: relative; min-width: 0; grid-column: 1 / -1; margin: 0; }
 .energy-grid > .compact-metric { grid-column: span 1; }
-.energy-grid .card { box-shadow: var(--shadow-small); margin: 0; }
+.energy-grid .card { margin: 0; }
+.energy-grid .energy-metric { border-radius: 16px; }
+.energy-grid .period-reading strong, .energy-grid .energy-metric .v { letter-spacing: -.02em; }
 .energy-grid [data-tone=orange], .card-library [data-tone=orange] { --tone: var(--stat-orange); }
 .energy-grid [data-tone=blue], .card-library [data-tone=blue] { --tone: var(--stat-blue); }
 .energy-grid [data-tone=purple], .card-library [data-tone=purple] { --tone: var(--stat-purple); }
@@ -111,7 +114,7 @@ html[data-theme=dark] :is(.energy-page,.card-library,.expense-card,.composition-
   z-index: 6; pointer-events: none; transform: translate3d(var(--card-x,0),var(--card-y,0),0) scale(1.025); opacity: .93;
   cursor: grabbing; will-change: transform;
 }
-.energy-card[data-dragging] .card { box-shadow: 0 14px 26px #14283c35; }
+.energy-grid .energy-card[data-dragging] .card { box-shadow: 0 14px 26px #14283c35; }
 .energy-card[data-drop-target] { outline: 2px dashed var(--accent); outline-offset: 2px; border-radius: var(--r); }
 .card-del {
   position: absolute; isolation: isolate; display: grid; place-items: center; width: var(--tap-size); height: var(--tap-size);

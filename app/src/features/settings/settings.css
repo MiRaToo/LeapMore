@@ -19,6 +19,10 @@
 :is(.mine-page, .settings-detail) .list-row + .list-row::before {
   content: ''; position: absolute; inset: 0 0 auto 34px; height: 1px; background: var(--line);
 }
+.mine-page > .sec > .list-row { background: var(--card); padding-inline: 14px; }
+.mine-page > .sec > .secH + .list-row { border-start-start-radius: 16px; border-start-end-radius: 16px; }
+.mine-page > .sec > .list-row:last-child { border-end-start-radius: 16px; border-end-end-radius: 16px; }
+.mine-page > .sec > .list-row + .list-row::before { left: 48px; right: 14px; }
 :is(.mine-page, .settings-detail) .list-row .ic { width: 20px; justify-content: center; }
 :is(.mine-page, .settings-detail) .list-row .ic svg { width: 21px; height: 21px; }
 :is(.mine-page, .settings-detail) .list-row .t { font-size: 16px; font-weight: 500; }

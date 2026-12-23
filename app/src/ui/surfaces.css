@@ -20,6 +20,45 @@ html[data-theme="dark"] {
 html[data-accent]:not([data-accent="blue"]) { --nav-active: var(--accent); }
 body { color: var(--text); }
 .app-screen { font-size: 14px; }
+/* The four tabs share a stationary wash. Match the sticky headers to its top edge. */
+.app-screen.with-nav {
+  --tab-wash:
+    radial-gradient(ellipse 76% 47% at 3% 9%, #e5edf7, transparent),
+    radial-gradient(ellipse 75% 51% at 105% 47%, #e5f1f2, transparent),
+    radial-gradient(ellipse 82% 48% at 5% 88%, #ebedf6, transparent 95%),
+    linear-gradient(155deg, #f1f5fa, #f5f6f8 46%, #eff4f6);
+  --tab-floor: #eff3f8;
+  --tab-glass: linear-gradient(134deg, #ffffffc2, #ffffff8a 75%, #ffffff9e);
+  --tab-shadow: inset 0 0 0 1px #ffffffa8, inset 0 1px 0 #fff9, 0 2px 7px #273c5b0a;
+  --tab-filter: blur(20px) saturate(120%);
+  background: var(--tab-wash);
+}
+html[data-theme=dark] .app-screen.with-nav {
+  --tab-wash:
+    radial-gradient(ellipse 82% 58% at 0 5%, #1d2937, transparent),
+    radial-gradient(ellipse 80% 64% at 100% 48%, #182a30, transparent), var(--night-floor);
+  --tab-floor: var(--night-floor);
+  --tab-glass: linear-gradient(134deg, #2d3946d6, #212b36bf 75%, #27313ad6);
+  --tab-shadow: inset 0 0 0 1px #d4e8ff19, inset 0 1px 0 #ffffff0a, 0 2px 7px #0001;
+}
+.with-nav.tab-swipe-active > .app-view,
+.with-nav .appbar:is(.records-appbar, .root-heading) {
+  background: var(--tab-wash);
+  background-size: 100% var(--sh);
+}
+.with-nav :is(.home-cards .climate, .home-entries .entry, .energy-grid .card, .record-rows[data-view=cards] .record-swipe) {
+  background: var(--tab-glass);
+  box-shadow: var(--tab-shadow);
+  -webkit-backdrop-filter: var(--tab-filter);
+  backdrop-filter: var(--tab-filter);
+}
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more), (forced-colors: active) {
+  html[data-theme] .app-screen.with-nav {
+    --tab-glass: var(--card);
+    --tab-shadow: inset 0 0 0 1px var(--line-strong);
+    --tab-filter: none;
+  }
+}
 .app-screen .tabbar { left: 18px; right: 18px; }
 .app-screen .tabbar:not(.nav-glass) {
   --nav-glass: rgb(250 251 253 / 88%);
@@ -161,7 +200,7 @@ html[data-platform=android] .tabbar:not(.nav-glass) .tab svg { transition: none;
 .with-nav:not(.home-screen)::after {
   content: ""; position: absolute; z-index: 18; pointer-events: none; inset: auto 0 0;
   height: calc(90px + var(--nav-bottom));
-  background: linear-gradient(transparent, var(--bg) 29%);
+  background: linear-gradient(transparent, var(--tab-floor) 29%);
 }
 /* Leave some detail behind the rim for the displacement map to refract. */
 html[data-platform=android] .app-screen.with-nav:not([data-nav-concealed]):has(> .tabbar[data-edge-refraction])::after {
