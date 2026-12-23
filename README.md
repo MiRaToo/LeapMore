@@ -6,6 +6,8 @@
 
 用手机看车况、远程控车、记录行程和充电。也可以让 Home Assistant（HA）、魔搭或 Docker 后端负责记录，再把数据同步到手机。LeapMore 可以免费下载和使用，项目代码按 [GNU GPL v3.0](LICENSE)（GPL-3.0-only）发布。
 
+[查看 LeapMore 0.2.1 更新说明](docs/releases/v0.2.1.md)
+
 ## 魔搭免上传部署
 
 **[打开部署模板，生成密文](https://modelscope.cn/studios/Sumitt/leapmore-backend)** · [已有密文，直接复制创空间](https://modelscope.cn/studios/fork?target=Sumitt/leapmore-backend)
@@ -21,7 +23,7 @@
 
 ## 个人后端（试用）
 
-建议将 LeapMore 升级到 **0.2.0**，并配合 [LeapToHA 0.4.0 或同期独立服务](https://github.com/MiRaToo/ha-leapmotor-cn/releases/tag/v0.4.0) 使用。自管 Docker 已经启动时，按[网页短信登录步骤](docs/backend-migration.md#自管-docker-怎么用短信登录)操作。零跑验证码填在管理页，LeapMore 只填后端地址和配对码。
+LeapMore **0.2.1** 可继续连接 LeapToHA 0.4.0。使用 100.x 等自定义 IPv4 网段进行 HA 局域网 HTTP 加密配对时，请同时升级至 [LeapToHA 0.4.1](https://github.com/MiRaToo/ha-leapmotor-cn/releases)。自管 Docker 已经启动时，按[网页短信登录步骤](docs/backend-migration.md#自管-docker-怎么用短信登录)操作。零跑验证码填在管理页，LeapMore 只填后端地址和配对码。
 
 [登录与记录迁移说明](docs/backend-migration.md)介绍三种用法。手机可继续直接登录，也可在直连基础上只同步记录，或配对已登录子账号的 LeapToHA、魔搭或 Docker 个人服务。旧版 HA 同步入口保留。
 
@@ -51,7 +53,7 @@
 
 - 在**车况与远控**中查看续航、胎压和车辆状态。驻车时可按车型和账号权限操作门锁、车窗、后备箱和空调，支持操作密码或系统生物识别。[车况首页](docs/screenshots/vehicle.png) · [车辆控制](docs/screenshots/controls.png) · [空调与加热](docs/screenshots/climate.png)
 - **行程与充电**支持左右滑动切换。「最近一次」直接显示进行中或最近一次记录的地图和详情，历史记录可按周、月或全部查看。有采样时，可以分别查看车速或充电功率、电量和电池最低温曲线。在行程列表左滑或打开详情，可把轨迹导出为 CSV 或带地图和图表的 PNG 长图。分享前请留意起终点等位置隐私。每笔充电都可修改电费和电价，也可恢复自动估算。[行程卡片](docs/screenshots/trip-cards.png) · [行程详情](docs/screenshots/trips.png) · [充电记录](docs/screenshots/charges.png)
-- **能耗统计**可查看本周、本月行驶里程，以及累计天数、里程和能耗。可按需添加、移除或拖动卡片。手机与 HA 记录支持合并和导出 CSV。[能耗统计](docs/screenshots/statistics.png) · [记录与数据源](docs/screenshots/data-sources.png)
+- **能耗统计**可查看本周、本月行驶里程，以及累计天数、里程和能耗。可按需添加、移除或拖动卡片。手机与 HA 记录支持合并和导出 CSV。[能耗统计](docs/screenshots/statistics.png) · [记录同步](docs/screenshots/data-sources.png)
 - **手机直连蓝牙钥匙**支持 Android 和 iOS。车辆与账号获得授权后，可先在手机开通并保存钥匙，靠近车辆时再尝试自动识别和连接。共享账号需要车辆授予对应权限。具体可用功能取决于车型、车辆广播和系统蓝牙权限。
 - **自定义车衣**为车头、车尾、左右侧和车顶各提供 4 个独立槽位，可叠放图片或内置图案、设置渐变两端颜色，并按车辆保存预设。
 - **桌面小组件**在 Android、iOS 和鸿蒙提供小、中、大三种布局。中、大卡片右上角使用 LeapMore 的 L+ 标识。在「我的 → 桌面卡片与快捷方式」（iOS 为「桌面卡片与控制中心」）可查看各尺寸，并按车辆开启小组件免密码控车。验证一次操作密码后，即可在已解锁的设备上点按卡片发送指令。iOS / iPadOS 的桌面直控从 17 起可用。[小组件预览](docs/screenshots/widgets.png)
@@ -63,8 +65,8 @@
 ## 开始使用
 
 1. 打开 App 后使用你自己的零跑账号登录并选车。首次选车时，可以选择车型的电池容量预设，或在「我的 → 车辆管理」中稍后填写。也可以先使用演示账号体验界面。
-2. 手机登录后，在「我的 → 记录与数据源」分别开关「手机后台记录」和「从后端同步记录」。只用后端登录时，进入「我的 → 记录同步」，选择自动同步或点「立即同步」。在 HA 或个人服务管理页开启后台采集。切换数据源或关闭采样后，仍可查看本车已保存的手机和 HA 历史，重叠里程只计一次。
-3. 如需连接 HA，在记录设置中进入「HA 同步设置」，填写自己的服务器地址并授权。只想查看 HA 历史时，也可直接从登录页连接。[LeapToHA 集成](https://github.com/MiRaToo/ha-leapmotor-cn)提供所需的车辆记录。
+2. 手机登录后，在「我的 → 记录同步」分别开关「手机后台记录」和「从后端同步记录」。只用后端登录时，进入「我的 → 记录同步」，选择自动同步或点「立即同步」。在 HA 或个人服务管理页开启后台采集。切换数据源或关闭采样后，仍可查看本车已保存的手机和 HA 历史，重叠里程只计一次。
+3. 使用 HA 作为个人后端时，在登录页选择「连接个人后端 → Home Assistant」。已登录零跑的用户可在「我的 → 记录同步」选择「仅同步记录」，或通过「HA 同步」继续使用原有连接。[LeapToHA 集成](https://github.com/MiRaToo/ha-leapmotor-cn)提供所需的车辆记录。
 4. iOS 默认使用 Apple 地图，也可切换至高德。在「我的 → 高德地图 Key」可配置个人 Web 服务 Key，Android 保存后自动使用高德高清底图。静态地图和带地图的长图导出可能消耗个人 Key 额度。
 
 手机采样可能受到车辆上报、网络和后台限制影响。耗电量与电费包含按 SOC、容量及电价计算的估算，实际金额以充电账单为准。
