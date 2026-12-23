@@ -49,6 +49,10 @@ const UpdateContext = createContext<{
   skip: (tag: string) => void;
 } | null>(null);
 
+export function useUpdateNotifications() {
+  return useContext(UpdateContext)!.notify;
+}
+
 export function AppUpdateProvider({ children }: { children: ReactNode }) {
   const client = useQueryClient();
   const [installedBuild, setInstalledBuild] = useState(Number(__LEAPMORE_BUILD__));
@@ -286,7 +290,7 @@ export function AboutPage({ simulateUpdate }: { simulateUpdate: boolean }) {
       <div className="update-links">{targets.filter(link => link !== installer).map(link =>
         <UpdateLink key={link.url} link={link} open={open} />)}</div>
     </section>
-    <div className="about-update-settings row"><span className="t">打开时提醒新版本</span><Switch label="打开时提醒新版本" checked={notify} action={() => setNotify(!notify)} /></div>
+    <div className="about-update-settings row"><span className="t">打开时提醒新版本<small>包括应用和已连接的个人后端</small></span><Switch label="打开时提醒新版本" checked={notify} action={() => setNotify(!notify)} /></div>
     {error && <p role="status">{error}</p>}
     <details className="about-license">
       <summary>应用说明与开源许可<Icon name="chevron" size={15} /></summary>

@@ -1088,6 +1088,11 @@ function useModel(widgetControl: boolean, setToast: (notice: Notice) => void) {
   }
 
   const diagnosticConnection = mode === 'backend' ? backend : mode === 'cloud' ? recordBackend.connection : null;
+  const backendUpdateTarget = !widgetControl && diagnosticConnection ? {
+    scope: diagnosticConnection.accountScope,
+    instanceId: diagnosticConnection.instanceId,
+    read: (signal: AbortSignal) => requestBackend<unknown>(diagnosticConnection, 'info', {}, signal),
+  } : null;
   const diagnosticRef = mode === 'backend' ? currentId : recordBackend.vehicleRef;
   const serviceDiagnostics = diagnosticConnection && {
     scope: JSON.stringify([diagnosticConnection.accountScope, diagnosticRef, historyVin]),
@@ -1100,7 +1105,7 @@ function useModel(widgetControl: boolean, setToast: (notice: Notice) => void) {
     }),
   };
   return {
-    mode, live, booted, resumeIssue, serviceDiagnostics, retryHandoff, backendClient, backendIssue,
+    mode, live, booted, resumeIssue, serviceDiagnostics, backendUpdateTarget, retryHandoff, backendClient, backendIssue,
     backendCapabilities: backendClient && !expired && cloudVehicles.isSuccess && backendCapabilities.isSuccess
       ? visibleCapabilities(backendCapabilities.data, grants.control) : undefined,
     backendAccessPending: !!backendClient && !expired && !!currentId && (cloudVehicles.isPending || backendCapabilities.isPending),

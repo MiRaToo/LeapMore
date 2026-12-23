@@ -6,6 +6,7 @@ import { Link, Navigate, useNavigate, useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { aboutPath } from './AppUpdates';
 import { SettingsPage } from './SettingsPage';
+import { BackendUpdateNotice } from '../account/BackendUpdates';
 import { backendConnectionStatus } from '../account/connectionStatus';
 import { demoPlugLabels, useDemoPlug } from '../vehicle/controls';
 import { App } from '@capacitor/app';
@@ -184,6 +185,7 @@ export function Mine({ showBack = true }: { showBack?: boolean }) {
     <AccountProfile key={m.profileScope} />
     <Section title="账号与数据">
       <Row list icon="server" title="账号与连接" sub={connection} to={m.mode === 'ha' ? '/ha' : '/backend'} keepOrigin />
+      <BackendUpdateNotice />
       {m.vehicle && !m.expired && <>
         <Row list icon="route" title="记录同步" right={syncSummary(m)} to="/records-source" keepOrigin />
         <Row list icon="layers" title="数据管理" to="/data-management" keepOrigin />

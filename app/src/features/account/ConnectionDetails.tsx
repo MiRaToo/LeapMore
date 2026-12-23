@@ -3,6 +3,7 @@ import type { BackendConnection } from '../../data/ha/backend';
 import { Hint, Row, Section } from '../../ui/components';
 import { Icon } from '../../ui/Icon';
 import { useModelContext } from '../context';
+import { BackendUpdateDetails } from './BackendUpdates';
 import { backendConnectionStatus, connectionTime } from './connectionStatus';
 import { vehicleAccessRows } from './vehicleAccess';
 import { studioAuthHint, studioOrigin } from '../../data/backend/studio';
@@ -75,6 +76,7 @@ export function ConnectionDetails({ connection, recordsOnly, busy, check, manage
         <span className="ic"><Icon name="server" size={19} /></span><span className="t">打开后端管理台</span>
         <span className="connection-external" aria-hidden="true">↗</span>
       </button>
+      <BackendUpdateDetails connection={connection} />
       {!recordsOnly && !m.vehicle && !m.expired && <Row list icon="car" title="选择车辆" to="/vehicles" keepOrigin />}
       {needsAccess && <Row list icon="shield" title="车辆授权" to="/vehicle-access" keepOrigin />}
       {needsSync && <Row list icon="route" title="记录同步" to="/records-source" keepOrigin />}

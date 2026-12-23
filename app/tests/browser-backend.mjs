@@ -20,6 +20,8 @@ const deviceToken = 'fixture-device-token-no-user-secrets';
 const haToken = 'fixture-local-ha-token';
 const code = 'FA0102030405';
 const inlinePicture = 'data:image/png;base64,' + readFileSync(new URL('../../icons/brand/leaplink-icon-simple.png', import.meta.url)).toString('base64');
+const updatesOnly = process.argv.includes('--updates-only');
+let installed = '0.4.9';
 const calls = [];
 const errors = [];
 const receipts = new Set();
@@ -92,7 +94,9 @@ function fake(kind, op, input, token) {
     return { result: { revoked: true } };
   }
   if (authError) return error(authError);
-  if (op === 'info') return { result: { instance_id: 'mock-' + kind, protocol_version: 1 } };
+  if (op === 'info') return { result: { instance_id: 'mock-' + kind, protocol_version: 1,
+    ...(updatesOnly && installed && { backend_version: installed, deployment: kind === 'ha' ? 'ha' : historyGrant ? 'studio' : 'docker',
+      managed_updates: kind === 'server' && !!historyGrant }) } };
   if (op === 'vehicles') return { result: historyGrant && historyGrant !== 'overprivileged' ?
     (historyGrant === 'different-vin' ? [first] : cars).map(item => ({ ...item, grants: { control: false, mileage: true, location: false } })) : cars };
   if (historyGrant) {
@@ -264,6 +268,39 @@ async function goto(path) {
 }
 const latestView = () => calls.findLast(row => row.op === 'state' && row.view);
 const connectionIs = label => 'document.querySelector(".connection-status")?.textContent === ' + JSON.stringify(label);
+async function checkBackendUpdates(kind, recordsOnly) {
+  const manual = '[aria-label="检查后端更新"]:enabled';
+  await goto('/mine');
+  await until(has('后端有新版本'));
+  await b.click('a[href="#/backend"]');
+  await until(has('可更新至 v0.4.10'));
+  assert.ok(await b.run(has(kind === 'ha' ? '保留原集成' : recordsOnly ? '点击「准备更新」' : '挂载原数据卷')));
+  assert.equal(await b.run('document.documentElement.scrollWidth <= innerWidth'), true);
+  assert.equal(await b.run('window.backendFeedChecks'), 1, 'reuse the check between pages');
+  installed = '0.4.10';
+  await b.click(manual);
+  await until(has('暂无更新'));
+  installed = '';
+  await b.click(manual);
+  await until(has('后端未提供可识别的版本号'));
+  assert.equal(await b.run('window.backendFeedChecks'), 2, 'legacy version cannot be compared');
+  installed = '0.4.9';
+  await goto('/mine');
+  assert.equal(await b.run(has('后端有新版本')), false);
+  if (!recordsOnly && kind === 'server') {
+    await goto('/mine/about');
+    await until(exists('[aria-label="打开时提醒新版本"][aria-checked=true]'));
+    await b.click('[aria-label="打开时提醒新版本"]');
+    await until(exists('[aria-label="打开时提醒新版本"][aria-checked=false]'));
+    await goto('/backend');
+    await b.click(manual);
+    await until(has('可更新至 v0.4.10'));
+    await goto('/mine');
+    assert.equal(await b.run(has('后端有新版本')), false, 'manual checks work while notifications are off');
+  }
+  await b.navigate('about:blank');
+  console.log('PASS', kind, recordsOnly ? 'records' : 'full', 'backend update notice, shared check, manual recheck, legacy');
+}
 async function checkConnection(kind) {
   await goto('/mine');
   await until(has((kind === 'ha' ? 'Home Assistant' : '个人后端') + ' · 已连接'));
@@ -731,6 +768,7 @@ async function check(kind) {
   assert.equal(await b.run('location.href.includes(' + JSON.stringify(code) + ')'), false);
   assert.equal(await b.run('import("/src/platform/secure.ts").then(async p => !!await p.secureGet("leapmotor-session"))'), false);
 
+  if (updatesOnly) return checkBackendUpdates(kind, false);
   await checkActiveView(kind);
   await checkVehicleAccess(kind);
   await probeClient();
@@ -984,6 +1022,7 @@ async function historySync(kind, fromPhone) {
   legacyHistory = true;
   await press('配对并同步记录');
   await until(has('管理记录后端'));
+  if (updatesOnly) return checkBackendUpdates(kind, true);
   assert.equal(await b.run('history.state.idx'), syncIndex, 'pairing returns to the original sync page');
   assert.equal(await b.run('document.querySelector("[data-page-back]").getAttribute("href")'), '#/mine');
   await until(() => count('history/v1/info') > 0, 'location privacy capability check');
@@ -1162,6 +1201,10 @@ try {
     const fetch = window.fetch.bind(window);
     window.fetch = (input, opts) => {
       const url = new URL(input instanceof Request ? input.url : input, location.href);
+      if (url.href === 'https://leapmore.mirato66.cloud/downloads/backend/latest.json') {
+        window.backendFeedChecks = (window.backendFeedChecks || 0) + 1;
+        return Promise.resolve(Response.json({ schema: 1, version: '0.4.10', notes: ['更新示例'] }));
+      }
       if (/^https?:$/.test(url.protocol) && url.hostname !== '127.0.0.1') {
         if (['appuser.leapmotor.cn', 'app-gw-global-master.leapmotor.com', 'appgateway.leapmotor.com', 'app-front-gateway.leapmotor.cn'].includes(url.hostname))
           sessionStorage.setItem('external-auth', JSON.stringify([url.hostname]));
