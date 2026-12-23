@@ -588,3 +588,6 @@ footer p { margin-top: 10px; }
   *, *::before, *::after { animation: none !important; transition: none !important; }
   .lit { transition: opacity 150ms ease !important; }
 }
+
+.install-intro .studio-help { display: flex; margin: -8px 0 16px; }
+.foot-links { flex-wrap: wrap; }
