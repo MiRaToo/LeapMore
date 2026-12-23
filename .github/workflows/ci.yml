@@ -34,6 +34,7 @@ jobs:
         run: |
           npm install --global pnpm@11.25.0
           pnpm install --frozen-lockfile
+      - run: python3 -B ../.github/scripts/test_update_manifest.py
       - run: npm test
       - run: npm run build:identity
       - run: npm run test:browser:ci

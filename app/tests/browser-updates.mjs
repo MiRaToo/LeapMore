@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { browser, wait } from './cdp.mjs';
 
 const base = process.env.LEAPMORE_DEMO_ORIGIN ?? 'http://127.0.0.1:5175/';
-const { version } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+const { version, buildNumber } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
 const tab = await browser('about:blank', 320, 700);
 const title = () => tab.run('[...document.querySelectorAll("dialog[open] h2")].at(-1)?.textContent ?? ""');
 const notice = () => tab.run('document.querySelector(".app-update-notice [role=status]")?.textContent ?? ""');
@@ -43,6 +43,7 @@ try {
       const host = new URL(url, location.href).hostname;
       if (['github.com', 'gitcode.com', 'pan.quark.cn', 'leapmore.mirato66.cloud'].includes(host)) {
         if (sessionStorage.getItem('fixtureOffline')) throw new TypeError('Failed to fetch');
+        if (String(url).endsWith('/downloads/latest.json') && window.websiteFeed) return Response.json(window.websiteFeed);
         if (String(url).includes('/download/') && options.method !== 'HEAD') throw Error('Unexpected package download');
         if (host === 'github.com' && !String(url).includes('/download/') && options.method === 'HEAD') return new Response(null, {status: 405});
         const status = host === 'gitcode.com' ? 503 : host === 'pan.quark.cn' ? 404 : 200;
@@ -224,6 +225,22 @@ try {
   await click('完成');
   await click('关于 LeapMore');
   assert.equal(await tab.run('!!document.querySelector(".about-release-notes")'), false);
+  const name = 'LeapMore-v' + version + '-android.apk';
+  const feed = {tag: 'v' + version, notes: '单平台更新', packages: {
+    android: {name, revision: 'abcdef0123456789', buildNumber: buildNumber + 1},
+  }};
+  await tab.run(`window.websiteFeed = ${JSON.stringify(feed)}`);
+  await click('检查更新');
+  await until(() => tab.run(`document.querySelector(".about-check-result").innerText.includes("Build ${buildNumber+1}")`));
+  assert.equal(await tab.run('document.querySelector(".about-update-actions a").href'),
+    'https://leapmore.mirato66.cloud/downloads/' + name + '?v=abcdef0123456789');
+  await click('查看详情');
+  await click('此版本不再提示');
+  await reopen();
+  assert.equal(await notice(), '');
+  await tab.run('window.websiteFeed.packages.android.buildNumber++');
+  await reopen();
+  await until(async () => await notice() === '发现新版本 v' + version + ' · Build ' + (buildNumber + 2));
   assert.deepEqual(tab.errors, []);
   console.log('登录、预约和控车期间延后提示，关于页更新说明、下载入口、提醒设置和模拟更新通过。');
 } finally { await tab.close(); }

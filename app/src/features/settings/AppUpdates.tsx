@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import type { MouseEvent, ReactNode } from 'react';
+import { App } from '@capacitor/app';
 import { Capacitor } from '@capacitor/core';
 import { focusManager, useQueries, useQueryClient } from '@tanstack/react-query';
 import { ChildPageLink, useReturnToParent } from '../../ui/pageNavigation';
@@ -7,7 +8,7 @@ import { SettingsPage } from './SettingsPage';
 import { deferred } from '../../ui/deferred';
 import { readSetting } from '../../data/localDatabase';
 import { useSetting } from '../../data/preferences';
-import { backupDownloads, checkUpdates, compareVersions, gitcodeRepository, githubRepository, installedPackageUrl, officialWebsite, packageFormats,
+import { afterSkipped, backupDownloads, checkUpdates, compareBuild, displayRelease, skipKey, gitcodeRepository, githubRepository, installedPackageUrl, officialWebsite, packageFormats,
   releasePlatform, releaseRepositoryUrl, validReleaseRepository } from '../../data/releases';
 import type { ReleaseUpdate } from '../../data/releases';
 import { checkLinkAccess } from '../../platform/linkAccess';
@@ -29,7 +30,7 @@ const repositories = {
 const githubReleases = releaseRepositoryUrl('github', repositories.github) + '/releases';
 const gitcodeMirror = releaseRepositoryUrl('gitcode', repositories.gitcode);
 const platform = releasePlatform(Capacitor.getPlatform());
-const isNew = (release: ReleaseUpdate | null) => !!release && compareVersions(release.tag, __LEAPMORE_VERSION__) > 0;
+const compareInstalled = (release: ReleaseUpdate, build: number) => compareBuild(release, __LEAPMORE_VERSION__, build);
 const [major, minor, patch] = __LEAPMORE_VERSION__.split('.');
 const simulatedRelease: ReleaseUpdate = {
   tag: 'v' + major + '.' + minor + '.' + (Number.parseInt(patch, 10) + 1),
@@ -39,6 +40,7 @@ const simulatedRelease: ReleaseUpdate = {
 };
 export const aboutPath = '/mine/about';
 const UpdateContext = createContext<{
+  installedBuild: number;
   manualCheck: () => Promise<ReleaseUpdate | null>;
   notify: boolean; setNotify: (value: boolean) => void;
   availableRelease: ReleaseUpdate | null;
@@ -49,6 +51,16 @@ const UpdateContext = createContext<{
 
 export function AppUpdateProvider({ children }: { children: ReactNode }) {
   const client = useQueryClient();
+  const [installedBuild, setInstalledBuild] = useState(Number(__LEAPMORE_BUILD__));
+  useEffect(() => {
+    if (!Capacitor.isNativePlatform() || platform === 'openharmony') return;
+    // HarmonyOS versionCode includes a platform-specific offset. Its bundled
+    // build is already in the canonical units used by the update feed.
+    void App.getInfo().then(info => {
+      const build = Number(info.build);
+      if (info.version === __LEAPMORE_VERSION__ && Number.isSafeInteger(build) && build > 0) setInstalledBuild(build);
+    }).catch(() => { /* Keep the packaged value for hosts without native app info. */ });
+  }, []);
   const [notify, setNotify] = useSetting('notifyUpdates', true);
   const [skipped, setSkipped] = useSetting('skippedUpdate', '');
   const [availableRelease, setAvailableRelease] = useState<ReleaseUpdate | null>(null);
@@ -86,21 +98,22 @@ export function AppUpdateProvider({ children }: { children: ReactNode }) {
     if (attempt === generation.current) setAvailableRelease(result);
     return result;
   }
-  const notice = notify && !dismissed && availableRelease && isNew(availableRelease) &&
-    (!skipped || compareVersions(availableRelease.tag, skipped) > 0) ? availableRelease : null;
-  return <UpdateContext.Provider value={{ manualCheck, notify, setNotify, availableRelease, notice,
+  const notice = notify && !dismissed && availableRelease && compareInstalled(availableRelease, installedBuild) > 0 &&
+    afterSkipped(availableRelease, skipped) ? availableRelease : null;
+  return <UpdateContext.Provider value={{ installedBuild, manualCheck, notify, setNotify, availableRelease, notice,
     dismiss: () => setDismissed(true),
     skip: tag => setSkipped(tag),
   }}>{children}</UpdateContext.Provider>;
 }
 
-function downloadLinks(release: ReleaseUpdate | null) {
-  const compare = release ? compareVersions(release.tag, __LEAPMORE_VERSION__) : 0;
+function downloadLinks(release: ReleaseUpdate | null, installedBuild: number) {
+  const compare = release ? compareInstalled(release, installedBuild) : 0;
   const url = (compare >= 0 ? release?.downloadUrl : undefined) ??
     (release && compare === 0 ? installedPackageUrl(__LEAPMORE_VERSION__, platform, repositories.github) : undefined);
   const tag = compare > 0 ? release!.tag : 'v' + __LEAPMORE_VERSION__;
   return [
     ...(url ? [{ label: '下载 ' + tag + ' · ' + packageFormats[platform], url, file: true }] : []),
+    ...(release?.backupUrl && compare >= 0 ? [{ label: 'GitHub 备用安装包', url: release.backupUrl, file: true }] : []),
     { label: 'GitHub 发布页', url: release?.pages.github ?? githubReleases, file: false },
     { label: 'GitCode 镜像仓库', url: gitcodeMirror, file: false },
     { label: '夸克网盘备用下载', url: backupDownloads, file: false },
@@ -193,7 +206,7 @@ function AvailableUpdate({ release, dismiss }: { release: ReleaseUpdate; dismiss
   }, []);
   if (!available) return null;
   return <div className="app-update-notice">
-    <span role="status">发现新版本 {release.tag}</span>
+    <span role="status">发现新版本 {displayRelease(release)}</span>
     <ChildPageLink className="link" to={aboutPath} onClick={dismiss}>查看更新</ChildPageLink>
     <button type="button" className="iconbtn" aria-label="稍后提醒" onClick={dismiss}><Icon name="x" size={16} /></button>
   </div>;
@@ -203,7 +216,7 @@ type ReleaseCheck = 'idle' | 'checking' | 'unavailable' | 'ready';
 
 export function AboutPage({ simulateUpdate }: { simulateUpdate: boolean }) {
   const close = useReturnToParent('/mine');
-  const { manualCheck, notify, setNotify, availableRelease, dismiss, skip } = useContext(UpdateContext)!;
+  const { installedBuild, manualCheck, notify, setNotify, availableRelease, dismiss, skip } = useContext(UpdateContext)!;
   const onOpen = useRef(dismiss);
   useEffect(() => onOpen.current(), []);
   const [result, setResult] = useState<ReleaseCheck>('idle');
@@ -211,7 +224,7 @@ export function AboutPage({ simulateUpdate }: { simulateUpdate: boolean }) {
   const { open, error } = useExternalLink();
   const [checkedAt, setCheckedAt] = useState(0);
   const latest = simulateUpdate ? simulatedRelease : availableRelease;
-  const destinations = downloadLinks(latest);
+  const destinations = downloadLinks(latest, installedBuild);
   const installer = destinations.find(link => link.file);
   const website = { label: 'LeapMore 官网', url: officialWebsite, file: false };
   const targets = [website, ...destinations];
@@ -231,17 +244,17 @@ export function AboutPage({ simulateUpdate }: { simulateUpdate: boolean }) {
     // Probe only the final URLs, after refreshing the release information.
     setCheckedAt(Date.now());
   }
-  const newer = latest && isNew(latest) ? latest : null;
+  const newer = latest && compareInstalled(latest, installedBuild) > 0 ? latest : null;
   const status = result === 'checking' ? '正在查询发布版本…' :
     result === 'unavailable' ? '暂时无法查询发布版本' :
-    newer ? '发现新版本 ' + newer.tag + (simulateUpdate ? ' · 模拟' : newer.prerelease ? ' · 预发布' : '') :
-    result === 'idle' ? '' : latest ? compareVersions(latest.tag, __LEAPMORE_VERSION__) < 0
+    newer ? '发现新版本 ' + displayRelease(newer) + (simulateUpdate ? ' · 模拟' : newer.prerelease ? ' · 预发布' : '') :
+    result === 'idle' ? '' : latest ? compareInstalled(latest, installedBuild) < 0
       ? '当前版本高于公开版本' : '当前已是最新版本' : '暂无 ' + packageFormats[platform] + ' 安装包';
   return <SettingsPage title="关于 LeapMore" className="about-sheet">
     <div className="about-brand">
       <img alt="" src={asset('leaplink-icon-simple.png')} width="66" height="66" />
-      <div><strong>LeapMore</strong><div>当前版本 v{__LEAPMORE_VERSION__} · {{ android: 'Android', ios: 'iOS', openharmony: 'HarmonyOS' }[platform]}</div>
-        {__LEAPMORE_COMMIT__ && <small>构建 {__LEAPMORE_COMMIT__}</small>}</div>
+      <div><strong>LeapMore</strong><div>当前版本 v{__LEAPMORE_VERSION__} · Build {installedBuild} · {{ android: 'Android', ios: 'iOS', openharmony: 'HarmonyOS' }[platform]}</div>
+        {__LEAPMORE_COMMIT__ && <small>提交 {__LEAPMORE_COMMIT__}</small>}</div>
     </div>
     <div className="about-update-actions">
       <button className="btn ink-button" aria-busy={checking} onClick={() => void check()} disabled={checking || simulateUpdate}>
@@ -258,7 +271,7 @@ export function AboutPage({ simulateUpdate }: { simulateUpdate: boolean }) {
     </div>
     {details && <Sheet className="about-check-details" title="更新详情" showClose close={() => setDetails(false)}>
       <p className="sub">{status}</p>
-      {newer?.githubNotes && <ReleaseNotes key={newer.tag} body={newer.githubNotes} />}
+      {newer?.githubNotes && <ReleaseNotes key={skipKey(newer)} body={newer.githubNotes} />}
       {checkedAt > 0 && <section aria-label="下载渠道检测">
         <h3>下载渠道检测</h3>
         {targets.map(({ url, label }) => <div className="about-probe" key={url}>
@@ -266,11 +279,11 @@ export function AboutPage({ simulateUpdate }: { simulateUpdate: boolean }) {
         </div>)}
       </section>}
       {newer && notify && !simulateUpdate && <button type="button" className="link about-skip-update" onClick={() => {
-        skip(newer.tag); setDetails(false); close();
+        skip(skipKey(newer)); setDetails(false); close();
       }}>此版本不再提示</button>}
     </Sheet>}
     <section className="about-channels" aria-label="下载渠道"><h2>下载渠道</h2>
-      <div className="update-links">{targets.filter(link => !link.file).map(link =>
+      <div className="update-links">{targets.filter(link => link !== installer).map(link =>
         <UpdateLink key={link.url} link={link} open={open} />)}</div>
     </section>
     <div className="about-update-settings row"><span className="t">打开时提醒新版本</span><Switch label="打开时提醒新版本" checked={notify} action={() => setNotify(!notify)} /></div>

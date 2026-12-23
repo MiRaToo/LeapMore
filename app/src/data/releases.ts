@@ -5,8 +5,8 @@ export type ReleasePlatform = 'android' | 'ios' | 'openharmony';
 export const packageFormats = { android: 'APK', ios: 'IPA', openharmony: 'HAP' } as const;
 export const releasePlatform = (platform: string): ReleasePlatform =>
   platform === 'ios' || platform === 'openharmony' ? platform : 'android';
-export type Release = { tag: string; url: string; prerelease: boolean; downloadUrl?: string };
-export type PublishedRelease = Release & { source: ReleaseSource };
+export type Release = { tag: string; url: string; prerelease: boolean; downloadUrl?: string; buildNumber?: number };
+export type PublishedRelease = Release & { source: ReleaseSource | 'website'; backupUrl?: string };
 
 export type ReleaseUpdate = PublishedRelease & { pages: Record<ReleaseSource, string>; mirrorTag?: string; githubNotes?: string };
 export const officialWebsite = 'https://leapmore.mirato66.cloud/';
@@ -48,6 +48,48 @@ export function compareVersions(a: string, b: string) {
   return left.prerelease.length - right.prerelease.length;
 }
 
+export function compareBuild(release: Pick<Release, 'tag' | 'buildNumber'>, current: string, build: number) {
+  const difference = compareVersions(release.tag, current);
+  return difference || (release.buildNumber === undefined ? 0 : release.buildNumber - build);
+}
+
+export function displayRelease(release: Release) {
+  return release.tag + (release.buildNumber ? ' · Build ' + release.buildNumber : '');
+}
+
+export function skipKey(release: Release) {
+  return release.tag + (release.buildNumber ? '+' + release.buildNumber : '');
+}
+
+export function afterSkipped(release: Release, skipped: string) {
+  if (!skipped) return true;
+  const [tag, build] = skipped.split('+');
+  return compareBuild(release, tag, Number(build) || 0) > 0;
+}
+
+export function websiteRelease(value: unknown, platform: ReleasePlatform): ReleaseUpdate | null {
+  if (!value || typeof value !== 'object') return null;
+  const { tag, packages, notes } = value as Record<string, unknown>;
+  if (typeof tag !== 'string' || !/^v\d+\.\d+\.\d+$/.test(tag) || !packages || typeof packages !== 'object') return null;
+  const entry = (packages as Record<string, unknown>)[platform];
+  if (!entry || typeof entry !== 'object') return null;
+  const { name, revision, buildNumber } = entry as Record<string, unknown>;
+  if (typeof name !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._+-]*$/.test(name) ||
+      !name.toLowerCase().endsWith('.' + packageFormats[platform].toLowerCase()) ||
+      typeof revision !== 'string' || !/^[a-f0-9]{16}$/.test(revision) ||
+      typeof buildNumber !== 'number' || !Number.isSafeInteger(buildNumber) || buildNumber <= 0) return null;
+  // Construct the URLs locally. Never open a host or path supplied by a feed.
+  const github = releaseRepositoryUrl('github', githubRepository) + '/releases';
+  const file = encodeURIComponent(name);
+  return {
+    source: 'website', tag, buildNumber, prerelease: false, url: officialWebsite,
+    downloadUrl: officialWebsite + 'downloads/' + file + '?v=' + revision,
+    backupUrl: github + '/download/' + tag + '/' + file,
+    pages: { github: github + '/tag/' + tag, gitcode: releaseRepositoryUrl('gitcode', gitcodeRepository) + '/releases' },
+    githubNotes: typeof notes === 'string' ? notes.trim() || undefined : undefined,
+  };
+}
+
 export function latestRelease(value: unknown, source: ReleaseSource, repository: string, platform: ReleasePlatform): Release | null {
   if (!Array.isArray(value) || !validReleaseRepository(repository)) return null;
   let latest: Release | null = null;
@@ -70,11 +112,16 @@ export function latestRelease(value: unknown, source: ReleaseSource, repository:
     try { url = new URL(releasePage); } catch { continue; }
     if (url.origin !== repositoryHosts[source] || url.username || url.password ||
         !url.pathname.toLowerCase().startsWith('/' + repository.toLowerCase() + '/')) continue;
+    // A release-wide build number would incorrectly update all three platforms.
+    // Only trust the selected attachment's explicit label when Pages is offline.
+    const label = typeof asset.label === 'string' ? /^build[ -]?(\d+)$/i.exec(asset.label.trim()) : null;
+    const buildNumber = Number(label?.[1]);
     if (!latest || compareVersions(item.tag_name, latest.tag) > 0) {
       const download = asset.browser_download_url;
       const packageUrl = releaseRepositoryUrl(source, repository) + '/releases/download/' +
         encodeURIComponent(item.tag_name) + '/' + encodeURIComponent(asset.name);
       latest = { tag: item.tag_name, url: url.href,
+        ...(Number.isSafeInteger(buildNumber) && buildNumber > 0 ? { buildNumber } : {}),
         ...(download === packageUrl ? { downloadUrl: download } : {}),
         prerelease: item.prerelease === true || item.release_status === 'pre' || parsed.prerelease.length > 0 };
     }
@@ -93,7 +140,14 @@ async function fetchReleases(source: ReleaseSource, repository: string): Promise
   }
 }
 
-export async function checkUpdates(preferred: ReleaseSource, repositories: Record<ReleaseSource, string>, platform: ReleasePlatform) {
+export async function checkUpdates(preferred: ReleaseSource, repositories: Record<ReleaseSource, string>, platform: ReleasePlatform): Promise<ReleaseUpdate | null> {
+  if (repositories.github === githubRepository && repositories.gitcode === gitcodeRepository) {
+    try {
+      const feed = await request(officialWebsite + 'downloads/latest.json');
+      const release = websiteRelease(feed, platform);
+      if (release) return release;
+    } catch { /* The mirrors also serve installations predating the website feed. */ }
+  }
   const [githubResult, gitcodeResult] = await Promise.allSettled([
     fetchReleases('github', repositories.github),
     fetchReleases('gitcode', repositories.gitcode),
@@ -105,7 +159,8 @@ export async function checkUpdates(preferred: ReleaseSource, repositories: Recor
   let newest = github ?? gitcode;
   let source: ReleaseSource = github ? 'github' : 'gitcode';
   if (github && gitcode) {
-    const difference = compareVersions(gitcode.tag, github.tag);
+    const difference = compareVersions(gitcode.tag, github.tag) ||
+      (gitcode.buildNumber ?? 0) - (github.buildNumber ?? 0);
     if (difference > 0 || difference === 0 && preferred === 'gitcode') {
       newest = gitcode;
       source = 'gitcode';

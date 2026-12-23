@@ -23,7 +23,7 @@ pnpm dev --port 5175
 
 ## 本地审查和版本核对
 
-在有完整 Git 历史和标签的干净工作树内，使用 Node.js 24 与锁定依赖运行 `npm run build:identity`。输出包括版本、构建号、提交、原生代码目录树、协议源码摘要和本次 Web 产物的 SHA-256。构建号需高于历史发布版本。若已有同名版本标签，只有该标签指向的提交可以使用此版本。脚本只读取标签。
+在有完整 Git 历史和标签的干净工作树内，使用 Node.js 24 与锁定依赖运行 `npm run build:identity`。输出包括版本、构建号、提交、原生代码目录树、协议源码摘要和本次 Web 产物的 SHA-256。构建号需高于历史发布版本。同版本修订使用新的构建号和独立标签，脚本只读取标签。
 
 构建完成后执行 `npm run test:browser:ci`。默认启动临时 `google-chrome`，可将 `CHROME_BIN` 指向本机 Chromium 兼容浏览器。脚本只使用回环端口、临时浏览器配置和模拟数据，检查真实 IndexedDB 中断、轨迹导出取消、底图失败和按需加载恢复。
 
@@ -77,8 +77,16 @@ LEAPMORE_OHOS_OPENSSL_DIR=/path/to/ohos-openssl pnpm native:harmony
 
 在 DevEco Studio 打开生成的 `app/openharmony` 工程，安装模块依赖，以 release 模式构建 HAP。分发前从 `app/` 执行 `node scripts/harmony-release-paths.mjs /path/to/release.hap`，检查安装包是否带有构建机的个人目录路径。
 
+## 同一版本只更新一个平台
+
+以 0.2.1 的 iOS 修订为例。保留 `app/package.json` 的 `version`，将 `buildNumber` 从 38 增至 39。提交修复并核对构建，使用新标签 `v0.2.1-build39` 标记源码，保留原 `v0.2.1` 标签。只构建需要更新的平台。
+
+在原 `v0.2.1` 正式发布中替换同名 IPA，保留 APK 和 HAP。建议把该附件的标签（label）填写为 `Build 39`，方便官网不可用时从 GitHub 核对。更新发布说明中的平台修订内容并运行 **Sync website downloads**。仅替换附件时可手动运行同步工作流，定时任务每六小时检查一次。
+
+同步流程先验证三份文件，再从 IPA 主应用的 Info.plist、APK 的 versionCode 和 HAP 的 module.json 读取各自构建号。鸿蒙减去打包偏移量 1000000。没有 Android SDK 的环境使用 APK 内的 leapmore-build.json。安装包、官网按钮和 `downloads/latest.json` 一起更新。核对 ios 为 39、android 和 openharmony 仍为 38，只有 iOS 下载链接的内容版本应改变。每个平台的跳过提醒只针对当次构建。
+
 ## 构建选项
 
-- 应用版本来自 `app/package.json`。应用检查 GitHub 的 `MiRaToo/LeapMore` 和 GitCode 的 `MiraRato/LeapMore`，按当前系统查找带 APK、IPA 或 HAP 的最新版本。自建版本可分别用 `VITE_RELEASE_REPOSITORY` 和 `VITE_GITCODE_RELEASE_REPOSITORY` 指定两个仓库。仓库值格式为 `所有者/仓库名`。
+- 应用版本来自 `app/package.json`。官方版本优先查阅官网的 [各平台安装包清单](https://leapmore.mirato66.cloud/downloads/latest.json)。官网暂不可用或清单无效时，应用检查 GitHub 的 `MiRaToo/LeapMore` 和 GitCode 的 `MiraRato/LeapMore`，按当前系统查找带 APK、IPA 或 HAP 的最新版本。自建版本可分别用 `VITE_RELEASE_REPOSITORY` 和 `VITE_GITCODE_RELEASE_REPOSITORY` 指定两个仓库。仓库值格式为 `所有者/仓库名`。
 - 用户在 App 中填写自己的零跑、HA 和高德授权。若 HA 只有内网 HTTP，使用新版 LeapToHA 的[局域网加密配对](../docs/backend-migration.md)。此方式要求 IPv4 直连。配合 LeapToHA 0.4.1 可使用可信虚拟组网的自定义网段。下面的构建选项用于限制网络访问，不会让新配对接受主机名。自定义构建可用 `LEAPMORE_ANDROID_HA_HTTP_HOST` 将明文连接白名单限定在一个指定的局域网 IPv4 或 `.local` 主机。iOS 可用 `LEAPMORE_IOS_HA_HTTP_HOST` 配置一个明确的 `.local` 主机。
 - 发布构建使用默认的关闭 WebView 调试设置。车模由已授权车况接口按需获取，源码仓库只提供查看器代码、通用图标和演示数据。

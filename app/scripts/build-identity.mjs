@@ -19,10 +19,13 @@ if (git('status', '--porcelain', '--', '.', '../LICENSE', '../icons', '../docs/w
 if (git('rev-parse', '--is-shallow-repository') === 'true') throw Error('Fetch history and tags to check build numbers');
 if (process.env.GITHUB_SHA && process.env.GITHUB_SHA !== commit) throw Error('Checkout differs from the requested commit');
 const release = 'v' + version;
-if (process.env.GITHUB_REF_TYPE === 'tag' && process.env.GITHUB_REF_NAME !== release) throw Error('Expected ' + release);
-for (const tag of git('tag', '--list', 'v*').split('\n').filter(s => /^v\d+\.\d+\.\d+$/.test(s))) {
+const buildTag = release + '-build' + buildNumber;
+if (process.env.GITHUB_REF_TYPE === 'tag' && ![release, buildTag].includes(process.env.GITHUB_REF_NAME)) {
+  throw Error('Expected ' + release + ' or ' + buildTag);
+}
+for (const tag of git('tag', '--list', 'v*').split('\n').filter(s => /^v\d+\.\d+\.\d+(?:-build\d+)?$/.test(s))) {
   if (git('rev-parse', tag + '^{commit}') === commit) continue;
-  if (tag === release) throw Error(tag + ' already identifies different source');
+  if (tag === buildTag) throw Error(tag + ' already identifies different source');
   if (!git('ls-tree', '--name-only', tag, '--', 'package.json')) continue;
   const prior = JSON.parse(git('show', tag + ':app/package.json'));
   if (prior.buildNumber >= buildNumber) throw Error('buildNumber must exceed ' + tag + ' (' + prior.buildNumber + ')');

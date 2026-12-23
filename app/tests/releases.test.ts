@@ -44,6 +44,7 @@ test('GitCode releases link to the repository release list when the API only pro
 test('updates use the newest APK and prefer the selected release source for equal versions', async t => {
   let mirrorTag = 'v0.2.0';
   t.mock.method(globalThis, 'fetch', async (url: string) => {
+    if (url === 'https://leapmore.mirato66.cloud/downloads/latest.json') return new Response(null, {status:404});
     if (url === `https://api.github.com/repos/${githubRepository}/releases?per_page=30`) return Response.json([release('v0.2.0')]);
     assert.equal(url, `https://api.gitcode.com/api/v5/repos/${gitcodeRepository}/releases?direction=desc&per_page=30`);
     return Response.json([mirrorRelease(mirrorTag)]);
@@ -121,4 +122,54 @@ test('current version downloads use the published filenames for all three platfo
     { name: 'LeapMore-v0.1.2-ios.ipa', browser_download_url: unified },
   ] });
   assert.equal(latestRelease([item], 'github', githubRepository, 'ios')?.downloadUrl, unified);
+});
+
+test('official feed identifies an iOS-only rebuild without prompting other platforms or downgrading', async t => {
+  const { compareBuild, skipKey, afterSkipped, websiteRelease } = await import('../src/data/releases.ts');
+  const file = (name: string, buildNumber: number) => ({name, buildNumber, revision:'0123456789abcdef'});
+  const feed = { tag:'v0.2.1', notes:'修复 iOS 小组件', packages:{
+    ios:file('LeapMore-v0.2.1-ios.ipa',39), android:file('LeapMore-v0.2.1-android.apk',38),
+    openharmony:file('LeapMore-v0.2.1-harmonyos-unsigned.hap',38),
+  }};
+  const requests: string[] = [];
+  t.mock.method(globalThis,'fetch',async (url: string) => {requests.push(url);return Response.json(feed);});
+  const update = await checkUpdates('github',repositories,'ios');
+  assert.deepEqual(requests,['https://leapmore.mirato66.cloud/downloads/latest.json']);
+  assert.equal(update?.downloadUrl,'https://leapmore.mirato66.cloud/downloads/LeapMore-v0.2.1-ios.ipa?v=0123456789abcdef');
+  assert.equal(update?.backupUrl,'https://github.com/MiRaToo/LeapMore/releases/download/v0.2.1/LeapMore-v0.2.1-ios.ipa');
+  assert.equal(update?.githubNotes,feed.notes);
+  assert.ok(update && compareBuild(update,'0.2.1',38)>0);
+  assert.equal(compareBuild(update,'0.2.1',39),0);
+  assert.ok(compareBuild(update,'0.2.1',40)<0);
+  assert.ok(compareBuild(update,'0.2.2',1)<0);
+  for (const platform of ['android','openharmony'] as const) {
+    assert.equal(compareBuild(websiteRelease(feed,platform)!,'0.2.1',38),0);
+  }
+  const skipped = skipKey(update);
+  assert.equal(afterSkipped(update,skipped),false);
+  assert.equal(afterSkipped({...update,buildNumber:40},skipped),true);
+  assert.equal(afterSkipped({...update,buildNumber:38},skipped),false);
+  assert.equal(afterSkipped({...update,tag:'v0.2.2',buildNumber:1},skipped),true);
+  assert.equal(afterSkipped({...update,buildNumber:undefined},'v0.2.1'),false);
+  for (const name of ['../evil.ipa','https://invalid.example/x.ipa','old.apk','x.ipa?redirect','x%2f.ipa']) {
+    assert.equal(websiteRelease({...feed,packages:{ios:file(name,39)}},'ios'),null);
+  }
+  for (const build of [0,-1,1.2,'39',null]) {
+    assert.equal(websiteRelease({...feed,packages:{ios:{...feed.packages.ios,buildNumber:build}}},'ios'),null);
+  }
+});
+
+test('offline website falls back to the specific GitHub asset build and ignores global build text', async t => {
+  const items = [release('v0.2.1', {body:'Build 39', assets:[
+    {name:'LeapMore-v0.2.1-ios.ipa',label:'Build 39'},
+    {name:'LeapMore-v0.2.1-android.apk',label:'Build 38'},
+    {name:'LeapMore-v0.2.1-harmonyos-unsigned.hap'},
+  ]})];
+  t.mock.method(globalThis,'fetch',async (url:string) => {
+    if (url.includes('mirato66.cloud')) throw new Error('offline');
+    return Response.json(url.includes('api.github.com') ? items : []);
+  });
+  assert.equal((await checkUpdates('github',repositories,'ios'))?.buildNumber,39);
+  assert.equal((await checkUpdates('github',repositories,'android'))?.buildNumber,38);
+  assert.equal((await checkUpdates('github',repositories,'openharmony'))?.buildNumber,undefined);
 });

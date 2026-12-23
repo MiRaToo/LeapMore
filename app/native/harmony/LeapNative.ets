@@ -42,7 +42,8 @@ export class LeapSettings extends CapacitorPlugin {
     this.registerMethod('openRelease', call => {
       const address = call.getString('url');
       const isReleaseSite = /^https:\/\/(github\.com|gitcode\.com)\//.test(address);
-      if (!isReleaseSite && address !== 'https://leapmore.mirato66.cloud/' && address !== 'https://pan.quark.cn/s/9e6168a73f21' &&
+      const isInstaller = /^https:\/\/leapmore\.mirato66\.cloud\/downloads\/[a-z0-9][a-z0-9._%-]*\.hap\?v=[a-f0-9]{16}$/i.test(address);
+      if (!isReleaseSite && !isInstaller && address !== 'https://leapmore.mirato66.cloud/' && address !== 'https://pan.quark.cn/s/9e6168a73f21' &&
           address !== 'https://afdian.com/a/mirato' && address !== 'https://lbs.amap.com/' &&
           address !== 'https://console.amap.com/dev/key/app') {
         reject(call, '无效外部链接'); return;

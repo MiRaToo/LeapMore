@@ -35,7 +35,7 @@ LeapMore **0.2.1** 可继续连接 LeapToHA 0.4.0。使用 100.x 等自定义 IP
 
 ## 下载与安装
 
-各平台的安装包和版本说明可在[最新发布页](https://github.com/MiRaToo/LeapMore/releases/latest)查看。
+优先从 [LeapMore 官网](https://leapmore.mirato66.cloud/#download) 下载安装包，也可查看 [GitHub 发布页](https://github.com/MiRaToo/LeapMore/releases/latest)。
 
 | 系统 | 安装方式 |
 | --- | --- |
@@ -43,7 +43,7 @@ LeapMore **0.2.1** 可继续连接 LeapToHA 0.4.0。使用 100.x 等自定义 IP
 | 鸿蒙 | 下载 HAP。文件名带有 unsigned 的安装包需要自行签名后安装。 |
 | iOS / iPadOS | 同一个 IPA 包含主应用和桌面小组件。使用 SideStore 时选择「Keep App Extensions」，安装后打开 App 同步一次车况，再到桌面添加卡片。使用 LiveContainer 可以运行主应用，容器内的小组件无法添加到系统桌面。 |
 
-打开 App 或从后台返回时会自动检查更新。在「我的 → 关于 LeapMore」可关闭提醒、手动检查或直接下载安装包。GitHub、GitCode 和夸克网盘入口始终可见。GitCode 与网盘更新可能稍晚，下载时请核对版本号。[GitCode 发布页](https://gitcode.com/MiraRato/LeapMore/releases) · [夸克网盘备用下载](https://pan.quark.cn/s/9e6168a73f21) · [LeapMore 官网](https://leapmore.mirato66.cloud/) · [源码构建指南](app/README.md)
+打开 App 或从后台返回时会自动检查更新。同一版本会按当前平台的构建号判断更新。在「我的 → 关于 LeapMore」可关闭提醒、手动检查或直接下载安装包。GitHub、GitCode 和夸克网盘入口始终可见。GitCode 与网盘更新可能稍晚，下载时请核对版本号。[GitCode 发布页](https://gitcode.com/MiraRato/LeapMore/releases) · [夸克网盘备用下载](https://pan.quark.cn/s/9e6168a73f21) · [LeapMore 官网](https://leapmore.mirato66.cloud/) · [源码构建指南](app/README.md)
 
 ## 界面与功能
 

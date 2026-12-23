@@ -24,6 +24,9 @@ export default defineConfig(({ mode }) => {
     plugins: [react(), {
       name: 'leapmore-public-assets',
       apply: 'build',
+      generateBundle() {
+        this.emitFile({ type: 'asset', fileName: 'leapmore-build.json', source: JSON.stringify({ version, buildNumber }) });
+      },
       closeBundle() {
         const files = ['cabin', 'manifest.webmanifest', 'checkin-page.js', 'viewer/isolated.js', 'viewer/view.js', 'viewer/view.html',
           ...scenes.flatMap(id => ['viewer/hd-' + id + '.webp', 'viewer/thumb-' + id + '.webp']),
