@@ -50,6 +50,9 @@ html[data-theme=dark] .app-screen {
   background-size: 100% var(--sh);
 }
 .with-nav :is(.home-cards .climate, .home-entries .entry, .energy-grid .card, .record-rows[data-view=cards] .record-swipe),
+.control-menu > .control-shortcuts,
+.app-scroll-content:has(> .record-detail .trip-map-layout) > .record-detail-header,
+.trip-map-layout > .trip-map-panel,
 .location-page :is(.location-bar, .location-card),
 .record-detail .record-face {
   background: var(--tab-glass);
@@ -66,7 +69,7 @@ html[data-theme=dark] .app-screen {
 }
 /* Without blur, map labels would show through the address and controls. */
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
-  .location-page { --tab-glass: var(--card); }
+  .location-page, .app-scroll-content:has(> .record-detail .trip-map-layout) { --tab-glass: var(--card); }
 }
 .app-screen .tabbar { left: 18px; right: 18px; }
 .app-screen .tabbar:not(.nav-glass) {

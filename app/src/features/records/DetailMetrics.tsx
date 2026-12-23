@@ -1,3 +1,4 @@
+import { createPortal } from 'react-dom';
 import { MotionValue } from './MotionValue';
 import { useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
@@ -43,7 +44,9 @@ export function RecordFaces({ title, chart, children, face }: {
   </div>;
 }
 
-export function MoreTripMetrics({ trip, samples, footer }: { trip: Trip; samples: TrackSample[]; footer: ReactNode }) {
+export function MoreTripMetrics({ trip, samples, footer, topHandle }: {
+  trip: Trip; samples: TrackSample[]; footer: ReactNode; topHandle?: HTMLDivElement | null;
+}) {
   const { highestSpeed, stoppedMs, rangeStart, rangeEnd, achievement } = useMemo(() => tripSampleMetrics(trip, samples), [trip, samples]);
   const groups: DetailMetric[][] = [
     [
@@ -57,10 +60,13 @@ export function MoreTripMetrics({ trip, samples, footer }: { trip: Trip; samples
       { label: '结束电量', icon: 'battery', reading: value(trip.socEnd, 1), unit: '%' },
     ],
   ];
-  return <ExpandableMetrics blocks={groups.map((items, i) => <DetailMetrics key={i} items={items} />)} footer={footer} />;
+  return <ExpandableMetrics topHandle={topHandle} blocks={groups.map((items, i) => <DetailMetrics key={i} items={items} />)} footer={footer} />;
 }
 
-export function ExpandableMetrics({ blocks, footer }: { blocks: ReactNode[]; footer?: ReactNode }) {
+export function ExpandableMetrics({ blocks, footer, topHandle }: {
+  blocks: ReactNode[]; footer?: ReactNode; topHandle?: HTMLDivElement | null;
+}) {
+  const direction = topHandle ? -1 : 1;
   const saved = useSavedPageView();
   const count = blocks.length;
   const [rows, setRows] = useState(saved?.folds['more-metrics'] ? Math.min(count, saved.levels?.['more-metrics'] ?? count) : 0);
@@ -85,15 +91,7 @@ export function ExpandableMetrics({ blocks, footer }: { blocks: ReactNode[]; foo
     return () => observer.disconnect();
   }, [count]);
   function endDrag() { drag.current = undefined; setDragHeight(null); }
-  return <>
-    <div className="trip-metrics-extra" id={id} data-rows={rows} data-dragging={dragHeight !== null || undefined}
-      ref={panel} style={{ height: dragHeight ?? heights[rows] ?? 0 }}>
-      <div ref={content}>{blocks.map((block, index) =>
-        <div className="trip-metrics-row" key={index} aria-hidden={index >= rows}
-          style={{ visibility: index >= rows && dragHeight === null ? 'hidden' : undefined }}>{block}</div>)}</div>
-    </div>
-    {footer}
-    <button type="button" className="trip-metrics-handle" data-page-fold="more-metrics" data-page-level={rows} aria-controls={id} aria-expanded={rows > 0}
+  const handle = <button type="button" className="trip-metrics-handle" data-page-fold="more-metrics" data-page-level={rows} aria-controls={id} aria-expanded={rows > 0}
       aria-label={`详细数据，已展开 ${rows} 行，共 ${count} 行。${rows === count ? '点击收起' : '点击展开下一行'}`}
       onPointerDown={event => {
         if (!event.isPrimary || event.button !== 0) return;
@@ -104,7 +102,7 @@ export function ExpandableMetrics({ blocks, footer }: { blocks: ReactNode[]; foo
       onPointerMove={event => {
         const start = drag.current;
         if (start?.id !== event.pointerId) return;
-        const delta = event.clientY - start.y;
+        const delta = (event.clientY - start.y) * direction;
         if (Math.abs(delta) < 4 && !moved.current) return;
         moved.current = true;
         setDragHeight(Math.min(heights[count] ?? 0, Math.max(0, start.height + delta)));
@@ -112,7 +110,7 @@ export function ExpandableMetrics({ blocks, footer }: { blocks: ReactNode[]; foo
       onPointerUp={event => {
         const start = drag.current;
         if (start?.id !== event.pointerId) return;
-        const delta = event.clientY - start.y;
+        const delta = (event.clientY - start.y) * direction;
         if (Math.abs(delta) >= 8) {
           moved.current = true;
           const stop = start.height + delta;
@@ -125,11 +123,20 @@ export function ExpandableMetrics({ blocks, footer }: { blocks: ReactNode[]; foo
       onKeyDown={event => {
         if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
         event.preventDefault();
-        setRows(Math.min(count, Math.max(0, rows + (event.key === 'ArrowDown' ? 1 : -1))));
+        setRows(Math.min(count, Math.max(0, rows + (event.key === 'ArrowDown' ? direction : -direction))));
       }}
       onClick={event => { if (!moved.current || event.detail === 0) setRows((rows + 1) % (count + 1)); }}>
       {count === 1 && <span className="metric-hint">{rows ? '收起数据' : '更多数据'}</span>}
       <span className="trip-metrics-grip" aria-hidden="true" />
-    </button>
+    </button>;
+  return <>
+    <div className="trip-metrics-extra" id={id} data-rows={rows} data-dragging={dragHeight !== null || undefined}
+      ref={panel} style={{ height: dragHeight ?? heights[rows] ?? 0 }}>
+      <div ref={content}>{blocks.map((block, index) =>
+        <div className="trip-metrics-row" key={index} aria-hidden={index >= rows}
+          style={{ visibility: index >= rows && dragHeight === null ? 'hidden' : undefined }}>{block}</div>)}</div>
+    </div>
+    {footer}
+    {topHandle ? createPortal(handle, topHandle) : handle}
   </>;
 }

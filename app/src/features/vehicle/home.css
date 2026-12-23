@@ -362,6 +362,7 @@ html[data-theme=dark] .home-map-link::after { background: linear-gradient(#26333
 }
 
 /* The same vehicle actions are available in the home screen and the control sheet. */
+.sheet.control-menu { background: var(--tab-wash, var(--card)); }
 .control-shortcuts {
   display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0,1fr);
   align-items: start; background: var(--card-2); padding: 8px 2px; border-radius: 20px;

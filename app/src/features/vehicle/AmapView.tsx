@@ -37,13 +37,18 @@ const defaultLocationZoom = 16.35;
 const detailRouteZoomOffset = .35;
 const reducedMotionQuery = '(prefers-reduced-motion: reduce)';
 
-function fitRoute(route: { lat: number; lon: number }[], w: number, h: number, { padX = 47, padY = 36, zoomOffset = 0 } = {}) {
+function routeBounds(route: { lat: number; lon: number }[]) {
   let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
   for (const point of route) {
     const { x, y } = project(point.lat, point.lon, 0);
     left = Math.min(left, x); right = Math.max(right, x);
     top = Math.min(top, y); bottom = Math.max(bottom, y);
   }
+  return { left, top, right, bottom };
+}
+
+function fitBounds(bounds: ReturnType<typeof routeBounds>, w: number, h: number, { padX = 47, padY = 36, zoomOffset = 0 } = {}) {
+  const { left, top, right, bottom } = bounds;
   const scale = Math.min(Math.max(1, w - 2 * padX) / Math.max(1e-8, right - left), Math.max(1, h - 2 * padY) / Math.max(1e-8, bottom - top));
   const fitZoom = Math.log2(scale);
   const zoom = Math.max(3, Math.min(17, fitZoom, Math.floor(fitZoom) + zoomOffset));
@@ -69,7 +74,7 @@ export const RouteThumbnail = memo(function RouteThumbnail({ runs, mapStyle, ill
   const w = 160, h = 90;
   const { key, useKeyForMap, appleMaps, ready, revision, palette } = useAmapKey();
   const demo = !!illustrated && !key && mapStyle !== 'satellite';
-  const { center, zoom } = fitRoute(runs.flat(), w, h, { padX: 12, padY: 12 });
+  const { center, zoom } = fitBounds(routeBounds(runs.flat()), w, h, { padX: 12, padY: 12 });
   const p = project(...center, zoom);
   const x = p.x - w / 2, y = p.y - h / 2;
   const tileZoom = tileZoomFor(zoom, window.devicePixelRatio || 1);
@@ -163,10 +168,14 @@ export const AmapView = memo(function AmapView({ lat, lon, height = 240, marker 
   const focusY = size.top + visibleHeight / 2;
   const focused = locationTarget === 'vehicle' ? undefined : locationTarget;
   const pins = focused && !favorites?.some(pin => pin.place === focused.place) ? [...(favorites ?? []), focused] : favorites;
-  const fit = useMemo(() => !live && route?.length
-    ? fitRoute(route, size.w, size.h, { zoomOffset: detailRouteZoomOffset })
-    : !locationTarget && favorites?.length ? fitRoute([{ lat, lon }, ...favorites.map(pin => pin.point)],
-      size.w, visibleHeight, { padX: 72, padY: 64, zoomOffset: .35 }) : null, [live, route, size.w, size.h, visibleHeight, favorites, locationTarget, lat, lon]);
+  // Dragging the data panel changes the viewport, not the track's projected bounds.
+  const bounds = useMemo(() => !live && route?.length ? routeBounds(route) : null, [live, route]);
+  const fit = useMemo(() => bounds
+    ? fitBounds(bounds, size.w, visibleHeight, {
+      zoomOffset: detailRouteZoomOffset, ...(mapWindow && { padX: 62, padY: 46 }),
+    })
+    : !locationTarget && favorites?.length ? fitBounds(routeBounds([{ lat, lon }, ...favorites.map(pin => pin.point)]),
+      size.w, visibleHeight, { padX: 72, padY: 64, zoomOffset: .35 }) : null, [bounds, size.w, visibleHeight, mapWindow, favorites, locationTarget, lat, lon]);
   useLayoutEffect(() => {
     if (!favorites) return;
     setFollow(true);
@@ -252,10 +261,10 @@ export const AmapView = memo(function AmapView({ lat, lon, height = 240, marker 
     setView(current => {
       const focus = project(selectedPoint.lat, selectedPoint.lon, current.zoom);
       const from = project(...current.center, current.zoom);
-      return Math.abs(focus.x - from.x) > size.w / 2 - 14 || Math.abs(focus.y - from.y) > size.h / 2 - 14
+      return Math.abs(focus.x - from.x) > size.w / 2 - 14 || Math.abs(focus.y - from.y) > visibleHeight / 2 - (mapWindow ? 42 : 14)
         ? { ...current, center: [selectedPoint.lat, selectedPoint.lon] } : current;
     });
-  }, [selectedAt, selectedPoint, size.w, size.h]);
+  }, [selectedAt, selectedPoint, size.w, visibleHeight, mapWindow]);
   const car = project(lat, lon, z);
   const carLeft = car.x - originX;
   const carTop = car.y - originY;

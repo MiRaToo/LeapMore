@@ -558,12 +558,12 @@ export function TripDetail({ restoringSession = false }: { restoringSession?: bo
       swipe.current = undefined;
       if (from && t && from.x - t.clientX > Math.max(65, Math.abs(t.clientY - from.y) * 2)) open?.();
     }}>{!restoringSession && !m.canSee('mileage') ? <MileageNotice /> :
-      !trip && !loading ? <Hint>未找到这段行程。</Hint> : <TripDetailContent key={id} trip={trip} loading={loading} restoringSession={restoringSession} active={!!live} speed={live ? live.speedKmh : undefined} animateRoute />}
+      !trip && !loading ? <Hint>未找到这段行程。</Hint> : <TripDetailContent key={id} trip={trip} loading={loading} restoringSession={restoringSession} active={!!live} speed={live ? live.speedKmh : undefined} standalone />}
     </div></>;
 }
 
-function TripDetailContent({ trip, loading = false, restoringSession = false, active = false, speed, animateRoute = false }: {
-  trip?: Trip; loading?: boolean; restoringSession?: boolean; active?: boolean; speed?: number | null; animateRoute?: boolean;
+function TripDetailContent({ trip, loading = false, restoringSession = false, active = false, speed, standalone = false }: {
+  trip?: Trip; loading?: boolean; restoringSession?: boolean; active?: boolean; speed?: number | null; standalone?: boolean;
 }) {
   const m = useModelContext();
   const [selectedAt, selectSample] = useState<number | null>(null);
@@ -611,6 +611,9 @@ function TripDetailContent({ trip, loading = false, restoringSession = false, ac
   const lastAddress = useAmapAddress(resolveEndpoints ? last : null).data;
   const routePending = !first && (loading || track.isFetching || singleTrack.isFetching || !!haId && m.ha.identifying);
   const displayMap = restoringSession || showRoute;
+  const mapWindow = useRef<HTMLDivElement>(null);
+  const [topHandle, setTopHandle] = useState<HTMLDivElement | null>(null);
+  const fullMap = standalone && !!first;
   const liveTrip = trip?.source === 'live';
   const showSamples = samples.some(row => row.value != null || row.soc != null) || temperatures.some(row => row.value != null);
   const routeDetails = displayMap && <div className="trip-legs" aria-busy={routePending}>
@@ -622,10 +625,10 @@ function TripDetailContent({ trip, loading = false, restoringSession = false, ac
         <time>{clock(point?.at)}</time></div>;
     })}
   </div>;
-  return <div className="record-detail-content">
-      {trip?.reconstructed && <Hint>{trip.mileageRemainder ? '本段为 App 后台记录中尚未被同步行程覆盖的里程。' : '本段里程来自两次总里程表读数之差。'}起止时间为观测范围，实际驾驶时间未知。</Hint>}
-      {displayMap && (first ? <AmapView lat={active && last ? last.lat : first.lat} lon={active && last ? last.lon : first.lon} height={recordMapHeight} route={route} live={active} illustrated={m.simulated}
-        animateRoute={animateRoute && !active} selectedAt={selectedAt} onRouteSelect={at => {
+  const notice = trip?.reconstructed && <Hint>{trip.mileageRemainder ? '本段为 App 后台记录中尚未被同步行程覆盖的里程。' : '本段里程来自两次总里程表读数之差。'}起止时间为观测范围，实际驾驶时间未知。</Hint>;
+  const map = displayMap && (first ? <AmapView lat={active && last ? last.lat : first.lat} lon={active && last ? last.lon : first.lon} height={fullMap ? '100%' : recordMapHeight}
+        mapWindow={fullMap ? mapWindow : undefined} route={route} live={active} illustrated={m.simulated}
+        animateRoute={standalone && !active} selectedAt={selectedAt} onRouteSelect={at => {
           selectSample(at);
           if (at !== null && showSamples) face.showChart();
         }} /> :
@@ -635,7 +638,8 @@ function TripDetailContent({ trip, loading = false, restoringSession = false, ac
               <span>{singleTrack.isError ? '读取失败，请检查连接和授权。' : '本机还没有这段轨迹'}</span>
               <button type="button" className="link" onClick={() => void singleTrack.refetch({ cancelRefetch: false })}>读取本次轨迹</button>
             </div> : '暂无可用轨迹'}
-        </div>)}
+        </div>);
+  const readings = <>
       {!displayMap && <Hint icon="shield">车辆定位未授权。</Hint>}
       {routeDetails}
       <RecordFaces face={face} title="行程数据" chart={trip && showSamples && <Timeline title="行程采样" unit="km/h" temperatures={temperatures}
@@ -648,7 +652,7 @@ function TripDetailContent({ trip, loading = false, restoringSession = false, ac
         { icon: 'gauge', label: active ? '实时车速' : '平均速度', reading: value(active ? speed : trip?.avgSpeedKmh), unit: 'km/h' },
         { icon: 'locate', label: '轨迹点', reading: value(showRoute ? trip?.pointCount : null), unit: '个' },
       ]} />
-      {trip && <MoreTripMetrics trip={trip} samples={samples}
+      {trip && <MoreTripMetrics trip={trip} samples={samples} topHandle={topHandle}
         footer={trip.gap && <div className="detail-source">采样存在缺口</div>} />}
       </div>
       </RecordFaces>
@@ -657,7 +661,17 @@ function TripDetailContent({ trip, loading = false, restoringSession = false, ac
         <div className="trip-capacity-hint"><Hint>设置电池可用容量后，可按行程起止电量估算耗电。
           <ChildPageLink className="link" to="/vehicle-manage/energy">设置容量</ChildPageLink>
         </Hint></div>}
-    </div>;
+    </>;
+  if (fullMap) return <div className="record-detail-content trip-map-layout">
+    {/* Mount the measuring ref before AmapView reads it in its layout effect. */}
+    <div ref={mapWindow} className="location-window" />
+    <div className="location-map">{map}</div>
+    <div className="trip-map-panel">
+      <div className="trip-map-handle" ref={setTopHandle} hidden={showSamples && face.view === 'chart'} />
+      <div className="trip-map-body">{notice}{readings}</div>
+    </div>
+  </div>;
+  return <div className="record-detail-content">{notice}{map}{readings}</div>;
 }
 
 export function ChargeDetail({ restoringSession = false }: { restoringSession?: boolean }) {
