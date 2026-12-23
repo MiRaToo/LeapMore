@@ -60,6 +60,16 @@ html[data-theme=dark] .app-screen {
   -webkit-backdrop-filter: var(--tab-filter);
   backdrop-filter: var(--tab-filter);
 }
+/* Keep labels legible over both aerial imagery and bright map tiles. */
+.app-screen:where([data-route=trips], [data-route=charges]) {
+  --tab-glass: linear-gradient(135deg, #ffffffeb, #f9fbffdc);
+  --tab-filter: blur(18px) saturate(75%);
+  --text2: #495968;
+}
+html[data-theme=dark] .app-screen:where([data-route=trips], [data-route=charges]) {
+  --tab-glass: linear-gradient(135deg, #202a35ed, #17212ce3);
+  --text2: #c2ceda;
+}
 @media (prefers-reduced-transparency: reduce), (prefers-contrast: more), (forced-colors: active) {
   html[data-theme] .app-screen {
     --tab-glass: var(--card);
@@ -69,7 +79,7 @@ html[data-theme=dark] .app-screen {
 }
 /* Without blur, map labels would show through the address and controls. */
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
-  .location-page, .app-scroll-content:has(> .record-detail .trip-map-layout) { --tab-glass: var(--card); }
+  .location-page, .app-scroll-content:has(> .record-detail) { --tab-glass: var(--card); }
 }
 .app-screen .tabbar { left: 18px; right: 18px; }
 .app-screen .tabbar:not(.nav-glass) {

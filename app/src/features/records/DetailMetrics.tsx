@@ -65,13 +65,14 @@ export function MoreTripMetrics({ trip, samples, footer, topHandle }: {
   return <ExpandableMetrics topHandle={topHandle} blocks={groups.map((items, i) => <DetailMetrics key={i} items={items} />)} footer={footer} />;
 }
 
-export function ExpandableMetrics({ blocks, footer, topHandle }: {
-  blocks: ReactNode[]; footer?: ReactNode; topHandle?: HTMLDivElement | null;
+export function ExpandableMetrics({ blocks, footer, topHandle, defaultExpanded = false }: {
+  blocks: ReactNode[]; footer?: ReactNode; topHandle?: HTMLDivElement | null; defaultExpanded?: boolean;
 }) {
   const direction = topHandle ? -1 : 1;
   const saved = useSavedPageView();
   const count = blocks.length;
-  const [rows, setRows] = useState(saved?.folds['more-metrics'] ? Math.min(count, saved.levels?.['more-metrics'] ?? count) : 0);
+  const [rows, setRows] = useState(() => (saved?.folds['more-metrics'] ?? defaultExpanded)
+    ? Math.min(count, saved?.levels?.['more-metrics'] ?? count) : 0);
   const id = useId();
   const content = useRef<HTMLDivElement>(null);
   const panel = useRef<HTMLDivElement>(null);

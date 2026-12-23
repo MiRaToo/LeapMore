@@ -810,7 +810,7 @@ try {
   await route('/charges/demo-charge-0');
   await until('!!document.querySelector(".charge-info [aria-label=修改本次电价]:enabled")');
   assert.equal(await b.run('document.querySelector(".record-stack").dataset.active'), 'data');
-  await b.click('.trip-metrics-handle'); await wait(300);
+  await until('!!document.querySelector(".trip-metrics-handle[aria-expanded=true]")');
   assert.equal(await b.run('!!document.querySelector(".charge-info a[href*=tariff]")'), false);
   assert.doesNotMatch(await b.run('document.querySelector(".charge-info").textContent'), /修改默认电价/);
   await b.click('.charge-info .tariff-action');
