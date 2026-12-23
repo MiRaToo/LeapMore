@@ -21,7 +21,7 @@ import { SettingsPage } from '../settings/SettingsPage';
 import { DemoRoads } from './DemoRoads';
 import { AmapView, homeMapAnchor } from './AmapView';
 import { mapPoint } from './mapPoint';
-import { widgetMapSnapshot } from './widgetMap';
+import { widgetMapAnchor, widgetMapSnapshot } from './widgetMap';
 import { useAmapKey } from './AmapKey';
 import { isPressureReading, tireSummary } from '../../data/tirePressure';
 import { isReviewC10 } from '../appearance/c10Review';
@@ -351,7 +351,7 @@ const widgetSteps = {
   ],
 };
 
-function WidgetLocation({ full }: { full: boolean }) {
+function WidgetLocation({ anchor }: { anchor: typeof homeMapAnchor }) {
   const model = useModelContext();
   const location = model.current.location;
   const point = location && location.coordinate !== 'unknown' ? mapPoint(location) : null;
@@ -359,8 +359,8 @@ function WidgetLocation({ full }: { full: boolean }) {
   const updated = model.scenario === 'offline' ? '缓存位置' : model.scenario === 'stale' ? '数据过期' :
     demo ? '2 分钟前' : location?.at ? stamp(location.at) : '暂无定位';
   return <ChildPageLink to="/location" className="widget-map" aria-label="查看车辆位置">
-    {demo ? <DemoRoads /> : point && <div className="home-mini-map"><AmapView lat={point.lat} lon={point.lon} height="100%" preview /></div>}
-    {point && <span className="map-pin" style={demo ? (full ? { left: '73%', top: '61%' } : { left: '55%', top: '38%' }) : { left: homeMapAnchor.x * 100 + '%', top: homeMapAnchor.y * 100 + '%' }}>
+    {demo ? <DemoRoads /> : point && <div className="home-mini-map"><AmapView lat={point.lat} lon={point.lon} height="100%" preview previewAnchor={anchor} /></div>}
+    {point && <span className="map-pin" style={{ left: anchor.x * 100 + '%', top: anchor.y * 100 + '%' }}>
       <Icon name="carFill" size={14} /></span>}
     <span className="widget-map-label"><b>{demo ? '世纪公园' : '车辆位置'}<Icon name="chevron" size={10} /></b><small>{updated}</small></span>
   </ChildPageLink>;
@@ -396,7 +396,14 @@ export function WidgetPreview() {
   const sample = !!lab && lab.power !== current.powertrain;
   const caption = sample ? reev ? 'CLTC' : '剩余续航' : rangeLabel;
   const showMap = large && model.canSee('location');
-  const full = showMap && lab?.map === 'full';
+  const full = showMap && lab?.map !== 'side';
+  const compact = layout.tier === 0;
+  const mapHeight = sizing.height - layout.actionHeight - (compact ? 3 : 8);
+  const anchor = full ? {
+    x: sizing.width < 260 ? .78 : widgetMapAnchor.x,
+    // Center between the bottom of the car row and the top of the location label.
+    y: .5 + (compact ? 9 : 22) / mapHeight,
+  } : model.simulated ? { x: .55, y: .38 } : homeMapAnchor;
   const { vehicleArt, reportTime, tireBars, tireAlert } = details;
   const total = sample ? reev ? '782 km' : '341 km' : value(range) + ' km';
   const electric = sample ? '362 km' : details.electricRange;
@@ -461,7 +468,7 @@ export function WidgetPreview() {
                 </dd></div>}
               </dl>
             </div>
-            {showMap && <WidgetLocation full={full} />}
+            {showMap && <WidgetLocation anchor={anchor} />}
           </div>}
         </div>
         <div className="widget-actions" role="group" aria-label="快捷控车">{(small ? controls.slice(0, 2) : controls).map(c =>

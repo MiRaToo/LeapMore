@@ -249,38 +249,65 @@ private struct CardContent: View {
         .lineLimit(1).minimumScaleFactor(0.67)
     }
 
+    private var mapImage: UIImage? {
+        guard large, item.canLocate == true, let encoded = item.mapImage,
+              let data = Data(base64Encoded: encoded) else { return nil }
+        return UIImage(data: data)
+    }
+
+    // The pin is baked into the raster. Scale and crop the entire map around it.
+    // Older square snapshots were centered. New 320 × 252 images use widgetMapAnchor.
+    private func mapBackground(_ map: UIImage?) -> some View {
+        let example = item.simulated == true
+        let base = color("overview")
+        return GeometryReader { bounds in
+            let w = bounds.size.width, h = bounds.size.height
+            let x = w * 0.74, y = h * 0.5 + (compact ? 9 : 22)
+            ZStack(alignment: .topLeading) {
+                if let map {
+                    let square = map.size.width == map.size.height
+                    let px = map.size.width * (square ? 0.5 : 0.74)
+                    let py = map.size.height * (square ? 0.5 : 0.60)
+                    let sx = max(x / px, (w - x) / (map.size.width - px))
+                    let sy = max(y / py, (h - y) / (map.size.height - py))
+                    let scale = max(sx, sy)
+                    Image(uiImage: map).renderingMode(.original).resizable()
+                        .frame(width: map.size.width * scale, height: map.size.height * scale)
+                        .offset(x: x - px * scale, y: y - py * scale)
+                } else if example {
+                    Image(dark ? "widget_roads_dark" : "widget_roads_light")
+                        .renderingMode(.original).resizable().scaledToFill().frame(width: w, height: h)
+                }
+                LinearGradient(colors: [base, base.opacity(0)], startPoint: UnitPoint(x: 0.35, y: 0.5),
+                               endPoint: UnitPoint(x: 0.73, y: 0.5)).frame(width: w, height: h)
+                LinearGradient(colors: [base, base.opacity(0)], startPoint: .top,
+                               endPoint: UnitPoint(x: 0.5, y: 0.56)).frame(width: w, height: h)
+                if example && map == nil {
+                    icon("car", size: 15).foregroundStyle(.white)
+                        .frame(width: 24, height: 24).background(Color(red: 0.27, green: 0.47, blue: 0.64), in: Circle())
+                        .overlay(Circle().stroke(.white, lineWidth: 1.2))
+                        .padding(5).background(.blue.opacity(0.15), in: Circle())
+                        .position(x: x, y: y)
+                }
+            }.frame(width: w, height: h, alignment: .topLeading).clipped().accessibilityHidden(true)
+        }
+    }
+
     private var location: some View {
         let example = item.simulated == true
-        let map = item.mapImage.flatMap { Data(base64Encoded: $0) }.flatMap { UIImage(data: $0) }
         return Link(destination: URL(string: "com.leapmore.app://widget/action?action=location")!) {
-            GeometryReader { bounds in
-                ZStack(alignment: .bottomLeading) {
-                    if let map {
-                        Image(uiImage: map).resizable().scaledToFill()
-                            .frame(width: bounds.size.width, height: bounds.size.height)
-                    } else if example {
-                        Image(dark ? "widget_roads_dark" : "widget_roads_light")
-                            .renderingMode(.original).resizable().scaledToFill()
-                            .frame(width: bounds.size.width, height: bounds.size.height)
-                        icon("car", size: 15).foregroundStyle(.white)
-                            .frame(width: 24, height: 24).background(Color(red: 0.27, green: 0.47, blue: 0.64), in: Circle())
-                            .overlay(Circle().stroke(.white, lineWidth: 1.2))
-                            .padding(5).background(.blue.opacity(0.15), in: Circle())
-                            .position(x: bounds.size.width * 0.56, y: bounds.size.height * 0.38)
-                    }
-                    VStack(alignment: .leading, spacing: 2) {
-                        HStack(spacing: 4) {
-                            Text(example ? "世纪公园" : (map == nil ? "车辆位置" : item.mapSource ?? "地图")).font(.system(size: 11, weight: .semibold))
-                            Image(systemName: "chevron.right").font(.system(size: 8))
-                        }
-                        if map == nil { Text(example ? "演示位置" : "在 App 中查看").font(.system(size: 10)).foregroundStyle(muted) }
-                    }
-                    .padding(.horizontal, 7).padding(.vertical, 5)
-                    .background(background.opacity(0.96), in: RoundedRectangle(cornerRadius: 7)).padding(6)
-                }.clipShape(RoundedRectangle(cornerRadius: 12))
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 4) {
+                    Text(example ? "世纪公园" : item.mapSource ?? "车辆位置").font(.system(size: 11, weight: .semibold))
+                    Image(systemName: "chevron.right").font(.system(size: 8))
+                }
+                if item.mapImage == nil { Text(example ? "演示位置" : "在 App 中查看").font(.system(size: 10)).foregroundStyle(muted) }
             }
-        }
-        .accessibilityLabel("查看车辆位置")
+            .padding(.horizontal, 7).padding(.vertical, 5)
+            .background(background.opacity(0.96), in: RoundedRectangle(cornerRadius: 7))
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+            .contentShape(Rectangle())
+        }.accessibilityLabel("查看车辆位置")
     }
 
     private var art: String? {
@@ -344,6 +371,9 @@ private struct CardContent: View {
             .padding(.top, layout.tight ? 2 : compact ? 6 : large ? 12 : 9)
             .padding(.bottom, layout.tight ? 2 : large ? (compact ? 6 : 12) : 3)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background {
+                if large && item.canLocate == true { mapBackground(mapImage) }
+            }
             .background(color("overview"))
             actions.padding(.horizontal, layout.side)
                 .padding(.top, small || compact ? 0 : 3)

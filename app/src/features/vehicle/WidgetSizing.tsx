@@ -69,7 +69,7 @@ export function WidgetSizingPanel({ sizing, theme, reev, showMap }: {
         <Seg current={lab.power} options={[[ 'bev', '纯电' ], [ 'reev', '增程' ]]} choose={power => setLab({ ...lab, power })} label="预览车型" />
       </div>
       {showMap && <div className="widget-columns">地图布局
-        <Seg current={lab.map ?? 'side'} options={[[ 'side', '右侧' ], [ 'full', '全幅' ]]}
+        <Seg current={lab.map ?? 'full'} options={[[ 'side', '右侧' ], [ 'full', '全幅' ]]}
           choose={map => setLab({ ...lab, map })} label="预览地图布局" />
       </div>}
     </>}

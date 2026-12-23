@@ -257,19 +257,33 @@ struct WidgetCard {
     }.width('100%')
   }
 
+  @Builder exampleRoads() {
+    Image(this.dark ? $r('app.media.widget_roads_dark') : $r('app.media.widget_roads_light'))
+      .width('100%').height('100%').objectFit(ImageFit.Cover).accessibilityLevel('no')
+    Row() {}.width('100%').height('100%').opacity(0.95).accessibilityLevel('no')
+      .linearGradient({ direction: GradientDirection.Right,
+        colors: [[this.overviewColor, 0], [this.overviewColor, 0.43], [Color.Transparent, 0.76]] })
+    Row() {}.width('100%').height('24%').accessibilityLevel('no')
+      .linearGradient({ direction: GradientDirection.Bottom,
+        colors: [[this.overviewColor, 0], [Color.Transparent, 1]] })
+  }
+
   @Builder exampleLocation() {
-    Stack({ alignContent: Alignment.BottomStart }) {
-      Image(this.dark ? $r('app.media.widget_roads_dark') : $r('app.media.widget_roads_light'))
-        .width('100%').height('100%').objectFit(ImageFit.Cover)
-      Row() {
-        Image($r('app.media.widget_icon_car')).width(15).height(15).fillColor(Color.White).objectFit(ImageFit.Contain)
-      }.width(24).height(24).justifyContent(FlexAlign.Center).backgroundColor('#4578A3')
-        .border({ width: 1, color: Color.White, radius: 12 }).position({ x: '56%', y: '38%' }).markAnchor({ x: 12, y: 12 })
+    Column() {
+      // Center within the free space below the vehicle and above the caption.
+      Stack({ alignContent: Alignment.Center }) {
+        Row() {}.width(36).height(36).borderRadius(18).backgroundColor('#304578A3')
+        Row() {
+          Image($r('app.media.widget_icon_car')).width(16).height(16).fillColor(Color.White).objectFit(ImageFit.Contain)
+        }.width(26).height(26).justifyContent(FlexAlign.Center).backgroundColor('#4578A3')
+          .border({ width: 1, color: Color.White, radius: 13 })
+      }.width('100%').layoutWeight(1)
       Column({ space: 1 }) {
         Text('世纪公园 ›').fontSize(11).fontWeight(FontWeight.Medium).fontColor(this.ink).maxLines(1)
         Text('演示位置').fontSize(10).fontColor(this.muted).maxLines(1)
-      }.alignItems(HorizontalAlign.Start).padding(5).margin(6).backgroundColor(this.surface).borderRadius(7)
-    }.layoutWeight(1).height('100%').borderRadius(12).clip(true)
+      }.alignItems(HorizontalAlign.Start).padding({ left: 8, right: 8, top: 5, bottom: 5 })
+        .margin({ bottom: 6 }).backgroundColor(this.surface).borderRadius(8)
+    }.layoutWeight(1).height('100%')
       .accessibilityGroup(true).accessibilityText('查看车辆演示位置，世纪公园').onClick(() => this.open('location'))
   }
 
@@ -290,19 +304,22 @@ struct WidgetCard {
 
   build() {
     Column() {
-      Column() {
-        this.header()
-        if (this.large) {
-          // Match the position and scale of the medium card's vehicle.
-          Column() { this.overview() }.width('100%').height(this.carHeight)
-          this.details()
-        } else {
-          this.overview()
-        }
-      }.width('100%').layoutWeight(1).backgroundColor(this.overviewColor)
-        .padding({ left: this.metrics.side, right: this.metrics.side,
-          top: this.metrics.tight ? 2 : this.compact ? 6 : 9,
-          bottom: this.metrics.tight ? 1 : this.compact ? 3 : 5 })
+      Stack({ alignContent: Alignment.TopStart }) {
+        if (this.demoMap) { this.exampleRoads() }
+        Column() {
+          this.header()
+          if (this.large) {
+            // Match the position and scale of the medium card's vehicle.
+            Column() { this.overview() }.width('100%').height(this.carHeight)
+            this.details()
+          } else {
+            this.overview()
+          }
+        }.width('100%').height('100%')
+          .padding({ left: this.metrics.side, right: this.metrics.side,
+            top: this.metrics.tight ? 2 : this.compact ? 6 : 9,
+            bottom: this.metrics.tight ? 1 : this.compact ? 3 : 5 })
+      }.width('100%').layoutWeight(1).backgroundColor(this.overviewColor).clip(true)
       Row() {
         this.action(this.lockAction, 'lock', this.directLock, this.lockAction === '上锁' ? $r('app.media.widget_icon_lock') : $r('app.media.widget_icon_unlock'), this.canLock, this.lockAction === '上锁')
         this.action('空调', 'climate', this.directClimate, $r('app.media.widget_icon_fan'), this.canControl, this.climateOn)

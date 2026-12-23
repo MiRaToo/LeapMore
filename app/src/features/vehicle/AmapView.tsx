@@ -104,8 +104,8 @@ export type FavoriteMarker = { place: Favorite; point: { lat: number; lon: numbe
 // Store local coordinates relative to the first point. Subtracting the
 // origin before handing values to SVG avoids float precision loss at high zoom.
 const routeZoom = 18;
-export const AmapView = memo(function AmapView({ lat, lon, height = 240, marker = 'car', name = marker === 'charge' ? '' : '车辆位置', live = false, preview = false, illustrated: demo = false, favorites, mapWindow, locationTarget, onLocateVehicle, route, animateRoute = false, selectedAt, onRouteSelect }: {
-  lat: number; lon: number; height?: CSSProperties['height']; name?: string; live?: boolean; preview?: boolean; illustrated?: boolean;
+export const AmapView = memo(function AmapView({ lat, lon, height = 240, marker = 'car', name = marker === 'charge' ? '' : '车辆位置', live = false, preview = false, previewAnchor = homeMapAnchor, illustrated: demo = false, favorites, mapWindow, locationTarget, onLocateVehicle, route, animateRoute = false, selectedAt, onRouteSelect }: {
+  lat: number; lon: number; height?: CSSProperties['height']; name?: string; live?: boolean; preview?: boolean; previewAnchor?: typeof homeMapAnchor; illustrated?: boolean;
   mapWindow?: RefObject<HTMLDivElement>;
   favorites?: FavoriteMarker[]; locationTarget?: FavoriteMarker | 'vehicle'; onLocateVehicle?: () => void;
   marker?: 'car' | 'charge'; route?: RoutePoint[]; animateRoute?: boolean; selectedAt?: number | null; onRouteSelect?: (at: number | null) => void;
@@ -180,8 +180,8 @@ export const AmapView = memo(function AmapView({ lat, lon, height = 240, marker 
   const isDark = mapStyle === 'dark';
   const { zoom: z, center } = view;
   const p = project(center[0], center[1], z);
-  const originX = p.x - size.w * (preview ? homeMapAnchor.x : .5);
-  const originY = p.y - (preview ? size.h * homeMapAnchor.y : focusY);
+  const originX = p.x - size.w * (preview ? previewAnchor.x : .5);
+  const originY = p.y - (preview ? size.h * previewAnchor.y : focusY);
   const pixelRatio = window.devicePixelRatio || 1;
   const tileZoom = tileZoomFor(z, pixelRatio);
   const tileScale = 2 ** (z - tileZoom);
