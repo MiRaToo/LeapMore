@@ -33,7 +33,8 @@ async function exercise() {
       ({ at: start + i * 1000, lat: 30 + i / 1e6, lon: 120, coordinate: 'gcj02' })) };
   const model = { ha: { frames: [] }, cloudRecords: { frames: [] }, simulated: true,
     vehicleId: 'first', profileScope: 'one', tripScope: 'one:first',
-    canSee: () => true, canSeeTripLocation: () => true, setToast() {} };
+    // The trip carries its full route, so there is no prior-account track to load.
+    localTrack: () => undefined, canSee: () => true, canSeeTripLocation: () => true, setToast() {} };
   const show = value => flushSync(() => {
     root.render(h(QueryClientProvider, { client }, value &&
       h(ModelSnapshot, { value }, h(ExportTrack, { trip, close() {} }))));
