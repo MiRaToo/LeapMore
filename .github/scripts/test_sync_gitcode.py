@@ -28,7 +28,7 @@ def existing():
 class MirrorTests(unittest.TestCase):
     def setUp(self):
         self.enterContext(patch.dict(os.environ, GITCODE_TOKEN="synthetic"))
-        for key in ("api", "call", "sync_refs", "download", "generate", "upload"):
+        for key in ("api", "call", "verify_tag", "download", "generate", "upload"):
             setattr(self, key, self.enterContext(patch.object(mirror, key)))
         self.call.return_value = [existing()]
         self.api.return_value = existing()
@@ -46,11 +46,11 @@ class MirrorTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 mirror.sync(release)
         self.api.assert_not_called()
-        self.sync_refs.assert_not_called()
+        self.verify_tag.assert_not_called()
 
     def test_first_sync(self):
         self.api.return_value = None
-        self.sync_refs.return_value = "a" * 40
+        self.verify_tag.return_value = "a" * 40
         mirror.sync(sample())
         self.api.assert_called_with("POST", "", dict(name="LeapMore v0.2.1", body="发布说明",
             target_commitish="a"*40, tag_name="v0.2.1", release_status="latest"))
@@ -89,13 +89,26 @@ class MirrorTests(unittest.TestCase):
         self.download.side_effect = ValueError("Checksum mismatch")
         with self.assertRaisesRegex(ValueError, "Checksum"):
             mirror.sync(sample())
-        self.sync_refs.assert_not_called()
+        self.verify_tag.assert_called_once()
         self.upload.assert_not_called()
+
+    def test_missing_mirror_tag_blocks_all_writes(self):
+        with patch.object(mirror, "git", side_effect=["a"*40, "", ""]):
+            self.verify_tag.side_effect = original_verify_tag
+            with self.assertRaisesRegex(RuntimeError, "not mirrored"):
+                mirror.sync(sample())
+        self.api.assert_not_called()
+        self.download.assert_not_called()
+
+    def test_annotated_tag_uses_peeled_commit(self):
+        refs = "b"*40 + "\trefs/tags/v0.2.1\n" + "a"*40 + "\trefs/tags/v0.2.1^{}"
+        with patch.object(mirror, "git", side_effect=["a"*40, "", refs]):
+            self.assertEqual(original_verify_tag("v0.2.1"), "a"*40)
 
     def test_conflicting_tag_is_never_moved(self):
         with patch.object(mirror, "git", side_effect=["a"*40, "", "b"*40 + "\trefs/tags/v0.2.1"]) as git:
             with self.assertRaisesRegex(ValueError, "Conflicting"):
-                original_refs("v0.2.1")
+                original_verify_tag("v0.2.1")
             self.assertEqual(git.call_count, 3)
 
     def test_failed_replacement_attempts_rollback(self):
@@ -116,7 +129,7 @@ class MirrorTests(unittest.TestCase):
                                           {"x-obs-acl": "fixture"})
 
 
-original_refs = mirror.sync_refs
+original_verify_tag = mirror.verify_tag
 original_upload = mirror.upload
 
 if __name__ == "__main__":

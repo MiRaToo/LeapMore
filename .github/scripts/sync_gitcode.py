@@ -1,4 +1,5 @@
-"""Mirror LeapMore stable releases. Never push unrelated branches or move existing tags."""
+"""Publish verified attachments after GitCode has mirrored the GitHub release tag."""
+from datetime import datetime, timedelta, timezone
 import hashlib
 import json
 import os
@@ -18,6 +19,10 @@ PROJECT = "MiraRato/LeapMore"
 REMOTE = "https://gitcode.com/" + PROJECT
 API = "https://api.gitcode.com/api/v5/repos/" + PROJECT + "/releases"
 SOURCE = "https://github.com/MiRaToo/LeapMore/releases/download/"
+
+
+class PendingTag(RuntimeError):
+    """The GitCode read-only mirror has not fetched this release yet."""
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -49,28 +54,19 @@ def git(*args):
     return subprocess.check_output(["git", *args], text=True).strip()
 
 
-def sync_refs(tag):
+def verify_tag(tag):
     ref = "refs/tags/" + tag
     sha = git("rev-parse", "--verify", ref + "^{commit}")
     git("merge-base", "--is-ancestor", sha, "HEAD")
-    remote = REMOTE + ".git"
+    # GitCode manages Git refs for this read-only GitHub mirror (CH.00905403).
+    # Publishing against main while it is behind would associate the wrong source.
     refs = {r: h for h, r in (line.split() for line in git(
-        "ls-remote", remote, "refs/heads/main", ref, ref + "^{}").splitlines())}
+        "ls-remote", REMOTE + ".git", ref, ref + "^{}").splitlines())}
     previous = refs.get(ref + "^{}", refs.get(ref))
-    if previous and previous != sha:
-        raise ValueError(f"Conflicting GitCode tag {tag}, refusing to move it")
-    # A repository mirror may already include development commits after this tag.
-    tip = refs.get("refs/heads/main")
-    push = []
-    if not tip or (tip != sha and subprocess.run(
-            ["git", "merge-base", "--is-ancestor", tip, sha]).returncode == 0):
-        push.append(sha + ":refs/heads/main")
     if not previous:
-        push.append(ref + ":" + ref)
-    if push:
-        # Git reads the PAT from the runner environment, never from a remote URL.
-        helper = '!f() { if [ "$1" = get ]; then printf "username=MiraRato\\npassword=%s\\n" "$GITCODE_TOKEN"; fi; }; f'
-        git("-c", "credential.helper=", "-c", "credential.helper=" + helper, "push", remote, *push)
+        raise PendingTag(f"GitCode has not mirrored {tag} yet. The next scheduled run will retry.")
+    if previous != sha:
+        raise ValueError(f"Conflicting GitCode tag {tag}, refusing to publish")
     print("GitCode release commit", sha)
     return sha
 
@@ -164,6 +160,7 @@ def sync(release):
         raise ValueError("Set the GITCODE_TOKEN repository secret")
     tag = release["tag_name"]
     data = {"name": release["name"] or tag, "body": release["body"] or tag, "release_status": "latest"}
+    sha = verify_tag(tag)
     prior = api("GET", "/tags/" + tag, missing=True)
     previous = attachments(prior)
     changes = [name for name, digest in wanted.items() if previous.get(name, {}).get("digest") != digest]
@@ -173,7 +170,6 @@ def sync(release):
             for name, digest in wanted.items():
                 download(SOURCE + tag + "/" + name, directory / name, digest)
             generate(directory, release)
-        sha = sync_refs(tag)
         if not prior:
             api("POST", "", dict(data, tag_name=tag, target_commitish=sha))
         for name in changes:
@@ -185,4 +181,16 @@ def sync(release):
 
 
 if __name__ == "__main__":
-    sync(json.loads(Path(sys.argv[1]).read_text()))
+    release = json.loads(Path(sys.argv[1]).read_text())
+    try:
+        sync(release)
+    except PendingTag as exc:
+        # Avoid spurious failure alerts while the upstream mirror is catching up.
+        published = datetime.fromisoformat(release["published_at"])
+        if datetime.now(timezone.utc) - published > timedelta(days=1) or not os.getenv("GITHUB_OUTPUT"):
+            raise
+        print(f"::warning::{exc}")
+        with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+            print("pending=true", file=output)
+        with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
+            print("Waiting for the GitCode mirror. No release has been published by this run.", file=summary)
