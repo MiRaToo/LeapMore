@@ -56,28 +56,21 @@ export const saveDatasets = (entries: [string, unknown][], signal?: AbortSignal)
 export const deleteDataset = (key: string) => mutate(store => store.delete(key));
 export const deleteDatasetsWithPrefix = (prefix: string) => mutate(store => store.delete(IDBKeyRange.bound(prefix, prefix + '\uffff')));
 
-// Read and consume a temporary source in the same transaction as the destination updates.
-// A failed write (including a full disk) leaves the source available for another attempt.
-export async function consumeDataset(source: string, keys: string[],
-  convert: (input: unknown, values: unknown[]) => unknown[], signal: AbortSignal) {
-  if (!source || !keys.length || new Set([source, ...keys]).size !== keys.length + 1) throw new Error('无效的本机迁移目标');
-  let reason: unknown;
-  try {
-    await mutate(store => {
-      const input = store.get(source);
-      const previous = keys.map(key => store.get(key));
-      previous[previous.length - 1].onsuccess = () => {
-        try {
-          signal.throwIfAborted();
-          if (!input.result) throw new Error('迁移码已失效。');
-          const values = convert(input.result, previous.map(request => request.result));
-          if (values.length !== keys.length) throw new Error('迁移数据不完整。');
-          keys.forEach((key, index) => store.put(values[index], key));
-          store.delete(source);
-        } catch (error) { reason = error; store.transaction.abort(); }
-      };
-    }, signal);
-  } catch (error) { throw reason ?? error; }
+// Read-modify-write a group without dropping concurrent changes to individual keys.
+export function updateDatasets(keys: string[], convert: (values: unknown[]) => unknown[], signal: AbortSignal) {
+  if (!keys.length || new Set(keys).size !== keys.length) throw new Error('无效的本机存储目标。');
+  return datasetTransaction<void>('readwrite', (store, finish, fail) => {
+    const previous = keys.map(key => store.get(key));
+    previous[previous.length - 1].onsuccess = () => {
+      try {
+        signal.throwIfAborted();
+        const values = convert(previous.map(request => request.result));
+        if (values.length !== keys.length) throw new Error('本机数据不完整。');
+        keys.forEach((key, index) => store.put(values[index], key));
+        finish();
+      } catch (error) { fail(error); }
+    };
+  }, signal);
 }
 
 export async function updateDataset<T>(key: string, update: (value: T | undefined) => T, signal?: AbortSignal): Promise<T> {

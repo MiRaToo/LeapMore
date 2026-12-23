@@ -337,7 +337,7 @@ export function BackendConnect() {
             <Seg label="HA 连接方式" current={lan ? 'lan' : 'https'} disabled={busy}
               options={[[ 'https', 'HTTPS' ], [ 'lan', '局域网 HTTP' ]] as const} choose={selectTransport} />
           </div>}
-          <p className="small muted">{studio ? '从创空间管理台复制配对链接，粘贴到下方地址栏，再填写魔搭令牌。' :
+          <p className="small muted">{studio ? '先粘贴配对链接，再填写魔搭访问令牌。最后检查一次性配对码，已自动填好就不用再填。' :
             kind === 'server' ? '在后端管理台的「配对新手机」生成一次性配对码。' : lan ?
             '在 HA 的零跑汽车集成选项中开启 LeapMore，' + (recordsOnly ? '选择仅同步记录，' : '') +
               '生成局域网加密配对码。先复制长码，再提交保存，5 分钟内完成配对。' :
@@ -418,7 +418,7 @@ export function BackendConnect() {
             <p className="small muted">在手机上登录同一子账号可能使后端下线，也可能清除旧设备的蓝牙钥匙记录。请先在「蓝牙钥匙」核对本机记录。</p>
           </>}
           {m.historyOwner && !busy && <ChildPageLink className="btn secondary sm" to="/data-management?open=transfer">
-            前往本机历史迁移</ChildPageLink>}
+            前往合并本机历史</ChildPageLink>}
           <SheetButtons danger disabled={busy} label="断开连接" cancel={() => setDisconnect(false)} action={() => void leave()} />
         </Sheet>}
       </>}

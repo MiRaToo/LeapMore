@@ -1,6 +1,5 @@
 // End-to-end check against the real Python service. Only a new, loopback, simulation instance is used.
 import assert from 'node:assert/strict';
-import md5 from 'blueimp-md5';
 import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { mkdtemp, readdir, rm } from 'node:fs/promises';
@@ -59,10 +58,10 @@ async function stop() {
 const press = text => pressButton(phone, text);
 async function localHistory() {
   await phone.run('location.hash="/data-management"');
-  await shows(phone, '本机历史迁移');
-  await phone.click('button[aria-label="本机历史迁移"]');
+  await shows(phone, '合并本机历史');
+  await phone.click('button[aria-label="合并本机历史"]');
 }
-async function startTransfer() {
+async function saveManualFee() {
   await until(phone, '!!document.querySelector(".trip-row")', 'charge row');
   await phone.click('.trip-row');
   await until(phone, '!!document.querySelector("[aria-label=修改本次电费]:not([disabled])")', 'charge editor');
@@ -70,48 +69,21 @@ async function startTransfer() {
   await input(phone, '[aria-label=本次实付金额]', '23.45');
   await press('保存');
   await shows(phone, '23.45');
-  await localHistory();
-  await shows(phone, '可复制 1 段行程和 1 次充电');
-  await capture(phone, 'history-prepare');
-  await press('生成迁移码');
-  await shows(phone, '记下这组一次性迁移码');
-  const code = await phone.run('document.querySelector("[aria-label=本机迁移码]").textContent.replace(" ","")');
-  assert.ok(/^\d{8}$/.test(code));
-  await press('完成');
-  return code;
 }
-async function receiveTransfer(code) {
-  const inputCode = async text => {
-    await input(phone, '[aria-label=输入本机迁移码]', text);
-    await press('接收并合并');
-  };
+async function mergeHistory() {
   await phone.run('location.hash="/records?tab=charges"');
-  await shows(phone, '充电');
   await shows(phone, '23.45');
-  console.log('PASS same VIN after switching accounts, manual cost visible before entering any transfer code');
   await localHistory();
-  await press('接收历史');
-  const matching = () => phone.run(`(async () => {
-    const {secureGet} = await import('/src/platform/secure.ts');
-    const ticket = await secureGet('history-transfer:${md5("TEST0000000000002")}');
-    return !!ticket && ticket.code===${JSON.stringify(code)} && !!await (await import('/src/data/localDatabase.ts')).readDataset('moving-history:'+ticket.token);
-  })()`);
-  assert.ok(await matching(), 'pending transfer survived sign out and process restart');
-  await inputCode(code === '00000000' ? '11111111' : '00000000');
-  await shows(phone, '无法接收');
-  assert.ok(await matching(), 'valid ticket after a mistyped code');
-  await inputCode(code);
-  await until(phone, '!document.querySelector("dialog[open]") || document.body.innerText.includes("无法接收")', 'transfer result');
-  assert.equal(await phone.run('document.body.innerText.includes("无法接收")'), false, 'accepted transfer');
-  assert.equal(await matching(), false, 'consumed transfer');
+  await shows(phone, '可合并 1 段行程和 1 次充电');
+  await capture(phone, 'history-prepare');
+  await press('合并到当前连接');
+  await until(phone, '!document.querySelector("dialog[open]")', 'merge completed');
   await phone.run('location.hash="/records?tab=charges"');
   await shows(phone, '23.45');
-  await shows(phone, '已迁入');
+  await shows(phone, '本机历史');
   await capture(phone, 'history-received');
   await localHistory();
-  await press('接收历史');
-  await inputCode(code);
-  await shows(phone, '无法接收');
+  await shows(phone, '没有待合并的记录');
   await press('取消');
   await phone.run('location.hash="/backend?use=records"');
   await shows(phone, '保留手机登录');
@@ -309,7 +281,7 @@ async function run() {
   await shows(phone, 'kWh');
   await until(phone, 'document.body.innerText.includes("AC") || document.body.innerText.includes("交流")', 'simulated AC session');
   await capture(phone, 'charges');
-  const transfer = packaged ? null : await startTransfer();
+  if (!packaged) await saveManualFee();
   await verifyHistory(phone, data, repository);
   await phone.run('location.hash="/records?tab=charges"');
   await shows(phone, 'kWh');
@@ -401,8 +373,10 @@ async function run() {
       operations.push(event.request.url.slice((base + '/api/v1/').length));
   });
   await openPhoneRecords(phone, origin, 'TEST0000000000002');
-  await receiveTransfer(transfer);
-  console.log('PASS local history transfer via cold session, amount retained, wrong and replayed codes rejected');
+  if (!packaged) {
+    await mergeHistory();
+    console.log('PASS automatic same-VIN history after sign out, manual fee retained, no duplicate merge');
+  }
   await fillPairing(recordsCode, true);
   await checkHybrid(phone, operations, 'hybrid');
   if (studio) await studio.rotate(true);

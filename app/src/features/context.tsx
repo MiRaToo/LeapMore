@@ -15,9 +15,9 @@ import { normalizeRecordPeriod, type RecordPeriod } from '../data/recordPeriod';
 import { combineCharges, combineTrips } from '../data/combinedRecords';
 import { isVehicleVin, normalizedVin } from '../data/ha/discovery';
 import { copyHistory, includeCopy, noHistory, type HistoryCopy } from '../data/historyCopy';
-import { clearVinView, readVinHistory } from '../data/vinHistory';
+import { clearVinView, readVinHistory, rememberPhoneHistory } from '../data/vinHistory';
 import { savedLedgerKey } from '../data/ha/cacheKeys';
-import { cancelTransfer, copyKey } from '../data/historyTransfer';
+import { clearLegacyTransfer, copyKey } from '../data/historyTransfer';
 import { useChargeFees } from './records/useChargeFees';
 import { allGrants, defaultRecordSource, defaultTariff, sourceUsesHA, sourceUsesPhone, themeAccents, themeModes, useSetting } from '../data/preferences';
 import type { Favorite, Grant, Source, ThemeAccent, ThemeMode } from '../data/preferences';
@@ -279,7 +279,10 @@ function useModel(widgetControl: boolean, setToast: (notice: Notice) => void) {
     latestReport?.controlAllowed, latestReport?.locationAllowed, latestReport?.mileageAllowed]);
   const hasBackendReport = !!latestReport;
   useEffect(() => {
-    if (mode === 'cloud' && cloud && cloudVehicles.data) void rememberCloudVehicles(cloud, cloudVehicles.data).catch(() => {});
+    if (mode === 'cloud' && cloud && cloudVehicles.data) {
+      void rememberCloudVehicles(cloud, cloudVehicles.data).catch(() => {});
+      void rememberPhoneHistory(cloud.account.userId, cloudVehicles.data).catch(() => {});
+    }
     if (mode === 'backend' && backend && !backendIssue && accessible &&
         (cloudVehicles.data || hasBackendReport || backendClient?.deviceControl.revision)) {
       void rememberBackendVehicles(backend, accessible).catch(() => {});
@@ -813,16 +816,17 @@ function useModel(widgetControl: boolean, setToast: (notice: Notice) => void) {
   const recordVehicleScope = (phoneTripScope || haTripScope) && favoriteKey ? JSON.stringify(['private-v2', favoriteKey]) : '';
   const ownedLegacyScope = mode === 'cloud' ? phoneTripScope : '';
   const historyVin = normalizedVin(mode === 'ha' ? ha.vin : vehicle?.vin);
+  const vinLocation = grants.location && !ha.config?.hideLocation;
   const historyOwner = useMemo(() => !simulated && recordVehicleScope && isVehicleVin(historyVin)
-    ? { scope: recordVehicleScope, vin: historyVin, location: grants.location } : null,
-  [simulated, recordVehicleScope, historyVin, grants.location]);
+    ? { scope: recordVehicleScope, vin: historyVin, location: vinLocation } : null,
+  [simulated, recordVehicleScope, historyVin, vinLocation]);
   const copyStorage = historyOwner ? copyKey(historyOwner) : '';
   const historyCopy = useQuery({
-    queryKey: ['local-history', copyStorage, grants.location], enabled: !!copyStorage,
+    queryKey: ['local-history', copyStorage, vinLocation], enabled: !!copyStorage,
     networkMode: 'always', staleTime: Infinity, retry: false,
     queryFn: async () => {
       const copy = await readDataset<HistoryCopy>(copyStorage);
-      return !copy ? noHistory : grants.location ? copy : copyHistory(copy, false);
+      return !copy ? noHistory : vinLocation ? copy : copyHistory(copy, false);
     },
   });
   const mayTransfer = !!historyOwner && (mode === 'ha' ? !!ha.archiveExport && !ha.expired :
@@ -834,9 +838,8 @@ function useModel(widgetControl: boolean, setToast: (notice: Notice) => void) {
       qc.invalidateQueries({ queryKey: ['charge-rates:' + recordVehicleScope] }),
     ]);
   }
-  const verifiedVin = mayTransfer && !widgetControl && !ha.historyIssue && !ha.expired &&
+  const verifiedVin = mayTransfer && !expired && grants.mileage && !widgetControl && !ha.historyIssue && !ha.expired &&
     (!(backend || recordBackend.connection) || ha.connected && ha.vin === historyVin) ? historyVin : '';
-  const vinLocation = grants.location && !ha.config?.hideLocation;
   const currentLedger = ha.config?.localScope && ha.vin === verifiedVin && verifiedVin
     ? savedLedgerKey(ha.config, verifiedVin) : undefined;
   const vinHistory = useQuery({
@@ -1079,7 +1082,7 @@ function useModel(widgetControl: boolean, setToast: (notice: Notice) => void) {
       await clearVinView(historyVin, recordVehicleScope);
     }
     await Promise.all([clearHistory?.(), cloudRecords.clear(),
-      ...(historyOwner ? [cancelTransfer(historyOwner), deleteDataset(copyStorage)] : []),
+      ...(historyOwner ? [clearLegacyTransfer(historyOwner), deleteDataset(copyStorage)] : []),
       ...(currentId ? [clearLegacyPhoneRecording(currentId), deleteDataset('phone:' + currentId)] : [])]);
     qc.removeQueries({ queryKey: ['cloud'], predicate: q => ['charges', 'cached-charges', 'energy'].includes(String(q.queryKey[1])) });
     if (historyOwner) await qc.invalidateQueries({ queryKey: ['vin-history', historyVin] });
@@ -1168,7 +1171,8 @@ function useModel(widgetControl: boolean, setToast: (notice: Notice) => void) {
     demo: mode === 'demo', simulated, debug, setDebug, expired, canSee, grants, scenario, current, canResolveVehicleAddress, records, tripsLoading, chargesLoading, tripScope, canDeleteTrip, deleteTrip, canDeleteCharge, deleteCharge, ha, background, client, cloudKey, cloudRecords, manualTrip: demoRecorder.available ? demoRecorder : { ...manualTrip, issue: manualTrip.issue || historyIssue }, operationScope,
     chargeFees, visibleCharges, canSeeTripLocation, combineHistory, localTrack,
     vinHistoryError: !!verifiedVin && vinHistory.isError,
-    historyOwner: mayTransfer && !removedLocal.isError && !removedCharges.isError && !historyCopy.isError ? historyOwner : null,
+    historyScan: { previous, saved: historyCopy.data, scanning: vinHistory.isFetching, rescan: vinHistory.refetch },
+    historyOwner: verifiedVin && !removedLocal.isError && !removedCharges.isError && !historyCopy.isError ? historyOwner : null,
     refreshHistoryCopy,
     demoTrip, endDemoTrip,
     findTrip: (id?: string) => records.trips.find(row => row.id === id || !!id && (row.formerIds?.includes(id) || combinedTrips?.aliases.get(row.id)?.includes(id))),

@@ -944,7 +944,7 @@ async function check(kind) {
   assert.equal(count('devices/revoke'), 0);
   await press('断开这部手机');
   await b.click('dialog[open] a[href="#/data-management?open=transfer"]');
-  await until('document.querySelector("dialog[open]")?.innerText.includes("本机历史迁移")');
+  await until('document.querySelector("dialog[open]")?.innerText.includes("合并本机历史")');
   await press('取消');
   await until('location.hash==="#/backend" && !document.querySelector("dialog[open]")');
   assert.equal(count('devices/revoke'), 0, 'returning from migration must not disconnect the phone');

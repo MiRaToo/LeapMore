@@ -18,8 +18,8 @@ export function copyHistory(rows: HistoryCopy, location: boolean, prices?: Price
   const trips = rows.trips.filter(r => r.endedAt != null).map((r): Trip => ({
     id: copyId('trip', r), source: 'replay', startedAt: r.startedAt, endedAt: r.endedAt,
     distanceKm: r.distanceKm, durationMin: r.durationMin, energyKwh: r.energyKwh, efficiency: r.efficiency, energyBasis: r.energyBasis,
-    avgSpeedKmh: r.avgSpeedKmh, pointCount: location ? r.route.length : 0, complete: r.complete, gap: r.gap,
-    route: location ? r.route.map(point) : [], speeds: r.speeds.map(({ at, value }) => ({ at, value })),
+    avgSpeedKmh: r.avgSpeedKmh, pointCount: location ? (r.route?.length ?? 0) : 0, complete: r.complete, gap: r.gap,
+    route: location ? (r.route ?? []).map(point) : [], speeds: (r.speeds ?? []).map(({ at, value }) => ({ at, value })),
     socStart: r.socStart, socEnd: r.socEnd, socSamples: readings(r.socSamples), batteryTemperatures: readings(r.batteryTemperatures),
     rangeStartKm: r.rangeStartKm, rangeEndKm: r.rangeEndKm, rangeComparable: r.rangeComparable,
     startOdometerKm: r.startOdometerKm, endOdometerKm: r.endOdometerKm, lastSampleAt: r.lastSampleAt,
@@ -33,7 +33,7 @@ export function copyHistory(rows: HistoryCopy, location: boolean, prices?: Price
     return { id, source: 'replay', startedAt: r.startedAt, endedAt: r.endedAt, type: r.type,
       kwh: r.kwh, gridKwh: r.gridKwh, socStart: r.socStart, socEnd: r.socEnd, cost: r.cost, partial: r.partial,
       position: location && r.position ? point(r.position) : undefined,
-      powers: r.powers.map(({ at, value }) => ({ at, value })), powerTimeline: readings(r.powerTimeline),
+      powers: (r.powers ?? []).map(({ at, value }) => ({ at, value })), powerTimeline: readings(r.powerTimeline),
       socSamples: readings(r.socSamples), batteryTemperatures: readings(r.batteryTemperatures),
       energyBasis: r.energyBasis, energyComponents: r.energyComponents && { powerKwh: r.energyComponents.powerKwh, socDeltaPct: r.energyComponents.socDeltaPct },
       minRecordedBatteryTempC: r.minRecordedBatteryTempC };

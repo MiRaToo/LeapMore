@@ -53,7 +53,7 @@ const recordMapHeight = 'var(--record-map-height)';
 
 function Badge({ source }: { source: string }) {
   const backend = useModelContext().recordsViaBackend;
-  return <span className={'src-badge src-' + (source === 'ha' ? 'ha' : 'phone')}>{source === 'replay' ? '已迁入' : source === 'ha' ? backend ? '后端' : 'HA' : source === 'live' ? '零跑云' : '手机'}</span>;
+  return <span className={'src-badge src-' + (source === 'ha' ? 'ha' : 'phone')}>{source === 'replay' ? '本机历史' : source === 'ha' ? backend ? '后端' : 'HA' : source === 'live' ? '零跑云' : '手机'}</span>;
 }
 const periods = recordPeriods.map(key => [key, periodTitles[key]] as const);
 
@@ -924,7 +924,7 @@ export function RecordsSource() {
     </Section>)}
     <Section title="相关设置">
       <Row icon="bolt" title="电价设置" onClick={() => setSettings({ setting: 'tariff' }, { state: { ...state, tariffFromSettings: true } })} />
-      <Row icon="file" title="数据管理" to="/data-management" keepOrigin sub="导出、迁移与清除本机记录" />
+      <Row icon="file" title="数据管理" to="/data-management" keepOrigin sub="导出、合并与清除本机记录" />
     </Section>
     {settings.get('setting') === 'tariff' && <TariffSheet close={closeTariff} />}
     {selection && m.ha.config && <Sheet title={viaBackend ? '后端同步范围' : 'Recorder 同步范围'} close={() => setSelection(false)} className="ha-range">
@@ -1013,7 +1013,7 @@ export function DataManagement() {
     if (requested && visible === 'transfer') returnFromTransfer();
   }
   return <SettingsPage title="数据管理" back="/mine" className="records-source records-data">
-    {requested && !owner && <Hint>迁移需要核对同一辆车和里程授权。
+    {requested && !owner && <Hint>合并前需要核对完整车架号和当前里程权限。
       <ChildPageLink className="link" to={m.mode === 'ha' ? '/ha' : '/backend'}>账号与连接</ChildPageLink>
     </Hint>}
     <Section title="导出">
@@ -1023,9 +1023,11 @@ export function DataManagement() {
         sub="全部时间的采样和记录，可离线核验" onClick={() => open('archive')} />}
       {!permitted && <p className="tiny muted">当前车辆未授权里程，无法导出记录。</p>}
     </Section>
-    {owner && <Section title="切换连接">
-      <Row icon="refresh" title="本机历史迁移" label="本机历史迁移"
-        sub="同车历史自动合并，也可用迁移码保存独立副本" onClick={() => open('transfer')} />
+    {!m.simulated && <Section title="本机历史">
+      <Row icon="refresh" title="合并本机历史" label="合并本机历史"
+        disabled={!owner}
+        sub={owner ? '自动显示同车记录，可合并保存到当前连接' : !permitted ? '需要当前车辆的里程权限' :
+          '请先在「账号与连接」核对车辆和连接状态'} onClick={() => open('transfer')} />
     </Section>}
     <Section className="record-clear">
       <Row icon="trash" title={clearConfirmation} label={clearConfirmation} sub="清除当前连接的记录并隐藏本车已合并历史" onClick={() => open('clear')} />

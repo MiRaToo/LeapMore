@@ -3,6 +3,7 @@ import { failureFacts } from '../../data/serviceFailure';
 import type { LoginStage } from '../../data/serviceFailure';
 import { BluetoothKeyAuthRejected, CloudSessionExpired, connectLive, LiveVehicleClient, nativeVehicleFailure, renewVehicleCredentials, vehicleRenewalDue } from '../../data/cloud/LiveClient';
 import type { LiveVehicles } from '../../data/cloud/LiveClient';
+import { rememberPhoneHistory } from '../../data/vinHistory';
 import type { Vehicle } from '../../data/types';
 import { loadStateIdentity } from '../../platform/stateIdentity';
 import { androidSessionVault, secureGet, secureRemove, secureSet } from '../../platform/secure';
@@ -147,11 +148,13 @@ export function clearCloud(expected?: { owner: string; deviceId: string }) {
   generation++;
   renewal = undefined;
   return writeSession(async () => {
+    const current = expected ? await savedCloudBinding() : await savedCloudBinding().catch(() => null);
     if (expected) {
-      const current = await savedCloudBinding();
       if (!current) return;
       if (current.owner !== expected.owner || current.deviceId !== expected.deviceId) throw new Error('手机账号已变更。');
     }
+    // A storage failure must never prevent a user signing out.
+    if (current) await rememberPhoneHistory(current.owner, current.vehicles).catch(() => {});
     await secureRemove(key);
   });
 }

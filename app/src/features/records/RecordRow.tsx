@@ -68,7 +68,7 @@ export function RecordRow({ row, view, mapStyle, places, onDelete, onExport }: {
       <small className="record-caption">
         {simple || card ? summary : trip ? place || info : <>{place || info} · {duration}</>}{status}
         {(!simulated || source === 'hybrid') && row.source &&
-          <span className="record-source"> · {row.source === 'replay' ? '已迁入' : row.source === 'ha' ? recordsViaBackend ? '后端' : 'HA' : row.source === 'live' ? '零跑云' : '手机'}</span>}
+          <span className="record-source"> · {row.source === 'replay' ? '本机历史' : row.source === 'ha' ? recordsViaBackend ? '后端' : 'HA' : row.source === 'live' ? '零跑云' : '手机'}</span>}
       </small>
       {!card && station}
     </span>

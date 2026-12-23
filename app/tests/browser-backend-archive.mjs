@@ -377,8 +377,8 @@ async function verifyArchive(env, known) {
 
     // No local data should change after cancelling any of the management actions.
     await until(phone, '!document.querySelector("dialog[open]")', 'archive saved');
-    await phone.click('button[aria-label="本机历史迁移"]');
-    await shows(phone,'生成迁移码');
+    await phone.click('button[aria-label="合并本机历史"]');
+    await shows(phone,'完整车架号相同的记录会自动显示');
     await press('取消');
     await until(phone, '!document.querySelector("dialog[open]") && location.hash === "#/data-management"', 'transfer cancel');
     await phone.click('button[aria-label="清除本机记录"]');
@@ -402,8 +402,8 @@ async function verifyArchive(env, known) {
     await until(phone,'location.hash === "#/mine" && !!document.querySelector(".mine-page")','connection returns to mine');
     await phone.click('.mine-page a[href$="/backend"]');
     await press('断开这部手机');
-    await press('前往本机历史迁移');
-    await until(phone, 'location.hash === "#/data-management?open=transfer" && !!document.querySelector("dialog[open] [aria-label=迁移方向]")', 'transfer opens directly');
+    await press('前往合并本机历史');
+    await until(phone, 'location.hash === "#/data-management?open=transfer" && document.querySelector("dialog[open]")?.innerText.includes("合并本机历史")', 'transfer opens directly');
     await press('取消');
     await until(phone, 'location.hash === "#/backend" && !document.querySelector("dialog[open]")', 'deep link returns to connection');
     await press('断开这部手机');
