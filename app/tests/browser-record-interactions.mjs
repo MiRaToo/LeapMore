@@ -322,6 +322,8 @@ try {
   await touch('touchStart', fromCard);
   await until('!!document.querySelector("[data-energy-card=weekKm][data-dragging]")');
   await touch('touchMove', toCard);
+  await until('!!document.querySelector("[data-energy-card=weekKm][data-dragging]")?.style.order');
+  assert.deepEqual(await order(), beforeOrder);
   await touch('touchEnd');
   assert.deepEqual((await order()).slice(0, 3), ['efficiency', 'rank', 'weekKm']);
   await b.run(`document.querySelector('[data-energy-card=cost] h3').scrollIntoView({block:'center'})`);
