@@ -48,6 +48,10 @@ interface WidgetStatus {
   issue: '' | 'unavailable' | 'empty' | 'unreadable' | 'partial';
   updatedAt: number;
   read: boolean;
+  pendingSizes?: string[];
+  rangeMissing?: boolean;
+  rangeCached?: boolean;
+  socCached?: boolean;
 }
 export type WidgetControlRequest = { action: string; vehicle: string };
 type QuickTarget = { id: string; title: string; preset: boolean };
@@ -58,7 +62,7 @@ const plugin = registerPlugin<{
   hasLargeWidget(): Promise<{ active: boolean }>;
   widgetStatus(): Promise<WidgetStatus>;
   pin(options: { size: string; columns: number }): Promise<{ requested: boolean }>;
-  update(options: { summary: DesktopState }): Promise<void>;
+  update(options: { summary: DesktopState; cacheScope?: string }): Promise<void>;
   clear(): Promise<void>;
   take(): Promise<WidgetLaunch>;
   takeDemo(): Promise<{effects: string}>;
@@ -83,9 +87,9 @@ export const widgetBridge = {
   },
   async addTile(slot: string) { return (await plugin.addTile({ slot })).message; },
   controlCenterStatus: () => plugin.controlCenterStatus(),
-  async update(state: DesktopState) {
+  async update(state: DesktopState, cacheScope?: string) {
     if (!Capacitor.isPluginAvailable('LeapWidget')) return false;
-    try { await plugin.update({ summary: state }); return true; } catch { return false; }
+    try { await plugin.update({ summary: state, cacheScope }); return true; } catch { return false; }
   },
   async take(): Promise<WidgetLaunch> { return ['openharmony', 'ios'].includes(Capacitor.getPlatform()) ? plugin.take() : {}; },
   async clear() {

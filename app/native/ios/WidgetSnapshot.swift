@@ -2,6 +2,7 @@ import Foundation
 
 struct WidgetSnapshot: Decodable {
     var vehicleName: String? = nil
+    var cacheIdentity: String? = nil
     var vehicleArt: String? = nil
     var reportTime: String? = nil
     var tireBars: [String]? = nil
@@ -42,10 +43,45 @@ enum WidgetReadIssue: String {
 
     var notice: String {
         switch self {
-        case .unavailable: return "请检查小组件共享权限"
+        case .unavailable: return "无法访问共享存储，解锁后打开 App 检查同步"
         case .empty: return "打开应用同步车况"
         case .unreadable, .partial: return "请在应用内重新同步"
         }
+    }
+}
+
+// Display-only fallback. The original timestamp travels with each field, so
+// retries, new locations and control feedback never prolong its lifetime.
+struct WidgetEnergyCache: Codable {
+    struct Field: Codable {
+        let text: String
+        let at: Date
+        func valid(at date: Date) -> Bool { (0...900).contains(date.timeIntervalSince(at)) }
+    }
+    var range: Field?
+    var soc: Field?
+
+    init?(previous: WidgetSummaryStore.Record?, replacing next: WidgetSnapshot, now: Date) {
+        guard let previous, let id = next.cacheIdentity, !id.isEmpty,
+              let old = try? JSONDecoder().decode(WidgetSnapshot.self, from: previous.data),
+              old.cacheIdentity == id else { return nil }
+        func retained(_ incoming: String?, _ last: String?, _ cached: Field?) -> Field? {
+            guard WidgetSnapshot.missing(incoming) else { return nil }
+            let field = last.flatMap { WidgetSnapshot.missing($0) ? nil : Field(text: $0, at: previous.at) } ?? cached
+            return field?.valid(at: now) == true ? field : nil
+        }
+        if old.rangeLabel == next.rangeLabel || next.rangeLabel == "剩余续航" {
+            range = retained(next.range, old.range, previous.cache?.range)
+        }
+        soc = retained(next.soc, old.soc, previous.cache?.soc)
+        if range == nil && soc == nil { return nil }
+    }
+}
+
+extension WidgetSnapshot {
+    static func missing(_ text: String?) -> Bool {
+        guard let text else { return true }
+        return text.isEmpty || text.hasPrefix("—")
     }
 }
 
@@ -54,6 +90,18 @@ struct WidgetReading {
     let at: Date?
     let data: Data?
     let issue: WidgetReadIssue?
+    var cache: WidgetEnergyCache?
+
+    func display(at date: Date) -> WidgetSnapshot {
+        var shown = value
+        if let range = cache?.range, range.valid(at: date), WidgetSnapshot.missing(shown.range) {
+            shown.range = range.text
+        }
+        if let soc = cache?.soc, soc.valid(at: date), WidgetSnapshot.missing(shown.soc) {
+            shown.soc = soc.text
+        }
+        return shown
+    }
 
     static func missing(_ issue: WidgetReadIssue) -> Self {
         Self(value: WidgetSnapshot(), at: nil, data: nil, issue: issue)
@@ -90,6 +138,7 @@ struct WidgetSummaryStore {
     struct Record: Codable {
         let at: Date
         let data: Data
+        var cache: WidgetEnergyCache?
     }
 
     let container: URL
@@ -113,27 +162,31 @@ struct WidgetSummaryStore {
     func read() -> WidgetReading {
         do {
             guard let record = try primary() else { return .missing(.empty) }
-            let original = WidgetReading.decode(record.data, at: record.at)
+            var original = WidgetReading.decode(record.data, at: record.at)
+            if original.issue == nil { original.cache = record.cache }
             guard original.issue == nil, let result = defaults.data(forKey: feedbackKey),
                   let feedback = try? PropertyListDecoder().decode(Record.self, from: result),
                   feedback.at == record.at else { return original }
-            let updated = WidgetReading.decode(feedback.data, at: feedback.at)
+            var updated = WidgetReading.decode(feedback.data, at: feedback.at)
             guard updated.issue == nil, updated.value.directTarget == original.value.directTarget,
                   updated.value.vehicleName == original.value.vehicleName else {
                 return WidgetReading.decode(record.data, at: record.at, allowActions: false)
             }
+            updated.cache = original.cache
             return updated
         } catch { return .missing(.unreadable) }
     }
 
     @discardableResult
     func publish(_ data: Data, at now: Date = .now) throws -> Date {
-        guard WidgetReading.decode(data, at: now).issue == nil else { throw CocoaError(.fileWriteInapplicableStringEncoding) }
+        let incoming = WidgetReading.decode(data, at: now)
+        guard incoming.issue == nil else { throw CocoaError(.fileWriteInapplicableStringEncoding) }
         // Reloading the app or retrying a failed reload is not a new reading.
         let previous = try? primary()
         if let previous, previous.data == data, previous.at <= now,
            FileManager.default.fileExists(atPath: file.path) { return previous.at }
-        let record = Record(at: now, data: data)
+        let cache = WidgetEnergyCache(previous: previous, replacing: incoming.value, now: now)
+        let record = Record(at: now, data: data, cache: cache)
         let encoded = try PropertyListEncoder().encode(record)
         try encoded.write(to: file, options: .atomic)
         var url = file
@@ -152,13 +205,22 @@ struct WidgetSummaryStore {
         defaults.set(encoded, forKey: feedbackKey)
     }
 
-    func markRead(_ reading: WidgetReading) {
+    // Size-specific acknowledgements let the app distinguish one delayed
+    // timeline from an installation where no widget can read the container.
+    enum Size: String, CaseIterable { case small, medium, large }
+    func markRead(_ reading: WidgetReading, size: Size? = nil) {
+        if let size, reading.issue == nil, let at = reading.at, !wasRead(at, size: size) {
+            defaults.set(at, forKey: readKey + "-" + size.rawValue)
+        }
         if reading.issue == nil, let at = reading.at, !wasRead(at) {
             defaults.set(at, forKey: readKey)
         }
     }
 
-    func wasRead(_ at: Date) -> Bool { defaults.object(forKey: readKey) as? Date == at }
+    func wasRead(_ at: Date, size: Size? = nil) -> Bool {
+        let key = size.map { readKey + "-" + $0.rawValue } ?? readKey
+        return defaults.object(forKey: key) as? Date == at
+    }
 
     private func removeLegacy() {
         for key in ["vehicle-summary", "vehicle-summary-at", "widget-result", "widget-result-at"] {
@@ -170,6 +232,7 @@ struct WidgetSummaryStore {
         removeLegacy()
         defaults.removeObject(forKey: feedbackKey)
         defaults.removeObject(forKey: readKey)
+        for size in Size.allCases { defaults.removeObject(forKey: readKey + "-" + size.rawValue) }
         do { try FileManager.default.removeItem(at: file) }
         catch let error as CocoaError where error.code == .fileNoSuchFile { }
     }

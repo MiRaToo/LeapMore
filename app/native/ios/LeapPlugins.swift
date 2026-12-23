@@ -359,12 +359,22 @@ final class LeapWidgetPlugin: CAPPlugin, CAPBridgedPlugin {
         let store = LeapWidgetStorage.summaries
         let reading = store?.read() ?? .missing(.unavailable)
         let read = reading.at.map { store?.wasRead($0) == true } ?? false
+        let shown = reading.display(at: .now)
         WidgetCenter.shared.getCurrentConfigurations { result in
-            let configured = (try? result.get())?.contains { $0.kind == "LeapMoreVehicle" }
+            let widgets = (try? result.get())?.filter { $0.kind == "LeapMoreVehicle" }
+            let configured = widgets.map { !$0.isEmpty }
+            let pending = WidgetSummaryStore.Size.allCases.filter { size in
+                let family: WidgetFamily = size == .small ? .systemSmall : size == .large ? .systemLarge : .systemMedium
+                guard let store, let at = reading.at, widgets?.contains(where: { $0.family == family }) == true else { return false }
+                return !store.wasRead(at, size: size)
+            }
             // Return only diagnostics, never the car name, position or control target.
             call.resolve(["extensionPresent": extensionPresent, "shared": store != nil,
                           "configurationKnown": configured != nil, "configured": configured ?? false,
                           "issue": reading.issue?.rawValue ?? "", "read": read,
+                          "pendingSizes": pending.map { $0.rawValue },
+                          "rangeMissing": WidgetSnapshot.missing(reading.value.range),
+                          "rangeCached": shown.range != reading.value.range, "socCached": shown.soc != reading.value.soc,
                           "updatedAt": (reading.at?.timeIntervalSince1970 ?? 0) * 1000])
         }
     }
@@ -403,9 +413,12 @@ final class LeapWidgetPlugin: CAPPlugin, CAPBridgedPlugin {
             call.reject("桌面卡片共享存储不可用")
             return
         }
-        guard let summary = call.getObject("summary"), JSONSerialization.isValidJSONObject(summary) else {
+        guard var summary = call.getObject("summary"), JSONSerialization.isValidJSONObject(summary) else {
             call.reject("桌面卡片车况格式异常")
             return
+        }
+        if let scope = call.getString("cacheScope"), !scope.isEmpty {
+            summary["cacheIdentity"] = Data(SHA256.hash(data: Data(scope.utf8))).base64EncodedString()
         }
         do {
             let data = try JSONSerialization.data(withJSONObject: summary, options: .sortedKeys)

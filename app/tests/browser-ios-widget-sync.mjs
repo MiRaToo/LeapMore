@@ -28,7 +28,7 @@ function installWidgetFixture() {
   const listeners = new Map();
   const fixture = window.widgetTest = {
     locked: stage === 'locked', rejectSession: false, vaultReads: 0, removed: false, rejected: [],
-    updates: [], clears: 0, failures: stage === 'retry' ? 1 : 0, statusReads: 0,
+    updates: [], clears: 0, failures: stage === 'retry' ? 1 : 0, statusReads: 0, range: null,
     status: { extensionPresent: true, shared: true, configurationKnown: true, configured: true, read: true },
     controls: { available: false },
     summary: () => JSON.parse(sessionStorage.getItem(snapshot) ?? 'null'),
@@ -87,6 +87,7 @@ function installWidgetFixture() {
         if (path.endsWith('/vehicle/list')) data = { bindcars: [{ ...car, carId: car.id, nickName: car.nickname, seriesName: car.model }] };
         if (path.endsWith('/signal/info/query')) data = { vin: car.vin, signalMap: {
           sts: reportTime, 100003: 73, 1010: 0, 1318: 1234, 1319: 0, 1149: 0, 644: 0, 645: 0, 865: 0, 866: 0,
+          ...(fixture.range == null ? {} : { 2188: fixture.range }),
         } };
         return { status: 200, data: { code: 0, data } };
       }
@@ -99,6 +100,7 @@ function installWidgetFixture() {
           fixture.statusReads++;
           const written = fixture.status.shared && !!fixture.summary();
           return { ...fixture.status, issue: !fixture.status.shared ? 'unavailable' : written ? '' : 'empty',
+            rangeMissing: written && fixture.summary().range === '— km',
             updatedAt: written ? reportTime : 0, read: written && fixture.status.read };
         }
         if (method === 'update') {
@@ -155,6 +157,8 @@ try {
   assert.ok(retried.at - failed.at >= 900, '相同快照应由定时重试写入');
   assert.deepEqual(retried.summary, failed.summary);
   assert.equal(retried.summary.soc, '73%');
+  assert.equal(retried.summary.range, '— km');
+  await until('document.body.innerText.includes("当前车况没有提供续航")');
   assert.equal(retried.summary.simulated, false);
   assert.equal(await run('widgetTest.clears'), 0);
 
@@ -173,6 +177,7 @@ try {
   await checkStatus({ configured: false, read: false }, '请将 LeapMore 车辆添加到桌面');
   await checkStatus({ configured: true }, '等待系统刷新卡片');
   await checkStatus({ read: true }, '小组件已读取最近一次车况');
+  await checkStatus({ pendingSizes: ['large'] }, '等待大号小组件刷新');
   assert.deepEqual(await run('widgetTest.summary()'), retried.summary);
   console.log('桌面卡片能区分扩展缺失、共享权限和系统刷新等待，手动重新同步后确认读取。');
 
@@ -224,6 +229,10 @@ try {
   assert.deepEqual(await run('widgetTest.summary()'), retried.summary);
   await run('widgetTest.locked = false');
   await until('widgetTest.updates.some(u => u.ok && u.summary.soc === "73%")');
+  await run('widgetTest.range = 321; location.hash = "/widgets"');
+  await until(resync + '?.disabled === false');
+  await run(resync + '.click()');
+  await until('widgetTest.summary()?.range === "321 km"');
   assert.equal(await run('widgetTest.clears'), 0);
   console.log('钥匙串短暂不可读时保留快照，自动恢复会话后再次同步。');
 

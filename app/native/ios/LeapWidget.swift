@@ -6,7 +6,8 @@ import UIKit
 private struct VehicleEntry: TimelineEntry {
     let date: Date
     let reading: WidgetReading
-    var value: WidgetSnapshot { reading.value }
+    var value: WidgetSnapshot { reading.display(at: date) }
+    var cachedEnergy: Bool { value.range != reading.value.range || value.soc != reading.value.soc }
     var updated: Date? { reading.at }
     var stale: Bool { !reading.isFresh(at: date) }
 }
@@ -26,15 +27,16 @@ private struct Provider: TimelineProvider {
     func getTimeline(in context: Context, completion: @escaping (Timeline<VehicleEntry>) -> Void) {
         let now = Date.now
         let entry = read(date: now)
-        LeapWidgetStorage.summaries?.markRead(entry.reading)
+        let size: WidgetSummaryStore.Size = context.family == .systemSmall ? .small : context.family == .systemLarge ? .large : .medium
+        LeapWidgetStorage.summaries?.markRead(entry.reading, size: size)
         // Retry local storage even when the app's first reload raced with the
         // extension. WidgetKit chooses the actual refresh time. No network.
-        let retry = now.addingTimeInterval(entry.reading.issue == nil ? 3600 : 900)
-        if let updated = entry.updated, !entry.stale {
-            completion(Timeline(entries: [entry, VehicleEntry(date: updated.addingTimeInterval(901), reading: entry.reading)], policy: .after(retry)))
-        } else {
-            completion(Timeline(entries: [entry], policy: .after(retry)))
-        }
+        let missing = WidgetSnapshot.missing(entry.value.range)
+        let retry = now.addingTimeInterval(entry.reading.issue == nil && !missing ? 3600 : 900)
+        let dates = [entry.updated, entry.reading.cache?.range?.at, entry.reading.cache?.soc?.at]
+            .compactMap { $0?.addingTimeInterval(901) }.filter { $0 > now && $0 <= retry }
+        let entries = [entry] + Set(dates).sorted().map { VehicleEntry(date: $0, reading: entry.reading) }
+        completion(Timeline(entries: entries, policy: .after(retry)))
     }
 
     private func read(date: Date) -> VehicleEntry {
@@ -78,7 +80,12 @@ private struct CardContent: View {
     private var selected: Color { color("selected") }
     private var powerColor: Color { color("power") }
     private var sentryActive: Bool { !entry.stale && item.sentry == true }
-    private var state: String { entry.stale ? "缓存车况" : item.directFeedback ?? item.state ?? "状态未知" }
+    private var state: String {
+        if entry.stale { return "缓存车况" }
+        if let feedback = item.directFeedback { return feedback }
+        if entry.cachedEnergy { return "含缓存数据" }
+        return item.state ?? "状态未知"
+    }
 
     private func color(_ role: String) -> Color {
         Color("widget_" + role + (dark ? "_dark" : "_light"))
@@ -174,7 +181,7 @@ private struct CardContent: View {
     }
 
     private var rangeLine: some View {
-        let total = item.range ?? "— km"
+        let total = WidgetSnapshot.missing(item.range) ? "暂无续航" : (item.range ?? "")
         let caption = item.rangeLabel ?? "剩余续航"
         return HStack(spacing: 2) {
             if !small && (splitRange || item.fuel?.isEmpty != false) {
@@ -186,7 +193,11 @@ private struct CardContent: View {
                 icon("drop", size: compact ? 12 : 16).foregroundStyle(color("fuel"))
                 distance(gas).accessibilityElement(children: .ignore).accessibilityLabel("燃油续航 " + gas)
             } else {
-                distance(total).accessibilityElement(children: .ignore).accessibilityLabel(caption + " " + total)
+                if WidgetSnapshot.missing(item.range) {
+                    Text(total).font(.system(size: small ? 11 : 14, weight: .medium)).foregroundStyle(muted)
+                } else {
+                    distance(total).accessibilityElement(children: .ignore).accessibilityLabel(caption + " " + total)
+                }
                 if !small { battery.padding(.leading, 3) }
             }
         }
@@ -389,7 +400,8 @@ private struct CardContent: View {
                 .frame(width: 42, height: 42)
                 .background(selected, in: RoundedRectangle(cornerRadius: 12))
             Text("LeapMore").font(.system(size: 15, weight: .semibold))
-            Text(entry.reading.issue?.notice ?? "打开应用同步车况").font(.system(size: 12)).foregroundStyle(muted)
+            Text(entry.reading.issue?.notice ?? "打开应用同步车况")
+                .font(.system(size: 12)).foregroundStyle(muted).multilineTextAlignment(.center).lineLimit(3).padding(.horizontal, 8)
         }
         .lineLimit(1).minimumScaleFactor(0.75)
         .accessibilityElement(children: .combine)

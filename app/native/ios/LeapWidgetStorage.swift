@@ -11,6 +11,15 @@ enum LeapWidgetStorage {
         if let id = app?.bundleIdentifier, "group." + id != original {
             candidates.append("group." + id)
         }
+        // Some installers rewrite the group independently of the bundle ID.
+        // Only consider this app's group with a team suffix, and always require
+        // the system to grant container access to the current process.
+        let declared = app?.object(forInfoDictionaryKey: "ALTAppGroups") as? [String] ?? []
+        for id in declared where id.hasPrefix(original + ".") {
+            let suffix = id.dropFirst(original.count + 1)
+            if suffix.count == 10 && suffix.allSatisfy({ $0.isASCII && ($0.isUppercase || $0.isNumber) }),
+               !candidates.contains(id) { candidates.append(id) }
+        }
         guard let group = candidates.first(where: {
             FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: $0) != nil
         }) else { return nil }

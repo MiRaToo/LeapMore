@@ -128,6 +128,9 @@ export function PublishWidget() {
     canTrunk: controls[2].enabled, canFind: controls[3].enabled,
   } : null;
   const serialized = JSON.stringify(summary);
+  // Keep the VIN out of the shared display cache. The iOS bridge stores only a digest.
+  const cacheScope = Capacitor.getPlatform() === 'ios' && model.live && summary && model.operationScope
+    ? JSON.stringify([model.mode, summary.vehicle, model.operationScope, current.powertrain]) : undefined;
   // During an iOS Keychain retry the shell is ready before the account is.
   // Only a confirmed sign-out, access loss or deselection should clear the car.
   const restoring = model.live && !model.expired && !model.client;
@@ -142,7 +145,7 @@ export function PublishWidget() {
     async function publish(attempt = 0) {
       window.clearTimeout(timer);
       const ticket = ++generation;
-      const ok = await (next ? widgetBridge.update(next) : widgetBridge.clear());
+      const ok = await (next ? widgetBridge.update(next, cacheScope) : widgetBridge.clear());
       if (ticket !== generation || !ios) return;
       window.dispatchEvent(new CustomEvent('leapmore-widget-written', { detail: ok }));
       if (!ok && attempt < 2) timer = window.setTimeout(() => void publish(attempt + 1), attempt ? 5000 : 1000);
@@ -158,12 +161,13 @@ export function PublishWidget() {
       stop();
       window.removeEventListener('leapmore-widget-resync', retry);
     };
-  }, [ready, serialized]);
+  }, [ready, serialized, cacheScope]);
   return null;
 }
 
 function WidgetSyncStatus() {
-  const { vehicle, expired } = useModelContext();
+  const { vehicle, expired, live, mode, current, scenario, refresh } = useModelContext();
+  const [refreshing, setRefreshing] = useState(false);
   const [failed, setFailed] = useState(false);
   const query = useQuery({
     queryKey: ['ios-widget-status'], queryFn: widgetBridge.status,
@@ -182,22 +186,42 @@ function WidgetSyncStatus() {
     window.addEventListener('leapmore-widget-written', written);
     return () => { window.clearTimeout(timer); window.removeEventListener('leapmore-widget-written', written); };
   }, [refetch]);
+  async function resync() {
+    setRefreshing(true);
+    try {
+      if (live && vehicle && !expired && data?.shared && data.extensionPresent &&
+          (current.range == null || current.soc == null || scenario === 'offline' || scenario === 'stale')) {
+        await refresh(true);
+      }
+      // Use the current subscriber, never a snapshot captured before the refresh.
+      window.dispatchEvent(new Event('leapmore-widget-resync'));
+      await refetch();
+    } finally { setRefreshing(false); }
+  }
+  const pending = data?.pendingSizes?.map(size => size === 'large' ? '大号' : size === 'medium' ? '中号' : '小号').join('、');
   const note = query.isError ? '无法读取小组件状态，请检查应用与扩展是否为同一版本。' :
     !data ? '正在检查小组件…' :
     !data.extensionPresent ? '此安装包缺少小组件扩展。重新签名时请保留扩展。' :
-    !data.shared ? '共享存储不可用。请先解锁手机。如仍无效，检查应用与扩展的 App Group 签名权限。' :
+    !data.shared ? '共享存储不可用。请解锁后重新同步。若仍失败，请确认重签时保留了扩展，主应用和扩展具有相同的 App Group 签名权限。' :
     failed ? '车况写入失败，请检查可用空间后重试。' :
     !vehicle || expired ? '恢复连接并选择车辆后即可同步。' :
     data.issue === 'empty' ? '等待应用同步本车车况。' :
     data.issue ? '共享数据不完整，请重新同步。' :
     data.configurationKnown && !data.configured ? '车况已写入，请将 LeapMore 车辆添加到桌面。' :
+    data.read && pending ? '部分尺寸已读取车况，等待' + pending + '小组件刷新。' :
     data.read ? '小组件已读取最近一次车况。' :
     '车况已写入，等待系统刷新卡片。若长时间未更新，请检查应用和扩展的 App Group 是否一致。';
+  const energyNote = !vehicle || expired || !data?.shared || !data.extensionPresent || data.issue || failed ? '' :
+    mode === 'ha' ? '当前为 HA 历史记录模式。请配对后端或登录零跑账号以获取实时车况。' :
+    data.rangeCached || data.socCached ? '本次车况缺少部分读数，小组件暂时显示同一车辆 15 分钟内的缓存。' :
+    data.rangeMissing && current.range == null ? '当前车况没有提供续航。请刷新首页车况或重新同步。' :
+    data.rangeMissing ? '首页已有续航，等待同步到桌面。' : '';
   return <Section title="小组件同步">
     <Row icon="clock" title="上次写入" right={stamp(data?.updatedAt)} />
     <p className="tiny muted" role="status">{note}</p>
-    <button type="button" className="btn secondary sm" disabled={query.isFetching}
-      onClick={() => { window.dispatchEvent(new Event('leapmore-widget-resync')); void refetch(); }}>重新同步小组件</button>
+    {energyNote && <p className="tiny muted">{energyNote}</p>}
+    <button type="button" className="btn secondary sm" disabled={query.isFetching || refreshing}
+      onClick={() => void resync()}>重新同步小组件</button>
   </Section>;
 }
 
