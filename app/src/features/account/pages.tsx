@@ -209,11 +209,6 @@ export function Login() {
           onClick={() => openChild('/backend')}><Icon name="server" size={18} />连接个人后端</button>
         <span id="login-backend-desc">按授权查看车况、控车和同步记录</span>
       </div>
-      <div className="login-option">
-        <button className="link" disabled={!!busy} aria-describedby="login-ha-desc"
-          onClick={() => { model.chooseMode('ha'); openChild('/ha'); }}><Icon name="home" size={18} />连接 Home Assistant</button>
-        <span id="login-ha-desc">只读同步历史记录，无法控车</span>
-      </div>
       <button className="link demo-login" disabled={!!busy} onClick={() => { model.chooseMode('demo'); navigate('/vehicles', { replace: true }); }}><Icon name="car" size={19} />使用演示账号</button>
       {canResume && !(model.mode === 'cloud' && model.expired) && <button className="link resume-login" disabled={!!busy} onClick={() => void resumeCloud()}>继续使用已登录账号</button>}
     </div>

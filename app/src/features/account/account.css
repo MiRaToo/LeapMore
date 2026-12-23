@@ -69,7 +69,6 @@
 .login-alternatives .link svg { flex: none; color: var(--accent); }
 .login-alternatives .resume-login { grid-column: 1 / -1; color: var(--accent); }
 .login-option { display: grid; }
-.login-option + .login-option { border-top: 1px solid var(--line); }
 .login-alternatives .login-option .link {
   grid-area: 1 / 1; display: flex; justify-content: start; min-height: 56px; padding: 7px 0 27px;
   gap: 10px; font-size: 15px; font-weight: 550;
@@ -112,7 +111,10 @@
 .backend-settings .ha-server + label, .backend-settings .field + label { margin-top: 18px; }
 .backend-settings .field + button { margin-top: 16px; }
 .backend-settings .ha-login-form { margin-top: 0; }
-.backend-settings .seg[aria-label="后端类型"] { display: grid; grid-template-columns: .85fr 1fr minmax(116px, 1.6fr); }
+.ha-login-form .field.server-address { gap: 0; }
+.server-address > span { color: var(--text2); font-size: 16px; user-select: none; }
+.server-address > input { padding-inline: 0; }
+.backend-settings .seg[aria-label="后端类型"] { display: grid; grid-template-columns: minmax(116px, 1.6fr) 1fr .85fr; }
 .backend-settings .seg[aria-label="后端类型"] button { min-width: 0; padding-inline: 3px; }
 .backend-settings .studio-help { margin: 8px 0 16px; overflow-wrap: anywhere; }
 .backend-settings .studio-renew { margin-top: 14px; }

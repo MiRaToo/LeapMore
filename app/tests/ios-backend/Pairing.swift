@@ -47,7 +47,7 @@ final class Pairing: XCTestCase {
             connect.tap()
             try label("Home Assistant").tap()
             try label("局域网 HTTP").tap()
-            _ = try label("仅限可信家庭网络")
+            _ = try label("仅连接可信的 HA")
             let address = app.textFields.firstMatch
             XCTAssertTrue(address.waitForExistence(timeout: 12))
             address.tap()

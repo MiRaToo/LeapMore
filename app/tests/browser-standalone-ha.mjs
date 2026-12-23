@@ -110,9 +110,9 @@ async function run() {
   if (lan) {
     await shows(phone, '授权 Home Assistant');
     await press('局域网 HTTP');
-    await shows(phone, '仅限可信家庭网络');
+    await shows(phone, '仅连接可信的 HA');
     await capture(phone, records ? 'lan-history-form' : 'lan-full-form');
-    await input(phone, '#backend-address', fixtureAddress);
+    await input(phone, '#backend-address', fixtureAddress.slice('http://'.length));
     await input(phone, '#backend-code', '0123456789AB');
     const submit = records ? '配对并同步记录' : '验证并查看车辆';
     await press(submit);

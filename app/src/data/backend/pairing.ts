@@ -1,5 +1,13 @@
 export type PairingInvitation = { kind: 'server' | 'ha'; url: string; code: string };
 
+// Only complete text typed into a connection form. Invitations and stored URLs
+// must still pass the strict parsers unchanged.
+export function completeAddress(value: string, scheme: 'http' | 'https') {
+  const raw = value.trim();
+  if (!raw || /^[a-z][a-z0-9+.-]*:\/\//i.test(raw) || /^https?:/i.test(raw)) return raw;
+  return scheme + '://' + raw.replace(/^\/\//, '');
+}
+
 export function pairingAddress(value: string) {
   if (typeof value !== 'string' || !/^https?:\/\/[^/\s]/i.test(value.trim()) || /[\u0000-\u001f\u007f]/.test(value)) {
     throw new Error('需要 HTTPS 后端地址。');

@@ -211,6 +211,7 @@ async function run() {
   const studio = studioDirect && await (await import('./browser-studio-gateway.mjs')).studioGateway(phone, { origin, base, packaged });
   const fillPairing = async (value, records = false, reject = true) => {
     if (studio) return studio.fill(value, records, reject);
+    await press('Docker');
     await input(phone, '#backend-address', base);
     await input(phone, '#backend-code', value);
   };

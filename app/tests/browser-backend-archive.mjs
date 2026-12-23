@@ -353,6 +353,7 @@ async function verifyArchive(env, known) {
     const grant = ['state','mileage', ...(!hidden ? ['location'] : [])];
     const invitation = await admin('invite', {grants:{[car.vehicle_ref]: grant}});
     await press('连接个人后端');
+    await press('Docker');
     await input(phone, '#backend-address', base);
     await input(phone, '#backend-code', invitation.code);
     await press('验证并查看车辆');

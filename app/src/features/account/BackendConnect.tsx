@@ -4,7 +4,7 @@ import { Browser } from '@capacitor/browser';
 import { Capacitor } from '@capacitor/core';
 import { useModelContext } from '../context';
 import { BackendError, pairBackend, requestBackend, type BackendConnection } from '../../data/ha/backend';
-import { parseInvitation, pairingAddress, takeInvitation } from '../../data/backend/pairing';
+import { completeAddress, parseInvitation, pairingAddress, takeInvitation } from '../../data/backend/pairing';
 import { canProbeLan, isLanInvitation, lanAddress, LanDiagnostic, pastedLanInvitation, probeLan } from '../../data/backend/lan';
 import { backendVehicles } from '../../data/backend/protocol';
 import { studioAddress, studioAuthHint, studioManageUrl, studioOrigin, studioTokenPage, validStudioToken } from '../../data/backend/studio';
@@ -27,7 +27,8 @@ export function BackendConnect() {
   const returnToSync = useReturnToParent('/records-source');
   const [params, setParams] = useSearchParams();
   const usage = params.get('use') === 'full' ? 'full' : 'records';
-  const kind = params.get('kind') === 'ha' ? 'ha' : 'server';
+  const host = params.get('kind');
+  const kind = host === 'server' || host === 'studio' ? 'server' : 'ha';
   const [platformToken, setPlatformToken] = useState('');
   const [renewing, setRenewing] = useState(false);
   const [confirmLan, setConfirmLan] = useState('');
@@ -55,21 +56,22 @@ export function BackendConnect() {
   const current = recordsOnly ? sync.info : m.backendInfo;
   const haUrl = m.ha.haAuthorized && !m.ha.expired ? m.ha.settings?.url : undefined;
   const authorizeHA = recordsOnly ? '/ha?pair=records' : '/ha?pair=full';
-  const address = kind === 'ha' && !lan ? haUrl : url;
-  const studio = kind === 'server' && (params.get('kind') === 'studio' || !!studioAddress(url));
+  const enteredAddress = completeAddress(url, lan ? 'http' : 'https');
+  const address = kind === 'ha' && !lan ? haUrl : enteredAddress;
+  const studio = kind === 'server' && (host === 'studio' || !!studioAddress(enteredAddress));
   const pairedStudio = current?.kind === 'server' && studioOrigin(current.url);
   const formNote = (lan || studio) && !connected && !pairedRecords && !review;
   // An IP entered without a port still means port 80. Offer HA's usual
   // direct port as an explicit edit, never follow a redirect or auto-retry.
   let suggestedAddress = '';
-  if (lan && url) {
+  if (lan && enteredAddress) {
     try {
-      const parsed = new URL(lanAddress(url));
+      const parsed = new URL(lanAddress(enteredAddress));
       if (!parsed.port) suggestedAddress = parsed.origin + ':8123';
     } catch { /* The form validates incomplete input on submit. */ }
   }
   function changeAddress(value: string) {
-    if (studioAddress(value) !== studioAddress(url)) setPlatformToken('');
+    if (studioAddress(completeAddress(value, lan ? 'http' : 'https')) !== studioAddress(enteredAddress)) setPlatformToken('');
     setUrl(value);
     setReachable(false);
     setNote('');
@@ -89,7 +91,7 @@ export function BackendConnect() {
     setReachable(false);
     setNote('');
     try {
-      await probeLan(url);
+      await probeLan(enteredAddress);
       if (!controller.signal.aborted) setReachable(true);
     } catch (error) {
       if (!controller.signal.aborted) setNote(new BackendError(error instanceof LanDiagnostic ? error.code : 'lan_unconfirmed').message);
@@ -124,7 +126,7 @@ export function BackendConnect() {
   }
   const back = recordsOnly && m.vehicle ? '/records-source' : m.mode && m.vehicle ? '/mine' : connected ? '/vehicles' : '/login';
   function prefill(invitation: NonNullable<ReturnType<typeof parseInvitation>>) {
-    if (studioAddress(invitation.url) !== studioAddress(url)) setPlatformToken('');
+    if (studioAddress(invitation.url) !== studioAddress(enteredAddress)) setPlatformToken('');
     selectOptions(invitation.kind === 'server' && studioAddress(invitation.url) ? 'studio' : invitation.kind, false);
     setConfirmLan('');
     setUrl(invitation.url);
@@ -153,10 +155,11 @@ export function BackendConnect() {
     if (!address) { setNote('请填写服务器地址。'); return; }
     if (sync.loading) { setNote('正在读取本机连接信息，请稍后重试。'); return; }
     let server: string;
+    if (lan && /^https:/i.test(address)) { setNote('当前选择了 HTTP。请核对地址，或切换到 HTTPS 授权。'); return; }
     if (studio && !studioAddress(address)) { setNote(new BackendError('studio_address').message); return; }
     if (studio && !validStudioToken(platformToken.trim())) { setNote(new BackendError('studio_token').message); return; }
     try { server = studio ? studioAddress(address)! : lan ? lanAddress(address) : pairingAddress(address); }
-    catch { setNote(lan ? '请输入家庭网络中的 IPv4 地址和 HA 端口，例如 http://192.168.1.10:8123。' :
+    catch { setNote(lan ? new BackendError('lan_address').message :
       '请输入完整的 HTTPS 后端地址，不要包含账号或查询参数。'); return; }
     if (lan && !isLanInvitation(code.trim())) {
       setNote(new BackendError(/lmi1\./i.test(code) ? 'lan_incomplete' : 'lan_invitation').message);
@@ -328,7 +331,7 @@ export function BackendConnect() {
       </> : <>
         <Section title="后端类型">
           <Seg label="后端类型" current={studio ? 'studio' : kind} disabled={busy}
-            options={[[ 'studio', '魔搭' ], [ 'server', 'Docker' ], [ 'ha', 'Home Assistant' ]] as const}
+            options={[[ 'ha', 'Home Assistant' ], [ 'server', 'Docker' ], [ 'studio', '魔搭' ]] as const}
             choose={next => { setPlatformToken(''); selectTransport('https', next); }} />
           {kind === 'ha' && <div className="backend-transport">
             <Seg label="HA 连接方式" current={lan ? 'lan' : 'https'} disabled={busy}
@@ -340,15 +343,18 @@ export function BackendConnect() {
               '生成局域网加密配对码。先复制长码，再提交保存，5 分钟内完成配对。' :
             '先完成 Home Assistant 授权，再在 LeapToHA 集成选项中生成 12 位配对码。'}</p>
         </Section>
-        {lan && <Hint kind="warn" icon="alert">仅限可信家庭网络。App 会加密车辆请求和回复，HA 网页和网页上显示的配对码仍可能被窃听。</Hint>}
+        {lan && <Hint kind="warn" icon="alert">仅连接可信的 HA。支持虚拟组网。App 加密车辆请求和回复，HTTP 网页中的登录信息和配对码仍可能被窃听。</Hint>}
         <Section>
           {kind === 'ha' && !lan && !haUrl ? <ChildPageLink className="btn accent" to={authorizeHA}>授权 Home Assistant</ChildPageLink> :
             <form className="ha-login-form" onSubmit={event => { event.preventDefault(); void pair(); }}>
               {kind === 'server' || lan ? <><div className="backend-field-label">
-                <label htmlFor="backend-address">{studio ? '创空间地址或配对链接' : lan ? 'HA 局域网地址' : '服务器地址'}</label>
+                <label htmlFor="backend-address">{studio ? '创空间地址或配对链接' : lan ? 'HA 直连地址' : '服务器地址'}</label>
                 {lan && canProbeLan() && <button type="button" className="link" disabled={busy || !url.trim()}
                   onClick={() => void checkAddress()}>{checking ? '正在检查…' : '检查地址'}</button>}</div>
-                <div className="field"><input id="backend-address" type="url" placeholder={studio ? 'https://…ms.show 或创空间主页' : lan ? 'http://192.168.1.10:8123' : 'https://…'}
+                <div className="field server-address">
+                  {(!url || enteredAddress !== url) && <span aria-hidden="true">{lan ? 'http://' : 'https://'}</span>}
+                  <input id="backend-address" type="text" inputMode="url"
+                  onBlur={() => { if (url !== enteredAddress) setUrl(enteredAddress); }} placeholder={studio ? '…ms.show 或创空间主页' : lan ? '192.168.1.10:8123' : 'example.com'}
                   autoComplete="off" autoCapitalize="none" autoCorrect="off" required
                   spellCheck={false} value={url} disabled={busy} onChange={event => {
                     const value = event.target.value.trim();
@@ -399,7 +405,7 @@ export function BackendConnect() {
           '仅连接你信任的后端。后端会处理已授权的车况、位置、操作密码与控制请求。无需在手机输入零跑账号或管理员密钥。'}</Hint>
         {kind === 'ha' && !lan && haUrl &&
           <ChildPageLink className="btn ghost sm" to={authorizeHA}>重新授权 Home Assistant</ChildPageLink>}
-        {(kind === 'ha' || m.mode === 'ha') && !sync.configured &&
+        {m.mode === 'ha' && !sync.configured &&
           <ChildPageLink className="link" to="/ha">使用原有 HA 历史同步（只读）</ChildPageLink>}
       </>}
       {(connected || recordsOnly && sync.configured) && <>
@@ -418,7 +424,7 @@ export function BackendConnect() {
       </>}
       {confirmLan && lan && !review && <Sheet title={busy ? '正在配对' : note ? '配对未完成' : '使用局域网 HTTP？'}
         close={busy ? undefined : () => setConfirmLan('')}>
-        <p className="confirm-desc">请核对家中 HA 地址为 <bdi>{confirmLan}</bdi>，并确认手机和 HA 在同一可信网络。</p>
+        <p className="confirm-desc">请核对 HA 直连地址 <bdi>{confirmLan}</bdi>，并确认你信任该服务器和网络。</p>
         {busy ? <p role="status">正在验证加密连接和车辆权限，请稍候…</p> : <>
           {note && <div role="alert"><Hint kind="err" icon="alert">{note}</Hint></div>}
           {suggestedAddress && <button type="button" className="btn secondary sm" onClick={useHaPort}>改用 {suggestedAddress}</button>}
@@ -428,7 +434,7 @@ export function BackendConnect() {
         </>}
       </Sheet>}
       {openAdmin && current?.lan && <Sheet title="打开 HTTP 管理页？" close={() => setOpenAdmin(false)}>
-        <p className="confirm-desc">即将访问 {current.url}。网页内容和登录信息不受 App 加密保护，请仅在可信家庭网络继续。</p>
+        <p className="confirm-desc">即将访问 {current.url}。网页内容和登录信息不受 App 加密保护，请仅在可信网络继续。</p>
         <SheetButtons label="继续打开" cancel={() => setOpenAdmin(false)} action={() => manage(true)} />
       </Sheet>}
       {note && !formNote && !confirmLan && !(current && (connected || pairedRecords)) &&

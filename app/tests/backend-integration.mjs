@@ -120,6 +120,7 @@ export async function pairNativeRecords(b, { code, url, ha_token: haToken }) {
     await input(b, '[aria-label="访问令牌"]', haToken);
     await press('连接并测试');
   } else {
+    await press('Docker');
     await input(b, '#backend-address', url);
   }
   await input(b, '#backend-code', code);

@@ -5,6 +5,7 @@ import { Capacitor } from '@capacitor/core';
 import { Browser } from '@capacitor/browser';
 import { useModelContext } from '../context';
 import { beginAuth, consumeAuth, observeNativeCallback } from '../../data/ha/auth';
+import { completeAddress } from '../../data/backend/pairing';
 import { backendAddress } from '../../data/ha/backend';
 import { normalizeAddress } from '../../data/ha/client';
 import { fields } from '../../data/ha/schema';
@@ -73,8 +74,8 @@ export function HAConnect() {
     setBusy(true);
     setNote('');
     let server: string;
-    try { server = pairing ? backendAddress(url) : normalizeAddress(url); } catch (error) {
-      setBusy(false); setNote(pairing ? 'HA 登录授权需要 HTTPS。只有家庭内网 HTTP 时，请选择局域网加密配对。' : error instanceof Error && error.message.includes('局域网') ? error.message : '请输入完整的 HTTP 或 HTTPS 地址。'); return;
+    try { server = pairing ? backendAddress(completeAddress(url, 'https')) : normalizeAddress(url); } catch (error) {
+      setBusy(false); setNote(pairing ? 'HA 登录授权需要 HTTPS。使用 HTTP 时，请返回选择加密配对。' : error instanceof Error && error.message.includes('局域网') ? error.message : '请输入完整的 HTTP 或 HTTPS 地址。'); return;
     }
     try {
       if (!manual) {
@@ -157,7 +158,10 @@ export function HAConnect() {
         <Section title={reauthorizing ? '重新登录 Home Assistant' : '连接 Home Assistant'}>
         <form className="ha-login-form" onSubmit={e => { e.preventDefault(); void submit(); }}>
           <label htmlFor="ha-server">服务器地址</label>
-          <div className="field"><input id="ha-server" aria-label="HA 地址" value={url} onChange={e => setUrl(e.target.value)} type="url" readOnly={!!fixedUrl} placeholder={pairing ? 'https://…' : 'http://homeassistant.local:8123'} autoCapitalize="none" autoCorrect="off" required spellCheck={false} /></div>
+          <div className="field server-address">
+            {pairing && (!url || url !== completeAddress(url, 'https')) && <span aria-hidden="true">https://</span>}
+            <input id="ha-server" aria-label="HA 地址" value={url} onChange={e => setUrl(e.target.value)} type={pairing ? 'text' : 'url'} inputMode="url"
+            onBlur={() => { if (pairing && !fixedUrl) setUrl(completeAddress(url, 'https')); }} readOnly={!!fixedUrl} placeholder={pairing ? 'ha.example.com' : 'http://homeassistant.local:8123'} autoCapitalize="none" autoCorrect="off" required spellCheck={false} /></div>
           {manual && <label className="field"><input type="password" aria-label="访问令牌" value={token} onChange={e => setToken(e.target.value)} required placeholder="长期访问令牌" autoComplete="off" /></label>}
           <button type="submit" className="btn accent" disabled={busy}>{busy ? '连接中…' : manual ? '连接并测试' : '登录 Home Assistant'}</button>
           <button type="button" className="btn ghost" disabled={busy} onClick={() => setManual(x => !x)}>{manual ? '返回官方授权' : '手动输入长期访问令牌'}</button>

@@ -82,6 +82,7 @@ export async function studioGateway(phone, { origin, base, packaged }) {
   };
   async function fill(code, records = false, reject = true) {
     const invitation = 'com.leapmore.app://pair#' + new URLSearchParams({ kind: 'server', url: api, code });
+    await press('魔搭');
     await input(phone, '#backend-address', records ? 'https://local-demo.ms.show' : invitation);
     if (records) await input(phone, '#backend-code', code);
     await shows(phone, '魔搭访问令牌');

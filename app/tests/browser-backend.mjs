@@ -690,8 +690,11 @@ async function check(kind) {
   await b.reload();
   await until(exists('button[aria-describedby="login-backend-desc"]'));
   assert.ok(await b.run(has('按授权查看车况、控车和同步记录')));
-  assert.ok(await b.run(has('只读同步历史记录，无法控车')));
+  assert.equal(await b.run('!!document.querySelector("#login-ha-desc")'), false);
   await press('连接个人后端');
+  await until(exists('[aria-label="后端类型"]'));
+  assert.deepEqual(await b.run(`Array.from(document.querySelectorAll('[aria-label="后端类型"] button'), x => [x.textContent, x.ariaPressed])`),
+    [['Home Assistant', 'true'], ['Docker', 'false'], ['魔搭', 'false']]);
   assert.equal(calls.length, 0);
   if (kind === 'ha') {
     await press('Home Assistant');
@@ -703,6 +706,7 @@ async function check(kind) {
     await until(exists('#backend-code'));
     await enter('#backend-code', code);
   } else {
+    await press('Docker');
     await enter('#backend-code', 'com.leapmore.app://pair#kind=server&url=' + encodeURIComponent(url) + '&code=' + code);
     await until('document.querySelector("#backend-address").value === ' + JSON.stringify(url));
     assert.equal(calls.length, 0);
@@ -953,7 +957,7 @@ async function historySync(kind, fromPhone) {
     await enter('#ha-server', url);
     await enter('[aria-label="访问令牌"]', haToken);
     await press('连接并测试');
-  } else await enter('#backend-address', url);
+  } else { await press('Docker'); await enter('#backend-address', url); }
   await enter('#backend-code', code);
   assert.equal(calls.length, 0);
   assert.equal(await b.run('document.documentElement.scrollWidth <= innerWidth'), true);
@@ -1072,6 +1076,7 @@ async function historySync(kind, fromPhone) {
   console.log('PASS', kind, 'direct cloud + records only, rejected broad grants, wrong VIN and late refresh, kept direct session, PIN, check-in and phone recording');
   if (kind !== 'server') return;
   await goto('/backend?use=full');
+  await press('Docker');
   await enter('#backend-address', url);
   await enter('#backend-code', code);
   await press('验证并查看车辆');

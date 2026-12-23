@@ -42,6 +42,7 @@ export async function checkDevices({ primary, base, origin, admin }) {
     assert.equal(await second.run(sessionPresent), false);
     assert.equal(await second.run('import("/src/platform/secure.ts").then(async m=>Boolean(await m.secureGet("leapmore-backend")))'), false);
     await openPhoneRecords(second, origin, 'TEST0000000000002');
+    await pressButton(second, 'Docker');
     await input(second, '#backend-address', base);
     await input(second, '#backend-code', code);
     await checkHybrid(second, operations, 'hybrid');

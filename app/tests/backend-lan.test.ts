@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
 import test, { afterEach } from 'node:test';
 import { lanAddress, isLanDevice, isLanInvitation, pastedLanInvitation, probeLan } from '../src/data/backend/lan.ts';
-import { pairingAddress, parseInvitation } from '../src/data/backend/pairing.ts';
+import { completeAddress, pairingAddress, parseInvitation } from '../src/data/backend/pairing.ts';
 import { BackendError, loadBackend, pairBackend, requestBackend, saveBackend, clearBackend, usingBackendHistory,
   type BackendConnection } from '../src/data/ha/backend.ts';
 import { HA_KEY } from '../src/data/ha/schema.ts';
@@ -22,14 +22,24 @@ afterEach(async () => {
   await Promise.all([clearBackend(), secureRemove(HA_KEY)]);
 });
 
-test('local HTTP accepts only canonical private IPv4 origins through explicit LAN selection', () => {
-  for (const host of ['192.168.0.3','172.16.0.1','172.31.255.253','10.1.2.3']) {
+test('forms supply the selected scheme without changing pasted schemes or invitation parsing', () => {
+  assert.equal(completeAddress(' 100.77.1.2:8123 ', 'http'), 'http://100.77.1.2:8123');
+  assert.equal(completeAddress('ha.example:8443', 'https'), 'https://ha.example:8443');
+  assert.equal(completeAddress('https://ha.example', 'http'), 'https://ha.example');
+  assert.equal(completeAddress('http://ha.example', 'https'), 'http://ha.example');
+  assert.equal(completeAddress(' ', 'http'), '');
+  assert.throws(() => pairingAddress('ha.example:8443'));
+});
+
+test('custom HTTP accepts canonical unicast IPv4 origins only through explicit LAN selection', () => {
+  for (const host of ['192.168.0.3','172.16.0.1','172.31.255.253','10.1.2.3',
+    '100.64.0.1','100.127.255.254','100.128.0.1','172.15.1.1','172.32.0.1','192.167.1.1','203.0.113.8']) {
     assert.equal(lanAddress('HTTP://' + host + ':65535/'), 'http://' + host + ':65535');
     assert.equal(lanAddress('http://' + host + ':80'), 'http://' + host);
     assert.throws(() => pairingAddress('http://' + host));
   }
   for (const address of ['https://10.0.0.1','http://localhost','http://127.0.0.1','http://[::1]','http://0.0.0.0',
-    'http://192.167.1.1','http://172.15.1.1','http://172.32.0.1','http://100.64.0.1','http://169.254.0.1',
+    'http://0.1.2.3','http://224.0.0.1','http://255.255.255.255','http://169.254.0.1',
     'http://192.168.0.256','http://192.168.010.001','http://010.1.2.3','http://0xC0.168.0.2','http://10.2',
     'http://10.1.1.1:0','http://10.1.1.1:08123','http://10.1.1.1:65536','http://10.1.1.1:','http://10.1.1.1//',
     'http://admin@10.1.1.1',base + '/path',base + '?a',base + '#',base + '/\n',base + '\\','http://homeassistant.local:8123']) {
