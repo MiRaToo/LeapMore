@@ -173,7 +173,7 @@ html[data-accent]:not([data-accent=blue]) .hero-actions .act:not([data-open]) .c
 .home-cards .grid2 { --tile-gap: 12px; gap: var(--tile-gap); }
 /* Keep map and climate content in their own layer when Android resizes the 3D view. */
 html[data-platform=android] .home-cards .grid2 { transform: translateZ(0); }
-.home-cards .grid2 > .card { min-width: 0; aspect-ratio: 1; border-radius: 23px; box-shadow: var(--shadow-card); }
+.home-cards .grid2 > .card { min-width: 0; aspect-ratio: 1; border-radius: 23px; box-shadow: none; }
 .home-cards .grid2 > :is(.climate,.map-card) { padding: 0; isolation: isolate; }
 .home-cards .grid2 { position: relative; --fan-top: 14px; --fan-right: 14px; }
 .home-cards .climate { background: var(--tile); z-index: 1; }
@@ -250,7 +250,7 @@ html[data-theme=dark] .home-map-link::after { background: linear-gradient(#26333
   min-width: 0; flex: 1 1 0; height: clamp(54px, 7.25vh, 66px);
   display: flex; align-items: center; justify-content: center; gap: 9px;
   position: relative; isolation: isolate; overflow: hidden;
-  background: var(--tile); color: var(--tile-ink); box-shadow: var(--shadow-card);
+  background: var(--tile); color: var(--tile-ink); box-shadow: none;
   border-radius: 16px; padding: 0 6px; border: 0; font: inherit; cursor: pointer;
 }
 .home-entries .entry-title { font-size: 16px; font-weight: 600; letter-spacing: -.22px; }
