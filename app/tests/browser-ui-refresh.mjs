@@ -91,7 +91,7 @@ async function editCharge(title) {
   await until('!!document.querySelector("dialog[open] .charge-fee-form")');
 }
 async function showRecordList(path) {
-  await route(path, '.record-list-heading');
+  await route(path, '.records-actions .record-view-toggle');
   // Demo sessions can start on Sunday even when viewed just after midnight on Monday.
   if (await b.run('!!document.querySelector(".record-period-empty")')) {
     await b.click('.record-range-toggle');

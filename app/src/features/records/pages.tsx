@@ -34,6 +34,7 @@ import { MotionValue, SummaryReadings } from './MotionValue';
 import { MotionRefresh } from './useChartReveal';
 import { RecordSummary, DayTotals, chargeMinutes } from './RecordSummary';
 import { AmapView, useMapStyle } from '../vehicle/AmapView';
+import { isReviewC10, reviewChargingStation } from '../appearance/c10Review';
 import { mapPoint } from '../vehicle/Location';
 import { useAmapAddress, useCachedAddressLookup } from '../vehicle/amapServices';
 import { Timeline, chargeTimeline, tripTimeline } from './Timeline';
@@ -89,7 +90,8 @@ function RecordSelector<T extends string>({ label, options, current, select, act
   }}>
     <button ref={trigger} type="button" className={view ? 'record-view-toggle' : 'record-range-toggle'} aria-label={label + '，' + name}
       onClick={() => setOpen(!open)} aria-expanded={open} aria-controls={open ? id : undefined}>
-      {icon && <Icon name={icon} size={17} />}{name}<Icon name="chevrond" size={14} />
+      {view && icon ? <><Icon name={icon} size={20} /><span className="sr-only">{name}</span></>
+        : <>{name}<Icon name="chevrond" size={14} /></>}
     </button>
     {open && <div className="range-menu" id={id}>
       {options.map(([key, text, symbol]) => <button type="button" key={key} aria-pressed={current === key} aria-label={text} onClick={() => {
@@ -201,10 +203,10 @@ export function RecordsPage({ tab, active, view, changeView, readings }: {
   }
   const [motionRefresh, setMotionRefresh] = useState(0);
   const [refreshing, setRefreshing] = useState(false);
-  const listHeader = useRef<HTMLDivElement>(null);
+  const recordActions = useRef<HTMLDivElement>(null);
   function selectView(view: RecordView) {
     if (view === tripView) return;
-    const toolbar = listHeader.current;
+    const toolbar = recordActions.current;
     const viewport = toolbar?.closest('.app-view');
     const top = toolbar?.getBoundingClientRect().bottom ?? 0;
     const anchor = Array.from(viewport?.querySelectorAll<HTMLElement>('.record-fold-toggle, .trip-row') ?? [])
@@ -289,9 +291,11 @@ export function RecordsPage({ tab, active, view, changeView, readings }: {
   return <><AppBar title={permitted ?
     <SlidingSelector label="记录类型" options={['行程', '充电']} selected={tab} change={selectTab} /> : '记录'}
     className="records-appbar"
-    action={<div className="records-actions" role="group" aria-label="记录视图与设置">
+    action={<div ref={recordActions} className="records-actions" role="group" aria-label="记录视图与设置">
       {permitted && <RecordSelector label={label + '时间范围'} options={periods} current={period}
         select={m.setRecordPeriod} active={active} />}
+      {permitted && !recent && <RecordSelector label={label + '显示'} options={recordViews} current={tripView}
+        active={active} select={selectView} view />}
       <ChildPageLink className="appbar-action icon-action" to="/records-source" aria-label="记录设置" title="记录设置"><Icon name="gear" size={21} /></ChildPageLink>
     </div>} />
     {exporting && m.canSeeTripLocation(exporting) && <ExportTrack key={exporting.id} trip={exporting} close={() => setExportId(undefined)} />}
@@ -314,17 +318,11 @@ export function RecordsPage({ tab, active, view, changeView, readings }: {
       {/* In list mode the summary button is the first tab stop. Focusing both
           it and the entire list would leave a ring around all rows on iOS. */}
       <div className="record-panel" id="record-panel" role="tabpanel" aria-labelledby={'record-tab-' + tab} tabIndex={recent ? 0 : undefined}>
-        {!recent && <>
-          <MotionRefresh.Provider value={motionRefresh}>
-            <SummaryReadings.Provider value={active ? readings : undefined}>
-              <RecordSummary tab={tab} trips={trips} charges={charges} period={period} />
-            </SummaryReadings.Provider>
-          </MotionRefresh.Provider>
-          <div className="record-list-heading" ref={listHeader}>
-            <h2>{label}记录</h2>
-            <RecordSelector label={label + '显示'} options={recordViews} current={tripView} active={active} select={selectView} view />
-          </div>
-        </>}
+        {!recent && <MotionRefresh.Provider value={motionRefresh}>
+          <SummaryReadings.Provider value={active ? readings : undefined}>
+            <RecordSummary tab={tab} trips={trips} charges={charges} period={period} />
+          </SummaryReadings.Provider>
+        </MotionRefresh.Provider>}
         {m.live && tab === 0 && m.cloudRecords.issue && <Hint>{m.cloudRecords.issue}</Hint>}
         {recent ? <>
             <ManualTripCard charging={tab === 1} />
@@ -532,12 +530,16 @@ function DetailHeader({ row, charging = false, loading, active, onExport }: {
       (nextDay ? calendar.format(row.endedAt!) + ' ' : '') + clock(row.endedAt))} /></span>} />;
 }
 
-function RecordDetailLayout({ standalone, map, notice, showChart, children }: {
-  standalone: boolean; map?: ComponentProps<typeof AmapView>; notice?: ReactNode; showChart: boolean;
+function RecordDetailLayout({ standalone, map, notice, showChart, children, charging = false }: {
+  standalone: boolean; map?: ComponentProps<typeof AmapView>; notice?: ReactNode; showChart: boolean; charging?: boolean;
   children: (topHandle: HTMLDivElement | null) => ReactNode;
 }) {
   const mapWindow = useRef<HTMLDivElement>(null);
   const [topHandle, setTopHandle] = useState<HTMLDivElement | null>(null);
+  const handle = <div className="trip-map-handle" ref={setTopHandle} hidden={showChart} />;
+  if (standalone && charging && !map) return <div className="record-detail-content">
+    <div className="trip-map-panel charge-without-map">{handle}{children(topHandle)}</div>
+  </div>;
   if (!standalone || !map) return <div className="record-detail-content">
     {notice}
     {map && <AmapView {...map} height={recordMapHeight} />}
@@ -548,7 +550,7 @@ function RecordDetailLayout({ standalone, map, notice, showChart, children }: {
     <div ref={mapWindow} className="location-window" />
     <div className="location-map"><AmapView {...map} mapWindow={mapWindow} height="100%" /></div>
     <div className="trip-map-panel">
-      <div className="trip-map-handle" ref={setTopHandle} hidden={showChart} />
+      {handle}
       <div className="trip-map-body">{notice}{children(topHandle)}</div>
     </div>
   </div>;
@@ -717,7 +719,9 @@ function ChargeDetailContent({ charge, loading = false, visible = true, standalo
   const average = charge?.powers.length ? charge.powers.reduce((s, p) => s + p.value, 0) / charge.powers.length : null;
   const peak = charge?.powers.length ? charge.powers.reduce((n, p) => Math.max(n, p.value), 0) : null;
   const point = m.canSee('location') && charge?.position;
-  const pin = point && point.coordinate !== 'unknown' ? mapPoint(point) : null;
+  const reviewStation = charge && m.canSee('location') && (!point || point.coordinate === 'unknown') &&
+    m.mode === 'backend' && isReviewC10(__LEAPMORE_C10_REVIEW__, m.backendInfo, m.vehicle);
+  const pin = point && point.coordinate !== 'unknown' ? mapPoint(point) : reviewStation ? reviewChargingStation : null;
   const rate = charge && m.chargeFees.rate.get(charge);
   const editorKey = JSON.stringify([m.chargeFees.scope, charge?.id]);
   const editable = charge && !charge.active;
@@ -743,12 +747,15 @@ function ChargeDetailContent({ charge, loading = false, visible = true, standalo
         ...(charge.active ? [{ icon: 'bolt' as const, label: '充电功率', reading: value(powerSamples?.at(-1)?.value, 1), unit: 'kW' }] : []),
       ]} />
     </>}
-    {charge && m.canSee('location') && <ChargePlace detail point={charge.position} />}
+    {charge && m.canSee('location') && (reviewStation
+      ? <div className="charge-place charge-place-detail"><Icon name="locate" size={16} />{reviewChargingStation.name} · 示意位置</div>
+      : <ChargePlace detail point={charge.position} />)}
   </div>;
-  return <RecordDetailLayout standalone={standalone} showChart={showSamples && face.view === 'chart'}
+  return <RecordDetailLayout standalone={standalone} charging showChart={showSamples && face.view === 'chart'}
     map={pin ? {
-      lat: pin.lat, lon: pin.lon, marker: 'charge', illustrated: m.simulated,
-      name: m.simulated && charge ? demoPlace(charge) : undefined, selectedAt: selectedAt ?? charge?.startedAt,
+      lat: pin.lat, lon: pin.lon, marker: 'charge', illustrated: m.simulated || reviewStation,
+      name: reviewStation ? reviewChargingStation.name : m.simulated && charge ? demoPlace(charge) : undefined,
+      selectedAt: selectedAt ?? charge?.startedAt,
     } : undefined}>
     {topHandle => <RecordFaces face={face} compact={standalone} title="充电数据与费用" chart={charge && showSamples &&
       <Timeline title="充电采样" unit="kW" samples={samples} primarySamples={powerSamples} temperatures={temperatures}

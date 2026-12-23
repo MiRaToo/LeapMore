@@ -1,5 +1,8 @@
 import type { Vehicle } from '../../data/types.ts';
 
+// The local simulation records its demo charge at sample_frame(step=8).
+export const reviewChargingStation = { lat: 39.9134, lon: 116.4006, name: '模拟充电站' };
+
 // Only the standalone server's two synthetic VINs on the explicitly configured loopback origin.
 // Never switch the account to demo mode or expose the prototype to real cars or historical grants.
 export function isReviewC10(origin: string, backend: { kind: string; url: string } | null | undefined,

@@ -28,6 +28,14 @@ const expectRoute = async path => {
   await wait(100);
 };
 const appBack = () => b.click('.appbar [data-page-back]');
+// Calling button.click() alone misses overlays that intercept real touches.
+const checkDetailMapControls = () => until(`(() => {
+  const buttons = document.querySelectorAll('.trip-map-layout .amap-ctl > button');
+  return buttons.length === 2 && [...buttons].every(button => {
+    const { x, y, width, height } = button.getBoundingClientRect();
+    return button.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+  });
+})()`);
 
 try {
   await b.send('Storage.clearDataForOrigin', { origin: new URL(app).origin, storageTypes: 'local_storage,indexeddb' });
@@ -460,7 +468,7 @@ try {
   assert.ok(await b.run(`(() => {
     const charge = document.querySelector('#record-tab-1'), trip = document.querySelector('#record-tab-0');
     return charge.getAttribute('aria-selected') === 'true' && parseFloat(getComputedStyle(charge).fontSize) > parseFloat(getComputedStyle(trip).fontSize) &&
-      location.hash.includes('tab=charges') && !!document.querySelector('.record-list-heading [aria-label="充电显示"]');
+      location.hash.includes('tab=charges') && !!document.querySelector('.records-actions .record-view[aria-label="充电显示"]');
   })()`));
   await b.run("document.querySelector('#record-tab-1').dispatchEvent(new KeyboardEvent('keydown',{key:'Home',bubbles:true}))");
   assert.equal(await b.run("document.activeElement.id"),'record-tab-0');
@@ -469,7 +477,7 @@ try {
   assert.equal(await b.run("document.querySelector('[aria-label=行程时间范围] [aria-pressed=true]').textContent"), '本周');
   await b.click('.record-range-toggle');
   await period('行程','最近一次');
-  assert.ok(await b.run("!!document.querySelector('.record-meta time') && !document.querySelector('.record-list-heading')"));
+  assert.ok(await b.run("!!document.querySelector('.record-meta time') && !document.querySelector('.records-actions .record-view')"));
   assert.equal(await b.run("document.querySelectorAll('.amap-trip .amap-route').length"),1);
   assert.ok(await b.run('!!document.querySelector(".record-stack[data-active=data]") && !document.querySelector(".sample-card")'));
   await b.click('.record-face-switch');
@@ -535,6 +543,7 @@ try {
   await b.run(`localStorage.setItem('leapmore.tripMapControlOpacity', '52');
     localStorage.setItem('leapmore.tripMoreMetricRows', '2');`);
   await route('/trips/demo-trip-1');
+  await checkDetailMapControls();
   assert.equal(await b.run("document.querySelector('.trip-metrics-handle').getAttribute('aria-expanded')"),'false');
   assert.equal(await b.run("getComputedStyle(document.querySelector('.amap-trip .amap-attrib')).opacity"),'0.9');
   assert.equal(await b.run('document.querySelector(".record-stack").dataset.active'), 'data');
@@ -551,6 +560,7 @@ try {
   assert.ok(await b.run(`Number(document.querySelector('.sample-timeline').getAttribute('aria-valuenow')) > 1`), 'The chart still receives its horizontal drag');
   for (const path of ['/records?tab=charges','/charges/demo-charge-0']) {
     await route(path);
+    if (path.startsWith('/charges/')) await checkDetailMapControls();
     assert.ok(await b.run("document.querySelector('.charge-info').firstElementChild.matches('dl') && !document.querySelector('.charge-info .pill')"));
     assert.ok(await b.run(`(() => {
       const map = document.querySelector('.record-detail-content .amap-record');

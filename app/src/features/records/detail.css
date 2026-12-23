@@ -38,6 +38,8 @@
 .trip-map-layout { display: flex; flex-direction: column; height: 100%; }
 .trip-map-layout > * + * { margin: 0; }
 .trip-map-layout .location-window { flex: 1; }
+/* Paint the map above the transparent page boxes so taps reach its controls. */
+.trip-map-layout > .location-map { z-index: 0; }
 .trip-map-layout .location-map .amap-record { border-radius: 0; --map-control-opacity: .9; }
 .trip-map-layout .amap-speed-legend {
   bottom: calc(var(--map-bottom) + 30px); left: var(--map-side);
@@ -50,9 +52,11 @@
 }
 .trip-map-layout .speed-unit { display: block; color: var(--text2); font-size: 9px; }
 .trip-map-panel {
+  position: relative; z-index: 1;
   display: flex; flex-direction: column; max-height: min(66%, max(42%, 100% - 150px));
   overflow: hidden; border-radius: var(--r);
 }
+.trip-map-panel.charge-without-map { max-height: none; }
 .trip-map-handle { position: relative; height: 28px; flex: none; z-index: 1; }
 .trip-map-handle .trip-metrics-handle {
   position: absolute; top: 0; left: 25%; width: 50%; height: var(--tap-size); padding-bottom: 0;

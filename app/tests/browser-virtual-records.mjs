@@ -52,7 +52,7 @@ try {
     await until(`!!(${visible})`);
     const target = await b.run(`(${visible}).hash`);
     await b.click('.record-view-toggle');
-    await b.click('.record-list-heading [aria-label="卡片"]');
+    await b.click('.records-actions .record-view [aria-label="卡片"]');
     await until(`!!document.querySelector('.record-block a.trip-card[href="${target}"]')`);
     await wait(350);
     assert.ok(await b.run(`(() => {
@@ -60,7 +60,7 @@ try {
       return row && row.getBoundingClientRect().bottom > 0 && row.getBoundingClientRect().top < innerHeight;
     })()`));
     await b.click('.record-view-toggle');
-    await b.click('.record-list-heading [aria-label="' + (tab === 'trips' ? '缩略图' : '列表') + '"]');
+    await b.click('.records-actions .record-view [aria-label="' + (tab === 'trips' ? '缩略图' : '列表') + '"]');
     await wait(350);
     const top = await b.run("document.querySelector('.app-view').scrollTop");
     await b.run(`document.querySelector('.record-block a[href="${target}"]').click()`);

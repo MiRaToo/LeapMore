@@ -52,7 +52,7 @@ html[data-theme=dark] .app-screen {
 .with-nav :is(.home-cards .climate, .home-entries .entry, .energy-grid .card, .record-rows[data-view=cards] .record-swipe),
 .control-menu > .control-shortcuts,
 .app-scroll-content:has(> .record-detail .trip-map-layout) > .record-detail-header,
-.trip-map-layout > .trip-map-panel,
+.record-detail-content > .trip-map-panel,
 .location-page :is(.location-bar, .location-card),
 .record-detail .record-face {
   background: var(--tab-glass);
