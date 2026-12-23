@@ -317,7 +317,7 @@ button.vcard { appearance: none; font: inherit; text-align: left; color: inherit
 .mapping-row { display: grid; grid-template-columns: minmax(0, .88fr) minmax(0, 1fr); align-items: center; gap: 8px; padding: 7px 0; border-bottom: 1px solid var(--line); }
 .mapping-row :is(select, input), .setting-select { min-width: 0; width: 100%; border: 1px solid var(--line); border-radius: var(--r-xs); background-color: var(--card-2); color: var(--text); padding: 8px 6px; }
 .filter-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin: 9px 0; }
-.record-summary-note { margin: -6px 0 12px; padding-inline: 4px; }
+.records-page .record-summary-note { margin: 8px 0 12px; padding-inline: 4px; font-size: 12px; line-height: 1.5; white-space: normal; overflow-wrap: anywhere; }
 .records-page { touch-action: pan-y pinch-zoom; min-height: 70dvh; }
 /* Composite records together so Android WebView presents the page in one frame. */
 .records-page[data-platform="android"] { transform: translateZ(0); }
@@ -364,7 +364,7 @@ button.vcard { appearance: none; font: inherit; text-align: left; color: inherit
 .record-fold-toggle[aria-expanded=true] > svg:last-child, .record-fold[open]:not([data-closing='true']) > .record-fold-toggle > svg:last-child { transform: rotate(90deg); }
 @media (prefers-reduced-motion: reduce) { .record-fold > .record-fold-toggle > svg:last-child { transition: none; } }
 .record-fold > .record-fold-toggle:focus-visible, .sample-timeline:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: var(--r-xs); }
-.record-month > .record-fold-toggle { width: 100%; text-align: left; min-height: 46px; background: var(--card); border: 0; border-radius: var(--r-xs); }
+.record-month > .record-fold-toggle { width: 100%; text-align: left; min-height: max(48px, var(--tap-size)); padding-inline: clamp(12px, 3.7vw, 14px); background: var(--card); border: 0; border-radius: var(--r-xs); }
 .record-month > button > svg:first-child { color: var(--icon-outline); }
 .month-title { flex: 1; color: var(--text); font-weight: 600; }
 .record-month-items { padding-top: 6px; margin-inline-start: 10px; padding-inline-start: 8px; border-inline-start: 1px solid var(--line); }

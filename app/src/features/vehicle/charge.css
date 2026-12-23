@@ -60,8 +60,8 @@ html[data-platform=android] .charging-status[data-fill=partial] .uc-liquid::afte
 .uc-status::before { content: ""; border-radius: 50%; flex: 0 0 7px; height: 7px; background: currentColor; opacity: .7; }
 .uc-source { color: var(--uc-pool-text); font-size: 11px; line-height: 17px; }
 .uc-soc { color: var(--uc-pool-ink); white-space: nowrap; line-height: 1; }
-.uc-soc b { font: 520 clamp(48px,14.6vw,58px)/1 "Helvetica Neue",Arial,sans-serif; letter-spacing: -.065em; }
-.uc-soc small { margin-left: 3px; font-size: clamp(20px,5.9vw,25px); font-weight: 500; }
+.uc-soc b { font: 520 clamp(48px,14.6vw,58px)/1 "Helvetica Neue",Arial,sans-serif; letter-spacing: -.025em; font-variant-numeric: tabular-nums; }
+.uc-soc small { margin-left: 4px; font-size: clamp(20px,5.9vw,25px); font-weight: 500; }
 .uc-range {
   display: grid; gap: 3px; padding-bottom: 3px; color: var(--uc-pool-text);
   font-size: 12px; line-height: 18px; white-space: nowrap;
@@ -87,8 +87,8 @@ html[data-platform=android] .charging-status[data-fill=partial] .uc-liquid::afte
 .uc-dial:not([data-turning]) .uc-arc-thumb { transition: transform 150ms var(--ease-out); }
 .uc-dial:not([data-turning]) .uc-arc-fill { transition: stroke-dashoffset 150ms var(--ease-out); }
 .uc-dial-reading { position: absolute; top: 36%; inset-inline: 26%; text-align: center; pointer-events: none; }
-.uc-dial-reading strong { display: block; font-size: 50px; line-height: 1.05; font-weight: 600; letter-spacing: -.055em; color: var(--dial-ink); }
-.uc-dial-reading strong small { margin-left: 1px; font-size: 23px; }
+.uc-dial-reading strong { display: block; font-size: 50px; line-height: 1.05; font-weight: 600; letter-spacing: -.02em; font-variant-numeric: tabular-nums; color: var(--dial-ink); }
+.uc-dial-reading strong small { margin-left: 4px; letter-spacing: normal; font-size: 23px; }
 .uc-dial-reading > small, .uc-dial-min, .uc-dial-max { color: var(--text2); font-size: 12px; }
 .uc-dial-reading > small { display: block; margin-top: 8px; }
 .uc-dial-min,.uc-dial-max { position: absolute; bottom: 12.5%; pointer-events: none; }
