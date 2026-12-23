@@ -26,8 +26,9 @@ import { useAmapKey } from './AmapKey';
 import { isPressureReading, tireSummary } from '../../data/tirePressure';
 import { isReviewC10 } from '../appearance/c10Review';
 import { pressureBar } from './homeSummary';
+import type { WidgetSize } from './widgetLayout';
+import { canPreviewSizes, sizeCaption, useWidgetSizing, WidgetSizingPanel } from './WidgetSizing';
 
-type WidgetSize = 'small' | 'medium' | 'large';
 function widgetVehicleArt(model: ReturnType<typeof useModelContext>) {
   if (!hasLocalCarAssets || model.expired || !model.vehicle) return;
   if (model.simulated) {
@@ -376,7 +377,9 @@ export function WidgetPreview() {
   const [params] = useSearchParams();
   const guide = useMatch('/widgets/guide');
   const { current, range, state, model, commands, controls, rangeLabel, power, details } = useWidgetData();
-  const colors = Object.fromEntries(Object.entries(widgetPalette[model.colorScheme]).map(([role, color]) => ['--widget-' + role, color]));
+  const sizing = useWidgetSizing(size, width, phone === 'android', !!guide);
+  const { lab, setLab, layout, small, large } = sizing;
+  const colors = Object.fromEntries(Object.entries(widgetPalette[lab?.theme ?? model.colorScheme]).map(([role, color]) => ['--widget-' + role, color]));
   const fromMine = params.get('from') === 'mine';
   const scope = widgetDirectScope(model);
   if (guide) return <SettingsPage title="添加到桌面" back="/widgets" className="widget-guide">
@@ -384,36 +387,40 @@ export function WidgetPreview() {
       <li key={title}><span>{index + 1}</span><div><b>{title}</b><p>{text}</p></div></li>)}</ol>
   </SettingsPage>;
   const columns = phone === 'android' ? width : 4;
-  const small = size === 'small';
-  const large = size === 'large';
+  const reev = (lab?.power ?? current.powertrain) === 'reev';
+  const sample = !!lab && lab.power !== current.powertrain;
+  const caption = sample ? reev ? 'CLTC' : '剩余续航' : rangeLabel;
   const showMap = large && model.canSee('location');
   const { vehicleArt, reportTime, tireBars, tireAlert } = details;
   const soc = value(current.soc) + (current.soc === null ? '' : '%');
-  const fuel = value(current.fuel) + (current.fuel === null ? '' : '%');
+  const fuel = sample ? '38%' : value(current.fuel) + (current.fuel === null ? '' : '%');
   const available = !model.expired && model.scenario !== 'offline' && model.scenario !== 'stale';
   return <SettingsPage title={title} back={fromMine ? '/mine' : '/home'} className="widget-page">
     <ControlNotice />
     <figure className="widget-desktop" data-phone={phone} data-columns={size === 'small' ? 2 : columns}>
-      <section className={'widget widget-' + size} style={colors as CSSProperties} aria-label="桌面预览">
+      <div className="widget-space" ref={sizing.container}>
+      <div className="widget-frame" style={sizing.frame} ref={el => { el?.toggleAttribute('inert', !!lab); }}>
+      <section className={'widget widget-' + size} style={{ ...colors, ...sizing.style } as CSSProperties}
+        data-tier={layout.tier} data-art={vehicleArt} data-tight={layout.tight || undefined} aria-label="桌面预览">
         <header className="widget-head">
-          <div className="widget-vehicle"><b>{model.name}</b></div>
+          <div className="widget-vehicle"><b>{sample ? reev ? '增程示例' : '纯电示例' : model.name}</b></div>
           <div className="widget-state" data-stale={!available || undefined}>
-            {commands.sentryActive && <SentryIndicator />}<span className="widget-condition">{state}</span>
-            {!small && reportTime && <time aria-label={'车况上报时间 ' + reportTime}>{reportTime}</time>}
+            {commands.sentryActive && <SentryIndicator />}{(!small || !commands.sentryActive || state !== '已驻车') && <span className="widget-condition">{state}</span>}
+            {!small && !layout.tight && !(layout.tier === 0 && commands.sentryActive) && reportTime && <time aria-label={'车况上报时间 ' + reportTime}>{reportTime}</time>}
           </div>
         </header>
         <div className="widget-main">
           <div className="widget-range">
             <div className="widget-stat">
-              <span className={rangeLabel === '剩余续航' ? 'sr-only' : undefined}>{rangeLabel}</span>
-              <strong className="num">{value(range)}<small> km</small></strong>
+              <span className={caption === '剩余续航' || (small && vehicleArt) ? 'sr-only' : undefined}>{caption}</span>
+              <strong className="num">{sample ? reev ? 782 : 341 : value(range)}<small> km</small></strong>
             </div>
             <div className="widget-telemetry">
               <div className="widget-levels">
                 <span className="widget-energy widget-level battery" aria-label={'电量 ' + soc}>
                   <i><i style={{ width: Math.max(0, Math.min(100, current.soc ?? 0)) + '%' }} /></i><b>{soc}</b>
                 </span>
-                {large && current.powertrain === 'reev' && <span className="widget-level fuel" aria-label={'油量 ' + fuel}>
+                {large && reev && <span className="widget-level fuel" aria-label={'油量 ' + fuel}>
                   <Icon name="fuel" size={16} /><b>{fuel}</b></span>}
               </div>
               <span className="widget-charge-state" data-status={current.charging}>
@@ -440,17 +447,22 @@ export function WidgetPreview() {
           </dd></div>}
         </dl>}
         <div className="widget-actions" role="group" aria-label="快捷控车">{(small ? controls.slice(0, 2) : controls).map(c =>
-          <button key={c.id} className={'widget-action' + (c.active ? ' on' : '')} disabled={!c.enabled} onClick={c.invoke} aria-label={c.title}>
-            <i><Icon name={c.icon} size={small ? 16 : 20} /></i><span>{c.label}</span></button>)}</div>
+          <button key={c.id} className={'widget-action' + (c.active ? ' on' : '')} disabled={!c.enabled} onClick={lab ? undefined : c.invoke} aria-label={c.title}>
+            <i><Icon name={c.icon} size={layout.icon} /></i><span>{c.label}</span></button>)}</div>
       </section>
-      <figcaption>LeapMore</figcaption>
+      </div></div>
+      <figcaption>{lab ? sizeCaption(sizing) : 'LeapMore'}</figcaption>
     </figure>
     <div className="widget-picker" role="group" aria-label="卡片尺寸">
       {([['small','小号','2×2'], ['medium','中号',columns + '×2'], ['large','大号',columns + '×4']] as const).map(([id, label, dimensions]) =>
-        <button type="button" key={id} aria-pressed={size === id} onClick={() => setSize(id)}>{label}<small>{dimensions}</small></button>)}
+        <button type="button" key={id} aria-pressed={size === id} onClick={() => {
+          if (lab && size !== id) setLab({ ...lab, width: id === 'small' ? 158 : 320, height: id === 'large' ? 320 : 150 });
+          setSize(id);
+        }}>{label}<small>{dimensions}</small></button>)}
     </div>
     {phone === 'android' && size !== 'small' && <div className="widget-columns">桌面宽度
       <Seg current={width} options={[[4, '4 列'], [5, '5 列']]} choose={setWidth} label="桌面宽度" /></div>}
+    {canPreviewSizes && <WidgetSizingPanel sizing={sizing} theme={model.colorScheme} reev={current.powertrain === 'reev'} />}
     {platform === 'android' && <button type="button" className="btn accent widget-pin" onClick={pin}>
       添加 {size === 'small' ? '2×2' : columns + (large ? '×4' : '×2')} 到桌面
     </button>}

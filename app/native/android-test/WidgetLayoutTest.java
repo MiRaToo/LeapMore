@@ -91,7 +91,7 @@ public class WidgetLayoutTest {
     @Test
     public void launcherSizesKeepRangeAndControlsVisible() throws Exception {
         for (String theme : new String[] {"light", "dark"}) {
-            for (int[] spec : new int[][] {{2, 156, 156}, {4, 322, 156}, {4, 368, 156}, {6, 230, 230}, {6, 300, 240}, {6, 322, 330}, {6, 368, 330}}) {
+            for (int[] spec : new int[][] {{2, 156, 156}, {4, 192, 105}, {4, 260, 120}, {4, 322, 156}, {4, 360, 160}, {4, 368, 156}, {6, 230, 230}, {6, 300, 240}, {6, 322, 330}, {6, 368, 330}}) {
                 View view = render(spec[0], spec[1], spec[2], theme, true);
                 assertNull(view.findViewById(R.id.widget_car));
                 TextView range = view.findViewById(R.id.widget_range);
@@ -121,8 +121,9 @@ public class WidgetLayoutTest {
     }
 
     @Test
-    public void tallMediumUsesExtraSpaceForMetrics() throws Exception {
-        assertEquals(View.VISIBLE, render(4, 368, 254, "light", true).findViewById(R.id.widget_metrics).getVisibility());
+    public void onlyLargeCardsShowMetrics() throws Exception {
+        assertEquals(View.VISIBLE, render(6, 368, 254, "light", true).findViewById(R.id.widget_metrics).getVisibility());
+        assertEquals(View.GONE, render(4, 368, 254, "light", true).findViewById(R.id.widget_metrics).getVisibility());
         assertEquals(View.GONE, render(4, 368, 156, "light", true).findViewById(R.id.widget_metrics).getVisibility());
     }
 

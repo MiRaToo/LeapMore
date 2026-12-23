@@ -550,7 +550,7 @@ export interface VehicleSummary {
   directTarget?: string; directActions?: Record<string, string>; directFeedback?: string;
 }
 interface CardData extends VehicleSummary {
-  dimension: number; stale: boolean; directLock: string; directClimate: string; directTrunk: string; directFind: string;
+  dimension: number; fontScale: number; stale: boolean; directLock: string; directClimate: string; directTrunk: string; directFind: string;
 }
 interface WidgetAction { action?: string; }
 let pendingWidget: string | undefined;
@@ -565,12 +565,14 @@ export function widgetSummary(prefs: preferences.Preferences): VehicleSummary {
   const key = at > 0 && at === prefs.getSync('direct-result-at', 0) ? 'direct-result' : 'summary';
   return JSON.parse(prefs.getSync(key, '{}') as string) as VehicleSummary;
 }
-export function widgetData(prefs: preferences.Preferences, dimension: number, systemMode?: ConfigurationConstant.ColorMode): formBindingData.FormBindingData {
+export function widgetData(prefs: preferences.Preferences, dimension: number, systemMode?: ConfigurationConstant.ColorMode,
+  fontScale: number = 1): formBindingData.FormBindingData {
   const value = widgetSummary(prefs);
   const updated = prefs.getSync('updated', 0) as number;
   const stale = Date.now() - updated > 900_000;
   const data: CardData = {
     dimension: dimension,
+    fontScale: fontScale > 0 ? fontScale : 1,
     stale: stale,
     sentry: !stale && value.sentry === true,
     vehicleName: value.vehicleName ?? '',
@@ -627,7 +629,8 @@ export class LeapWidget extends CapacitorPlugin {
       await prefs.flush();
       const catalog = prefs.getAllSync();
       for (const key of Object.keys(catalog)) if (key.startsWith('widget-')) {
-        await formProvider.updateForm(key.substring(7), widgetData(prefs, prefs.getSync(key, 2) as number, this.context.config.colorMode)).catch(() => {});
+        await formProvider.updateForm(key.substring(7), widgetData(prefs, prefs.getSync(key, 2) as number,
+          this.context.config.colorMode, this.context.config.fontSizeScale)).catch(() => {});
       }
       call.resolve();
     } catch { reject(call, '桌面卡片更新失败'); }

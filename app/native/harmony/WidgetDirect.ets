@@ -85,7 +85,8 @@ async function updateCards(context: common.FormExtensionContext, formId: string,
   prefs.putSync('direct-result-at', at);
   await prefs.flush();
   await Promise.all(Object.keys(prefs.getAllSync()).filter(key => key.startsWith('widget-')).map(key =>
-    formProvider.updateForm(key.substring(7), widgetData(prefs, prefs.getSync(key, 2) as number, context.config.colorMode)).catch(() => {})));
+    formProvider.updateForm(key.substring(7), widgetData(prefs, prefs.getSync(key, 2) as number,
+      context.config.colorMode, context.config.fontSizeScale)).catch(() => {})));
 }
 
 export async function handleWidgetTap(context: common.FormExtensionContext, formId: string, message: string): Promise<void> {

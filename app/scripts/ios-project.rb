@@ -125,6 +125,7 @@ unless widget
   embedded = phase.add_file_reference(widget.product_reference)
   embedded.settings = { 'ATTRIBUTES' => ['RemoveHeadersOnCopy', 'CodeSignOnCopy'] }
 end
+widget_sources << 'WidgetLayout.swift' # Generated alongside the widget assets.
 widget_sources.each { |name| add_source(widget_group, widget, name) }
 catalog = widget_group.files.find { |file| file.path == 'WidgetAssets.xcassets' } || widget_group.new_file('WidgetAssets.xcassets')
 widget.resources_build_phase.add_file_reference(catalog, true)

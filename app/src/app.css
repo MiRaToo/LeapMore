@@ -604,7 +604,6 @@ html[data-theme='dark'] :is(.record-detail-content .amap-view, .trip-thumbnail) 
   .app-dialog .sheet { padding-inline: 14px; }
   .field { padding-inline: 10px; }
   .tariff-sheet .confirm-btns { margin-top: 12px; }
-  .widget-page .widget { max-width: 100%; }
 }
 @media (prefers-reduced-motion: reduce) {
   .screen .tab-indicator, .app-dialog .sheet, .app-dialog.scrim, .cmd-spin, .c3d-loader::before { transition: none; animation: none; }

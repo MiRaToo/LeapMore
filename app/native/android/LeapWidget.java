@@ -12,6 +12,7 @@ import android.content.res.Configuration;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Paint;
+import android.graphics.drawable.Drawable;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -52,7 +53,7 @@ public abstract class LeapWidget extends AppWidgetProvider {
     static void publishPickerPreviews(Context context) {
         if (Build.VERSION.SDK_INT < 35) return;
         SharedPreferences storage = LeapWidgetPlugin.storage(context);
-        int previewVersion = 10;
+        int previewVersion = 11;
         if (storage.getInt("previewVersion", 0) == previewVersion) return;
         AppWidgetManager manager = AppWidgetManager.getInstance(context);
         int category = AppWidgetProviderInfo.WIDGET_CATEGORY_HOME_SCREEN;
@@ -170,113 +171,100 @@ public abstract class LeapWidget extends AppWidgetProvider {
             // Launcher sizes are already dp. Scale only the text allowance, never the entire card.
             if (width <= 0) width = size == 2 ? 152 : 320;
             if (height <= 0) height = size == 6 ? 320 : 152;
-            boolean small = size == 2 || width < 192;
             float fontScale = Math.max(1f, context.getResources().getConfiguration().fontScale);
-            float heightBudget = height - 38 * (fontScale - 1);
-            float widthBudget = width - 40 * (fontScale - 1);
-            boolean compact = heightBudget < 128;
-            boolean stacked = small && widthBudget < 142;
-            boolean expanded = size == 6 && !small && height >= 206;
-            boolean showMap = expanded && snapshot.optBoolean("canLocate");
+            WidgetLayout layout = new WidgetLayout(size, width, height, fontScale);
+            // A narrow cell changes the tier, never the commands offered by this provider.
+            boolean small = size == 2;
+            boolean large = size == 6;
+            boolean showMap = large && height >= 206 && snapshot.optBoolean("canLocate");
             String model = snapshot.optString("vehicleArt");
             int art = "c10".equals(model) ? R.drawable.leap_widget_vehicle_c10 :
                 "b10".equals(model) ? R.drawable.leap_widget_vehicle_b10 : 0;
-            boolean showArt = art != 0 && !compact && widthBudget >= (small ? 105 : 192);
-            boolean smallArt = showArt && small;
-            // Reserve the side of the reading for the car. Keep the original map slot without art.
-            boolean mapBelow = showMap && (showArt || (heightBudget >= 358 && height > width));
-            boolean detailsBelow = !small && (showArt || (expanded && !mapBelow));
-            boolean showMetrics = expanded && heightBudget >= 230;
-            boolean compactMetrics = expanded && (heightBudget < 270 || widthBudget < 256);
-            boolean tallReading = expanded && heightBudget >= 284 && widthBudget >= 268;
+            boolean mapBelow = showMap && (art != 0 || (height >= 358 && height > width));
+            boolean showMetrics = large && height >= 230;
+            boolean compactMetrics = large && layout.tier == 0;
             boolean canControl = !stale && snapshot.optBoolean("canControl");
             boolean unlocked = "上锁".equals(snapshot.optString("lockAction"));
             boolean trunkOpen = snapshot.optBoolean("trunkOpen");
             boolean sentry = !stale && snapshot.optBoolean("sentry");
             int sentryInk = context.getColor(dark ? R.color.widget_sentry_dark : R.color.widget_sentry_light);
-            String fuel = snapshot.optString("fuel");
-            String soc = snapshot.optString("soc", "—");
-            float readingWidth = smallArt ? width - (stacked ? 46 : 76) :
-                small ? width - (stacked ? 16 : 76) : showMap || showArt ? (width - 36) / 2 : width - 110;
-            float heightLimit = expanded ? (heightBudget - (showMetrics ? 150 : 104)) * .36f :
-                (heightBudget - (compact ? 76 : 100)) * .66f;
-            if (mapBelow && showArt) heightLimit = (heightBudget - (showMetrics ? 212 : 166)) * .32f;
-            else if (detailsBelow && !expanded) heightLimit = (heightBudget - 108) * .60f;
-            int rangeSize = Math.round(Math.max(17, Math.min(small ? 30 : 42, Math.min(heightLimit, readingWidth * .31f))));
-
-            RemoteViews view = layout(R.layout.leap_widget);
-            background(view, R.id.widget_root, dark ? R.drawable.leap_widget_bg_dark : R.drawable.leap_widget_bg);
             String feedback = stale ? "" : snapshot.optString("directFeedback");
             String status = stale ? "缓存车况" : feedback.isEmpty() ? snapshot.optString("state") : feedback;
             String reportTime = snapshot.isNull("reportTime") ? "" : snapshot.optString("reportTime").trim();
-            boolean notice = stale || sentry || !feedback.isEmpty() || (!status.isEmpty() && !"已驻车".equals(status));
-            boolean showHeader = notice || (!smallArt && !compact);
+            float bodyWidth = width - 2 * layout.side;
+            boolean showStatus = !status.isEmpty() && (!sentry || !"已驻车".equals(status) || bodyWidth >= 206);
+            boolean showTime = !small && !layout.tight && !(layout.tier == 0 && sentry)
+                && !reportTime.isEmpty() && feedback.isEmpty() && bodyWidth >= (sentry ? 248 : 188);
+            int nameSize = layout.label + (small || layout.tight ? 1 : 3);
+            int statusSize = small ? layout.label - 1 : layout.label;
+            int vertical = layout.tight ? 2 : small ? 3 : 4 + 2 * layout.tier;
+
+            RemoteViews view = layout(R.layout.leap_widget);
+            background(view, R.id.widget_root, dark ? R.drawable.leap_widget_bg_dark : R.drawable.leap_widget_bg);
+            view.setViewPadding(R.id.widget_overview, dp(layout.side), dp(vertical), dp(layout.side), dp(vertical));
             text(view, R.id.widget_name, vehicle, ink);
             text(view, R.id.widget_report_time, reportTime, muted);
             view.setContentDescription(R.id.widget_report_time, "车况上报时间 " + reportTime);
-            visible(view, R.id.widget_report_time, !small && widthBudget >= 250 && !reportTime.isEmpty() && feedback.isEmpty());
-            view.setTextViewTextSize(R.id.widget_name, TypedValue.COMPLEX_UNIT_SP, small ? 11 : showMetrics ? 15 : 13);
-            view.setTextViewTextSize(R.id.widget_sentry, TypedValue.COMPLEX_UNIT_SP, small ? 9 : 11);
-            view.setTextViewTextSize(R.id.widget_status, TypedValue.COMPLEX_UNIT_SP, small ? 9 : 11);
-            int horizontalPadding = small ? widthBudget > 148 ? 10 : 6 : widthBudget > 260 ? 14 : 9;
-            int verticalPadding = compact ? 3 : compactMetrics ? 4 : heightBudget < 154 ? 5 : tallReading ? 13 : 9;
-            view.setViewPadding(R.id.widget_overview, dp(horizontalPadding), dp(verticalPadding),
-                dp(horizontalPadding), dp(verticalPadding));
-            visible(view, R.id.widget_header, showHeader);
-            view.setViewPadding(R.id.widget_header, 0, 0, 0, showMap && !compactMetrics ? dp(4) : 0);
-            // Avoid shrinking any of the four controls below the launcher minimum.
-            int inset = Math.max(0, Math.min(horizontalPadding, (int) ((width - (small ? 96 : 192)) / 2)));
-            view.setViewPadding(R.id.widget_actions, dp(inset), dp(2), dp(inset), dp(2));
+            visible(view, R.id.widget_report_time, showTime);
+            view.setTextViewTextSize(R.id.widget_name, TypedValue.COMPLEX_UNIT_DIP, nameSize);
+            view.setTextViewTextSize(R.id.widget_sentry, TypedValue.COMPLEX_UNIT_DIP, statusSize);
+            view.setTextViewTextSize(R.id.widget_status, TypedValue.COMPLEX_UNIT_DIP, statusSize);
+            view.setTextViewTextSize(R.id.widget_report_time, TypedValue.COMPLEX_UNIT_DIP, layout.label);
             text(view, R.id.widget_status, status, muted);
-            boolean showStatus = !small || !sentry || !feedback.isEmpty();
             visible(view, R.id.widget_status, showStatus);
             visible(view, R.id.widget_status_dot, showStatus);
             view.setTextColor(R.id.widget_status_dot, "已驻车".equals(status) || "行驶中".equals(status) ? power : muted);
             visible(view, R.id.widget_sentry, sentry);
             view.setTextColor(R.id.widget_sentry, sentryInk);
+
+            // Keep the illustration beside the reading even on short launchers. Use one row for
+            // battery and charging when a third line would shrink the range on a shallow grid.
+            float leftWidth = art != 0 || (showMap && !mapBelow) ? bodyWidth / 2 : bodyWidth;
+            float readingHeight = height - layout.actionHeight - 2 * vertical - nameSize * 1.25f;
+            if (showMetrics) readingHeight -= 46;
+            if (mapBelow) readingHeight = (readingHeight - 4) / 2;
+            String fuel = snapshot.optString("fuel");
+            String soc = snapshot.optString("soc", "—");
             String range = snapshot.optString("range", "— km");
             String rangeLabel = snapshot.optString("rangeLabel", "剩余续航");
+            boolean showFuel = large && leftWidth >= 102 && !fuel.isEmpty();
+            boolean inline = !showFuel && leftWidth >= 76 && readingHeight < layout.range * 1.2f + 36;
+            boolean shortStack = !inline && readingHeight < 48;
+            boolean showRangeLabel = !small && readingHeight >= layout.range * 1.2f + 53;
+            float lines = (showRangeLabel ? 15 : 0) + (inline ? 16 : shortStack ? 23 : 30);
+            float numberWidth = range.length() > 6 ? 3.05f : 2.5f;
+            int rangeSize = Math.round(Math.max(13, Math.min(layout.range, Math.min(leftWidth / numberWidth, (readingHeight - lines) / 1.16f))));
             text(view, R.id.widget_range, withSmallUnit(range, " km"), ink);
             view.setTextViewTextSize(R.id.widget_range, TypedValue.COMPLEX_UNIT_DIP, rangeSize);
-            text(view, R.id.widget_range_label, compact && !showHeader ? vehicle : rangeLabel, muted);
-            visible(view, R.id.widget_range_label, !smallArt && !(compact && showHeader) &&
-                (!showArt || heightBudget >= (mapBelow ? 350 : 186)));
-            view.setTextViewTextSize(R.id.widget_range_label, TypedValue.COMPLEX_UNIT_SP, stacked ? 10 : 11);
-            view.setContentDescription(R.id.widget_range, (showHeader ? "" : vehicle + "，" + status + "，") + rangeLabel + " " + range);
-            visible(view, R.id.widget_vehicle, showArt && !small);
-            visible(view, R.id.widget_small_vehicle, smallArt);
-            if (showArt) view.setImageViewResource(small ? R.id.widget_small_vehicle : R.id.widget_vehicle, art);
-            boolean compactSoc = stacked && !smallArt;
-            text(view, R.id.widget_compact_soc, soc, ink);
-            view.setContentDescription(R.id.widget_compact_soc, "电量 " + soc);
-            visible(view, R.id.widget_compact_soc, compactSoc);
-            // Move the same battery and charging details when the launcher changes the size.
-            visible(view, R.id.widget_beside_range, !detailsBelow && !compactSoc);
-            visible(view, R.id.widget_below_range, detailsBelow);
-            view.removeAllViews(R.id.widget_beside_range);
-            view.removeAllViews(R.id.widget_below_range);
-            if (!compactSoc) {
-                RemoteViews telemetry = layout(R.layout.leap_widget_telemetry);
-                telemetry.setInt(R.id.widget_telemetry, "setGravity", detailsBelow ? android.view.Gravity.START : android.view.Gravity.END);
-                text(telemetry, R.id.widget_soc, soc, ink);
-                telemetry.setContentDescription(R.id.widget_soc, "电量 " + soc);
-                telemetry.setTextViewTextSize(R.id.widget_soc, TypedValue.COMPLEX_UNIT_SP, small || compactMetrics || heightBudget < 144 ? 11 : 13);
-                visible(telemetry, R.id.widget_battery, !small || widthBudget >= 151);
-                telemetry.setImageViewBitmap(R.id.widget_battery, battery(soc));
-                boolean showFuel = expanded && (!showMap || widthBudget >= 270) && !fuel.isEmpty();
-                visible(telemetry, R.id.widget_fuel_icon, showFuel);
-                visible(telemetry, R.id.widget_fuel, showFuel);
-                if (showFuel) {
-                    icon(telemetry, R.id.widget_fuel_icon, R.drawable.leap_widget_icon_fuel,
-                        context.getColor(dark ? R.color.widget_fuel_dark : R.color.widget_fuel_light));
-                    text(telemetry, R.id.widget_fuel, fuel, ink);
-                    telemetry.setContentDescription(R.id.widget_fuel, "油量 " + fuel);
-                }
-                if (!smallArt || !"unplugged".equals(snapshot.optString("chargeStatus"))) {
-                    telemetry.addView(R.id.widget_charge_side, chargeRow(small, width));
-                } else visible(telemetry, R.id.widget_charge_side, false);
-                view.addView(detailsBelow ? R.id.widget_below_range : R.id.widget_beside_range, telemetry);
+            text(view, R.id.widget_range_label, rangeLabel, muted);
+            visible(view, R.id.widget_range_label, showRangeLabel);
+            view.setTextViewTextSize(R.id.widget_range_label, TypedValue.COMPLEX_UNIT_DIP, layout.label);
+            view.setContentDescription(R.id.widget_range, rangeLabel + " " + range);
+            visible(view, R.id.widget_vehicle, art != 0);
+            if (art != 0) view.setImageViewResource(R.id.widget_vehicle, art);
+
+            RemoteViews telemetry = layout(R.layout.leap_widget_telemetry);
+            text(telemetry, R.id.widget_soc, soc, ink);
+            telemetry.setContentDescription(R.id.widget_soc, "电量 " + soc);
+            telemetry.setTextViewTextSize(R.id.widget_soc, TypedValue.COMPLEX_UNIT_DIP, shortStack ? 9 : layout.label + (inline || small ? 0 : 1));
+            boolean showBattery = leftWidth >= (inline ? 100 : 55);
+            visible(telemetry, R.id.widget_battery, showBattery);
+            if (showBattery) telemetry.setImageViewBitmap(R.id.widget_battery, battery(soc));
+            visible(telemetry, R.id.widget_fuel_icon, showFuel);
+            visible(telemetry, R.id.widget_fuel, showFuel);
+            if (showFuel) {
+                icon(telemetry, R.id.widget_fuel_icon, R.drawable.leap_widget_icon_fuel,
+                    context.getColor(dark ? R.color.widget_fuel_dark : R.color.widget_fuel_light));
+                text(telemetry, R.id.widget_fuel, fuel, ink);
+                telemetry.setTextViewTextSize(R.id.widget_fuel, TypedValue.COMPLEX_UNIT_DIP, layout.label);
+                telemetry.setContentDescription(R.id.widget_fuel, "油量 " + fuel);
             }
+            visible(telemetry, R.id.widget_charge_inline, inline);
+            visible(telemetry, R.id.widget_charge_side, !inline);
+            telemetry.addView(inline ? R.id.widget_charge_inline : R.id.widget_charge_side,
+                chargeRow(small || shortStack || (inline && leftWidth < 120), shortStack ? 9 : layout.label));
+            view.removeAllViews(R.id.widget_below_range);
+            view.addView(R.id.widget_below_range, telemetry);
             visible(view, R.id.widget_map, showMap && !mapBelow);
             visible(view, R.id.widget_map_below, mapBelow);
             view.removeAllViews(R.id.widget_map);
@@ -311,29 +299,33 @@ public abstract class LeapWidget extends AppWidgetProvider {
             }
 
             if (!preview) view.setOnClickPendingIntent(R.id.widget_root, openApp(context));
+            int count = small ? 2 : 4;
+            int inset = Math.max(0, Math.min(layout.side, (int) ((width - count * 48) / 2)));
+            view.setViewPadding(R.id.widget_actions, dp(inset), 0, dp(inset), 0);
+            int buttonWidth = (int) ((width - 2 * inset) / count);
             view.removeAllViews(R.id.widget_actions);
-            view.addView(R.id.widget_actions, action(small, unlocked ? "上锁" : "解锁", "lock",
+            view.addView(R.id.widget_actions, action(layout, small, buttonWidth, unlocked ? "上锁" : "解锁", "lock",
                 unlocked ? R.drawable.leap_widget_icon_lock : R.drawable.leap_widget_icon_unlock, !stale && snapshot.optBoolean("canLock"), unlocked));
-            view.addView(R.id.widget_actions, action(small, "空调", "climate", R.drawable.leap_widget_icon_fan, canControl, snapshot.optBoolean("climateOn")));
+            view.addView(R.id.widget_actions, action(layout, small, buttonWidth, "空调", "climate", R.drawable.leap_widget_icon_fan, canControl, snapshot.optBoolean("climateOn")));
             if (!small) {
-                view.addView(R.id.widget_actions, action(small, "后备箱", "trunk",
+                view.addView(R.id.widget_actions, action(layout, false, buttonWidth, "后备箱", "trunk",
                     trunkOpen ? R.drawable.leap_widget_icon_tailgate_open : R.drawable.leap_widget_icon_tailgate,
                     !stale && snapshot.optBoolean("canTrunk", canControl), trunkOpen));
-                view.addView(R.id.widget_actions, action(small, "寻车", "find", R.drawable.leap_widget_icon_find,
+                view.addView(R.id.widget_actions, action(layout, false, buttonWidth, "寻车", "find", R.drawable.leap_widget_icon_find,
                     !stale && snapshot.optBoolean("canFind", canControl), false));
             }
             return view;
         }
 
-        private RemoteViews chargeRow(boolean small, float width) {
+        private RemoteViews chargeRow(boolean textOnly, int labelSize) {
             RemoteViews view = layout(R.layout.leap_widget_charge);
             String status = snapshot.optString("chargeStatus");
             boolean charging = "charging".equals(status);
             boolean highlighted = charging || "done".equals(status);
             int foreground = highlighted ? accent : muted;
             icon(view, R.id.widget_icon, charging ? R.drawable.leap_widget_icon_bolt : R.drawable.leap_widget_icon_plug, foreground);
-            visible(view, R.id.widget_icon, !small);
-            if (width > 0) view.setInt(R.id.widget_label, "setMaxWidth", dp(Math.round(width / 3)));
+            visible(view, R.id.widget_icon, !textOnly);
+            view.setTextViewTextSize(R.id.widget_label, TypedValue.COMPLEX_UNIT_DIP, labelSize);
             String kw = snapshot.optString("power");
             String label = !charging || kw.isEmpty() ? snapshot.optString("charging", "状态未知") : kw;
             text(view, R.id.widget_label, label, foreground);
@@ -381,14 +373,38 @@ public abstract class LeapWidget extends AppWidgetProvider {
             return view;
         }
 
-        private RemoteViews action(boolean small, String label, String key, int image, boolean enabled, boolean selected) {
+        private RemoteViews action(WidgetLayout layout, boolean small, int width, String label,
+                                   String key, int image, boolean enabled, boolean selected) {
             RemoteViews view = layout(small ? R.layout.leap_widget_action_small : R.layout.leap_widget_action);
             background(view, R.id.widget_icon, selected ?
                 (dark ? R.drawable.leap_widget_circle_active_dark : R.drawable.leap_widget_circle_active) :
                 (dark ? R.drawable.leap_widget_circle_dark : R.drawable.leap_widget_circle));
             int color = selected ? accent : ink;
             text(view, R.id.widget_label, label, color);
-            icon(view, R.id.widget_icon, image, color);
+            int labelSize = small ? Math.max(8, Math.min(layout.label, (width - layout.badge - 2) / 2)) : layout.label;
+            view.setTextViewTextSize(R.id.widget_label, TypedValue.COMPLEX_UNIT_DIP, labelSize);
+            view.setContentDescription(R.id.widget_action, "find".equals(key) ? "鸣笛寻车" : label);
+            int space = dp(layout.badge) - dp(layout.icon);
+            view.setViewPadding(R.id.widget_icon, space / 2, space / 2, space - space / 2, space - space / 2);
+            if (Build.VERSION.SDK_INT >= 31) {
+                view.setViewLayoutHeight(R.id.widget_action, layout.actionHeight, TypedValue.COMPLEX_UNIT_DIP);
+                view.setViewLayoutWidth(R.id.widget_icon, layout.badge, TypedValue.COMPLEX_UNIT_DIP);
+                view.setViewLayoutHeight(R.id.widget_icon, layout.badge, TypedValue.COMPLEX_UNIT_DIP);
+                icon(view, R.id.widget_icon, image, color);
+            } else {
+                // Older hosts can only measure wrap_content. Give the glyph its tier's intrinsic
+                // size and keep the full padded row clickable, with a 48dp minimum in XML.
+                int pixels = dp(layout.icon);
+                Bitmap glyph = Bitmap.createBitmap(context.getResources().getDisplayMetrics(), pixels, pixels, Bitmap.Config.ARGB_8888);
+                Drawable drawable = context.getDrawable(image).mutate();
+                drawable.setBounds(0, 0, pixels, pixels);
+                drawable.setTint(color);
+                drawable.draw(new Canvas(glyph));
+                view.setImageViewBitmap(R.id.widget_icon, glyph);
+                int content = layout.badge + (small ? 0 : 2 + Math.round(labelSize * 1.2f));
+                int extra = dp(Math.max(0, layout.actionHeight - content));
+                view.setViewPadding(R.id.widget_action, 0, extra / 2, 0, extra - extra / 2);
+            }
             view.setFloat(R.id.widget_action, "setAlpha", enabled ? 1f : .52f);
             String vehicle = snapshot.optString("vehicle");
             if (enabled && !preview && !vehicle.isEmpty()) {

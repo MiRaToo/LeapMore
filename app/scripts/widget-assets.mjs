@@ -1,11 +1,13 @@
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { writeWidgetLayout } from './widget-layout.mjs';
 import { widgetVectorSvg } from './widget-vector.mjs';
 
 // Export the preview's theme and the Android line artwork as native resources.
 const vectors = 'native/android/res/drawable';
 const platform = process.argv[2];
 if (!['android', 'ios', 'harmony'].includes(platform)) throw Error('未知桌面卡片平台');
+writeWidgetLayout(platform);
 const ios = platform === 'ios';
 const destination = ios ? 'ios/App/LeapWidget/WidgetAssets.xcassets' : 'openharmony/entry/src/main/resources/base/media';
 const info = { author: 'xcode', version: 1 };

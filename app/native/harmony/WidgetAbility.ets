@@ -12,11 +12,12 @@ export default class WidgetAbility extends FormExtensionAbility {
       prefs.putSync('widget-' + id, dimension);
       prefs.flush().catch(() => {});
     }
-    return widgetData(prefs, dimension, this.context.config.colorMode);
+    return widgetData(prefs, dimension, this.context.config.colorMode, this.context.config.fontSizeScale);
   }
   onUpdateForm(formId: string): void {
     const prefs = widgetPrefs(this.context);
-    formProvider.updateForm(formId, widgetData(prefs, prefs.getSync('widget-' + formId, 2) as number, this.context.config.colorMode)).catch(() => {});
+    formProvider.updateForm(formId, widgetData(prefs, prefs.getSync('widget-' + formId, 2) as number,
+      this.context.config.colorMode, this.context.config.fontSizeScale)).catch(() => {});
   }
   async onFormEvent(formId: string, message: string): Promise<void> {
     await handleWidgetTap(this.context, formId, message);

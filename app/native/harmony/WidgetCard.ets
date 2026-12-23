@@ -1,9 +1,12 @@
+import { WidgetLayout } from './WidgetLayout';
+
 const binding = new LocalStorage();
 
 @Entry(binding)
 @Component
 struct WidgetCard {
-  @LocalStorageProp('dimension') dimension: number = 2;
+  @LocalStorageProp('dimension') @Watch('refreshLayout') dimension: number = 2;
+  @LocalStorageProp('fontScale') @Watch('refreshLayout') fontScale: number = 1;
   @LocalStorageProp('vehicleName') vehicleName: string = '';
   @LocalStorageProp('vehicleArt') vehicleArt: string = '';
   @LocalStorageProp('reportTime') reportTime: string = '';
@@ -37,10 +40,39 @@ struct WidgetCard {
   @LocalStorageProp('directTrunk') directTrunk: string = '';
   @LocalStorageProp('directFind') directFind: string = '';
 
+  private measuredWidth: number = 0;
+  private measuredHeight: number = 0;
+  @State private metrics: WidgetLayout = this.selectLayout();
+
+  // The first frame uses typical card dimensions. The root's onSizeChange
+  // supplies the actual form size in vp, independent of launcher position.
+  private selectLayout(): WidgetLayout {
+    const width = this.measuredWidth || (this.small ? 156 : 328);
+    const height = this.measuredHeight || (this.large ? 328 : 156);
+    return new WidgetLayout(this.dimension, width, height, this.fontScale);
+  }
+
+  private refreshLayout(): void {
+    this.metrics = this.selectLayout();
+  }
+
+  private resize(size: SizeOptions): void {
+    const width = Number(size.width), height = Number(size.height);
+    if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) return;
+    if (width === this.measuredWidth && height === this.measuredHeight) return;
+    this.measuredWidth = width;
+    this.measuredHeight = height;
+    const next = this.selectLayout();
+    // Within one family only crossing a breakpoint changes the rule table.
+    if (next.tier !== this.metrics.tier || next.tight !== this.metrics.tight) this.metrics = next;
+  }
+
   private get small(): boolean { return this.dimension === 2; }
   private get large(): boolean { return this.dimension === 4; }
   private get hasArt(): boolean { return this.vehicleArt === 'c10' || this.vehicleArt === 'b10'; }
-  private get actionSize(): number { return this.small ? 28 : this.large ? 36 : 32; }
+  private get compact(): boolean { return this.metrics.tier === 0; }
+  private get actionGap(): number { return this.small ? 3 : this.metrics.tight ? 1 : 2; }
+  private get titleSize(): number { return this.small ? 11 : this.compact ? 12 : this.large ? 15 : 13; }
   private get dark(): boolean { return this.colorScheme === 'dark'; }
   private get surface(): Resource { return this.dark ? $r('app.color.widget_surface_dark') : $r('app.color.widget_surface_light'); }
   private get tile(): Resource { return this.dark ? $r('app.color.widget_tile_dark') : $r('app.color.widget_tile_light'); }
@@ -48,6 +80,7 @@ struct WidgetCard {
   private get muted(): Resource { return this.dark ? $r('app.color.widget_muted_dark') : $r('app.color.widget_muted_light'); }
   private get accent(): Resource { return this.dark ? $r('app.color.widget_accent_dark') : $r('app.color.widget_accent_light'); }
   private get selected(): Resource { return this.dark ? $r('app.color.widget_selected_dark') : $r('app.color.widget_selected_light'); }
+  private get divider(): Resource { return this.dark ? $r('app.color.widget_divider_dark') : $r('app.color.widget_divider_light'); }
   private get sentryInk(): Resource { return this.dark ? $r('app.color.widget_sentry_dark') : $r('app.color.widget_sentry_light'); }
   private get chargeActive(): boolean { return this.chargeStatus === 'charging' || this.chargeStatus === 'done'; }
   private get chargeInk(): Resource { return this.chargeActive ? this.accent : this.chargeStatus === 'plugged' ? this.ink : this.muted; }
@@ -61,13 +94,18 @@ struct WidgetCard {
   }
 
   @Builder action(label: string, key: string, direct: string, image: Resource, enabled: boolean, active: boolean) {
-    Column({ space: 2 }) {
+    Flex({ direction: this.small ? FlexDirection.Row : FlexDirection.Column,
+      justifyContent: FlexAlign.Center, alignItems: ItemAlign.Center }) {
       Row() {
-        this.icon(image, active ? this.accent : this.ink, this.small ? 16 : 18)
-      }.width(this.actionSize).height(this.actionSize).borderRadius(this.actionSize / 2)
+        this.icon(image, active ? this.accent : this.ink, this.metrics.icon)
+      }.width(this.metrics.badge).height(this.metrics.badge).borderRadius(this.metrics.badge / 2).flexShrink(0)
+        .margin({ right: this.small ? this.actionGap : 0, bottom: this.small ? 0 : this.actionGap })
         .backgroundColor(active ? this.selected : this.tile).justifyContent(FlexAlign.Center)
-      Text(label).fontSize(this.small ? 10 : 11).fontColor(active ? this.accent : this.ink).maxLines(1)
-    }.layoutWeight(1).height(this.actionSize + 16).justifyContent(FlexAlign.Center).opacity(enabled ? 1 : 0.52)
+      Text(label).fontSize(this.metrics.label).minFontSize(8).maxFontSize(this.metrics.label)
+        .constraintSize({ maxHeight: this.small ? this.metrics.badge : this.metrics.actionHeight - this.metrics.badge - this.actionGap })
+        .fontWeight(FontWeight.Medium).fontColor(active ? this.accent : this.ink).maxLines(1)
+    }.layoutWeight(1).height(this.metrics.actionHeight).opacity(enabled ? 1 : 0.52)
+      .accessibilityGroup(true).accessibilityText(label)
       .onClick(() => {
         if (!enabled) return;
         if (direct && this.directTarget) postCardAction(this, { action: 'message',
@@ -80,104 +118,93 @@ struct WidgetCard {
     Text() {
       Span(this.rangeValue.endsWith(' km') ? this.rangeValue.substring(0, this.rangeValue.length - 3).trim() : this.rangeValue)
       if (this.rangeValue.endsWith(' km')) { Span(' km').fontSize(this.small ? 10 : 12) }
-    }.fontColor(this.ink).fontWeight(FontWeight.Bold).fontSize(this.small ? 23 : this.large ? 34 : 28)
-      .minFontSize(15).maxFontSize(this.small ? 23 : this.large ? 34 : 28).maxLines(1)
+    }.fontColor(this.ink).fontWeight(FontWeight.Bold).fontSize(this.metrics.range)
+      .minFontSize(13).maxFontSize(this.metrics.range).maxLines(1).flexShrink(1)
       .accessibilityText(this.rangeLabel + ' ' + this.rangeValue)
   }
 
   @Builder battery() {
     Row({ space: 3 }) {
-      this.icon($r('app.media.widget_icon_battery'), this.accent, 15)
-      Text(this.soc).fontSize(13).fontWeight(FontWeight.Medium).fontColor(this.ink).maxLines(1)
+      this.icon($r('app.media.widget_icon_battery'), this.accent, this.small ? 13 : 16)
+      Text(this.soc).fontSize(this.small ? 11 : 13).minFontSize(9).maxFontSize(this.small ? 11 : 13)
+        .fontWeight(FontWeight.Medium).fontColor(this.ink).maxLines(1)
     }.accessibilityText('电量 ' + this.soc)
   }
 
   @Builder vehicleImage() {
     Image(this.vehicleArt === 'c10' ? $r('app.media.widget_vehicle_c10') : $r('app.media.widget_vehicle_b10'))
-      .width('100%').height('100%').objectFit(ImageFit.Contain).accessibilityText(this.vehicleName)
+      .width(this.small ? '42%' : '46%').height('100%').objectFit(ImageFit.Contain).accessibilityLevel('no')
   }
 
   @Builder charge() {
-    Row({ space: 4 }) {
-      Row({ space: 3 }) {
-        if (!this.small) {
-          this.icon(this.chargeStatus === 'charging' ? $r('app.media.widget_icon_bolt') : $r('app.media.widget_icon_plug'), this.chargeInk, 12)
-        }
-        Text(this.charging).fontSize(10).fontColor(this.chargeInk).maxLines(1)
-      }.backgroundColor(this.chargeActive ? this.selected : this.tile).borderRadius(6)
-        .padding({ left: 4, right: 4, top: this.small ? 1 : 3, bottom: this.small ? 1 : 3 })
-      if (!this.small && this.power) { Text(this.power).fontSize(10).minFontSize(8).maxFontSize(10).fontColor(this.ink).maxLines(1) }
-    }
+    Row({ space: 3 }) {
+      if (!this.small) {
+        this.icon(this.chargeStatus === 'charging' ? $r('app.media.widget_icon_bolt') : $r('app.media.widget_icon_plug'), this.chargeInk, 13)
+      }
+      if (this.small || this.large || !this.power) {
+        Text(this.charging).fontSize(this.small ? 10 : 11).minFontSize(8).maxFontSize(this.small ? 10 : 11)
+          .fontColor(this.chargeInk).maxLines(1)
+      }
+      if (!this.small && this.power) {
+        Text(this.power).fontSize(11).minFontSize(8).maxFontSize(11).fontColor(this.chargeInk).maxLines(1)
+      }
+    }.accessibilityGroup(true).accessibilityText(this.charging + ' ' + this.power)
   }
 
   @Builder sentryBadge() {
-    Row({ space: 4 }) {
-      Row() {}.width(5).height(5).borderRadius(3).backgroundColor(this.sentryInk).accessibilityLevel('no')
-      Text('哨兵模式').fontSize(this.small ? 10 : 11).fontColor(this.sentryInk).fontWeight(FontWeight.Medium).maxLines(1)
-    }
-  }
-
-  @Builder status() {
-    Row({ space: 5 }) {
-      if (this.sentry) { this.sentryBadge() }
-      Text(this.state).layoutWeight(1).fontColor(this.directFeedback ? this.ink : this.muted)
-        .fontSize(11).minFontSize(9).maxFontSize(11).maxLines(this.directFeedback ? 2 : 1)
-      if (!this.large && this.reportTime && !this.directFeedback) {
-        Text(this.reportTime).fontColor(this.muted).fontSize(10).maxLines(1)
-      }
-    }.width('100%')
-  }
-
-  @Builder smallSummary() {
-    Row({ space: 4 }) {
-      Column() { this.range() }.layoutWeight(1).alignItems(HorizontalAlign.Start)
-      this.battery()
-    }.width('100%')
     Row({ space: 3 }) {
-      if (this.sentry) { this.sentryBadge() }
-      else { Text(this.rangeLabel).fontSize(10).fontColor(this.muted).maxLines(1) }
-      Blank().layoutWeight(1)
-      this.charge()
-    }.width('100%')
-    Column({ space: 2 }) {
-      if (this.hasArt) {
-        Column() { this.vehicleImage() }.width('100%').layoutWeight(1)
-      } else if (this.vehicleName && !this.directFeedback) {
-        Text(this.vehicleName).maxLines(1).fontSize(13).fontWeight(FontWeight.Medium).fontColor(this.ink)
-      }
-      if (this.stale || this.directFeedback || !this.hasArt || this.state !== '已驻车') {
-        Text(this.state).fontColor(this.directFeedback ? this.ink : this.muted).fontSize(11)
-          .minFontSize(9).maxFontSize(11).maxLines(this.directFeedback ? 2 : 1)
-      }
-    }.width('100%').layoutWeight(1).justifyContent(FlexAlign.Center)
+      Row() {}.width(5).height(5).borderRadius(3).backgroundColor(this.sentryInk).accessibilityLevel('no')
+      Text('哨兵模式').fontSize(this.small ? 9 : 11).fontColor(this.sentryInk).fontWeight(FontWeight.Medium).maxLines(1)
+    }
   }
 
-  @Builder wideSummary() {
-    if (this.large && (this.vehicleName || this.reportTime)) {
-      Row({ space: 6 }) {
-        Text(this.vehicleName).layoutWeight(1).maxLines(1).fontSize(13).fontWeight(FontWeight.Medium).fontColor(this.ink)
-        if (this.reportTime) { Text(this.reportTime + ' 上报').fontSize(11).fontColor(this.muted).maxLines(1) }
-      }.width('100%')
-    }
-    Row({ space: 6 }) {
-      Column({ space: 3 }) {
-        Row({ space: 6 }) {
-          this.range()
-          Text(this.rangeLabel).fontSize(11).fontColor(this.muted).maxLines(1)
-        }
-        Row({ space: 6 }) {
-          if (!this.large) { this.battery() }
-          this.charge()
-        }
-        if (!this.directFeedback) { this.status() }
-      }.layoutWeight(1).alignItems(HorizontalAlign.Start)
-      if (this.hasArt) {
-        Column() { this.vehicleImage() }.width('44%').height('100%')
-      } else if (!this.large && this.vehicleName) {
-        Text(this.vehicleName).width('36%').fontSize(14).maxLines(2).textAlign(TextAlign.End).fontColor(this.ink)
+  @Builder header() {
+    Row({ space: this.small ? 3 : 5 }) {
+      if (!this.small || !this.directFeedback || this.directFeedback.length <= 6) {
+        Text(this.vehicleName || 'LeapMore').layoutWeight(1).maxLines(1).fontSize(this.titleSize)
+          .minFontSize(9).maxFontSize(this.titleSize).fontWeight(FontWeight.Medium).fontColor(this.ink)
       }
+      if (this.sentry) { this.sentryBadge() }
+      if (!this.small || !this.sentry || this.state !== '已驻车' || this.directFeedback) {
+        Row() {}.width(5).height(5).borderRadius(3).accessibilityLevel('no')
+          .backgroundColor(!this.stale && (this.state === '已驻车' || this.state === '行驶中') ? this.accent : this.muted)
+        Text(this.state).layoutWeight(this.directFeedback ? 3 : 0).fontColor(this.directFeedback ? this.ink : this.muted)
+          .fontSize(this.small ? 9 : 11).minFontSize(8).maxFontSize(this.small ? 9 : 11).maxLines(this.directFeedback ? 2 : 1)
+      }
+      if (!this.small && !this.metrics.tight && !(this.compact && this.sentry) && this.reportTime && !this.directFeedback) {
+        Text(this.reportTime).fontColor(this.muted).fontSize(10).maxLines(1).accessibilityText('车况上报时间 ' + this.reportTime)
+      }
+    }.width('100%')
+  }
+
+  @Builder overview() {
+    Row({ space: this.small ? 3 : 6 }) {
+      Column({ space: this.metrics.tight ? 0 : this.compact ? 1 : this.large ? 5 : 2 }) {
+        Row({ space: 4 }) {
+          this.range()
+          if (!this.small && (!this.compact || !this.hasArt || this.rangeLabel !== '剩余续航')) {
+            Text(this.rangeLabel).fontSize(10).minFontSize(8).maxFontSize(10).fontColor(this.muted).maxLines(1)
+          }
+        }.width('100%').layoutWeight(1).constraintSize({ maxHeight: this.metrics.range * 1.25 })
+        if (this.large) {
+          this.level('电量', this.soc, $r('app.media.widget_icon_battery'), this.accent)
+          if (this.fuel) {
+            this.level('油量', this.fuel, $r('app.media.widget_icon_fuel'),
+              this.dark ? $r('app.color.widget_fuel_dark') : $r('app.color.widget_fuel_light'))
+          }
+          this.charge()
+        } else if (this.small) {
+          this.battery()
+          this.charge()
+        } else {
+          Row({ space: this.compact ? 4 : 7 }) {
+            this.battery()
+            this.charge()
+          }.width('100%')
+        }
+      }.height('100%').layoutWeight(1).alignItems(HorizontalAlign.Start).justifyContent(FlexAlign.Center)
+      if (this.hasArt) { this.vehicleImage() }
     }.width('100%').layoutWeight(1)
-    if (this.directFeedback) { this.status() }
   }
 
   @Builder level(label: string, value: string, image: Resource, tint: Resource) {
@@ -198,7 +225,7 @@ struct WidgetCard {
   }
 
   @Builder details() {
-    Column({ space: 8 }) {
+    Column({ space: this.compact ? 4 : 7 }) {
       Row({ space: 5 }) {
         this.metric('车门', this.locked === '锁状态未知' ? '—' : this.locked)
         this.metric('车内温度', this.inside)
@@ -216,27 +243,29 @@ struct WidgetCard {
           this.metric('右后', this.tireBars[3] || '—')
         }.width('100%')
       }
-    }.width('100%').padding(8).borderRadius(12).backgroundColor(this.tile)
+    }.width('100%').padding(this.compact ? 4 : 7).borderRadius(12).backgroundColor(this.tile)
+      .margin({ bottom: this.compact ? 4 : 8 })
   }
 
   build() {
-    Column({ space: this.large ? 6 : 3 }) {
-      if (this.small) { this.smallSummary() }
-      else { this.wideSummary() }
-      if (this.large) {
-        this.level('电量', this.soc, $r('app.media.widget_icon_battery'), this.accent)
-        if (this.fuel) { this.level('油量', this.fuel, $r('app.media.widget_icon_fuel'), this.dark ? $r('app.color.widget_fuel_dark') : $r('app.color.widget_fuel_light')) }
-        this.details()
-      }
-      Row({ space: 5 }) {
+    Column() {
+      this.header()
+      this.overview()
+      if (this.large) { this.details() }
+      Row() {}.height(1).width('100%').backgroundColor(this.divider).accessibilityLevel('no')
+      Row() {
         this.action(this.lockAction, 'lock', this.directLock, this.lockAction === '上锁' ? $r('app.media.widget_icon_lock') : $r('app.media.widget_icon_unlock'), this.canLock, this.lockAction === '上锁')
         this.action('空调', 'climate', this.directClimate, $r('app.media.widget_icon_fan'), this.canControl, this.climateOn)
         if (!this.small) {
           this.action('后备箱', 'trunk', this.directTrunk, this.trunkOpen ? $r('app.media.widget_icon_tailgate_open') : $r('app.media.widget_icon_tailgate'), this.canTrunk, this.trunkOpen)
           this.action('寻车', 'find', this.directFind, $r('app.media.widget_icon_find'), this.canFind, false)
         }
-      }.width('100%')
-    }.padding(this.small ? 11 : 12).width('100%').height('100%').alignItems(HorizontalAlign.Start)
+      }.width('100%').height(this.metrics.actionHeight)
+    }.width('100%').height('100%').alignItems(HorizontalAlign.Start)
+      .padding({ left: this.metrics.side, right: this.metrics.side,
+        top: this.metrics.tight ? 2 : this.compact ? 6 : this.large ? 14 : 9,
+        bottom: this.metrics.tight ? 1 : this.small || this.compact ? 3 : 5 })
+      .onSizeChange((_old: SizeOptions, size: SizeOptions) => this.resize(size))
       .backgroundColor(this.surface).borderRadius(23).onClick(() => this.open('open'))
   }
 }

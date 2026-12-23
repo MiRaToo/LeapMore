@@ -1,0 +1,19 @@
+{
+  "fontReserve": { "width": 40, "height": 38, "maxScale": 1.6 },
+  "small": [
+    { "width": 0, "height": 0, "side": 7, "range": 22, "badge": 30, "icon": 18, "actionHeight": 48, "label": 10 },
+    { "width": 144, "height": 144, "side": 10, "range": 25, "badge": 34, "icon": 20, "actionHeight": 48, "label": 11 },
+    { "width": 168, "height": 168, "side": 12, "range": 28, "badge": 36, "icon": 22, "actionHeight": 50, "label": 11 }
+  ],
+  "medium": [
+    { "width": 0, "height": 0, "side": 10, "range": 28, "badge": 36, "icon": 22, "actionHeight": 54, "label": 10 },
+    { "width": 286, "height": 135, "side": 14, "range": 34, "badge": 40, "icon": 24, "actionHeight": 58, "label": 11 },
+    { "width": 344, "height": 160, "side": 16, "range": 38, "badge": 44, "icon": 26, "actionHeight": 62, "label": 12 }
+  ],
+  "large": [
+    { "width": 0, "height": 0, "side": 10, "range": 28, "badge": 38, "icon": 22, "actionHeight": 56, "label": 10 },
+    { "width": 286, "height": 280, "side": 14, "range": 34, "badge": 42, "icon": 24, "actionHeight": 60, "label": 11 },
+    { "width": 344, "height": 340, "side": 16, "range": 38, "badge": 46, "icon": 28, "actionHeight": 66, "label": 12 }
+  ],
+  "shortMedium": { "height": 120, "side": 8, "range": 23, "badge": 34, "icon": 22, "actionHeight": 48, "label": 10 }
+}
