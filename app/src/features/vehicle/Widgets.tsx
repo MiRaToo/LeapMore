@@ -7,7 +7,6 @@ import { useMatch, useNavigate, useSearchParams } from 'react-router-dom';
 import { Row, Section, Seg, Sheet, Switch, asset, clock, hasLocalCarAssets, stamp, value } from '../../ui/components';
 import { Icon } from '../../ui/Icon';
 import { useModelContext } from '../context';
-import { ControlNotice } from './commands';
 import { useVehicleControls } from './controls';
 import { widgetBridge } from '../../platform/widgets';
 import type { WidgetControlRequest } from '../../platform/widgets';
@@ -16,7 +15,7 @@ import type { ControlSurface } from '../../platform/operationAuth';
 import { RemoteCommandError } from '../../data/cloud/remote';
 import { vehicleCredentialsRejected } from '../../data/cloud/LiveClient';
 import { SentryIndicator } from './Sentry';
-import { ChildPageLink, useOpenChildPage } from '../../ui/pageNavigation';
+import { useOpenChildPage } from '../../ui/pageNavigation';
 import { SettingsPage } from '../settings/SettingsPage';
 import { DemoRoads } from './DemoRoads';
 import { AmapView, homeMapAnchor } from './AmapView';
@@ -382,12 +381,12 @@ function WidgetLocation({ anchor }: { anchor: typeof homeMapAnchor }) {
   const demo = model.simulated && !!point;
   const updated = model.scenario === 'offline' ? '缓存位置' : model.scenario === 'stale' ? '数据过期' :
     demo ? '2 分钟前' : location?.at ? stamp(location.at) : '暂无定位';
-  return <ChildPageLink to="/location" className="widget-map" aria-label="查看车辆位置">
+  return <div className="widget-map">
     {demo ? <DemoRoads /> : point && <div className="home-mini-map"><AmapView lat={point.lat} lon={point.lon} height="100%" preview previewAnchor={anchor} /></div>}
     {point && <span className="map-pin" style={{ left: anchor.x * 100 + '%', top: anchor.y * 100 + '%' }}>
       <Icon name="carFill" size={14} /></span>}
     <span className="widget-map-label"><b>{demo ? '世纪公园' : '车辆位置'}<Icon name="chevron" size={10} /></b><small>{updated}</small></span>
-  </ChildPageLink>;
+  </div>;
 }
 
 export function WidgetPreview() {
@@ -439,10 +438,9 @@ export function WidgetPreview() {
   const fuel = sample ? '38%' : value(current.fuel) + (current.fuel === null ? '' : '%');
   const available = !model.expired && model.scenario !== 'offline' && model.scenario !== 'stale';
   return <SettingsPage title={title} back={fromMine ? '/mine' : '/home'} className="widget-page">
-    <ControlNotice />
     <figure className="widget-desktop" data-phone={phone} data-columns={size === 'small' ? 2 : columns}>
       <div className="widget-space" ref={sizing.container}>
-      <div className="widget-frame" style={sizing.frame} ref={el => { el?.toggleAttribute('inert', !!lab); }}>
+      <div className="widget-frame" style={sizing.frame}>
       <section className={'widget widget-' + size} style={{ ...colors, ...sizing.style } as CSSProperties}
         data-tier={layout.tier} data-art={vehicleArt} data-tight={layout.tight || undefined} aria-label="桌面预览">
         <div className="widget-overview" data-full={full || undefined} data-narrow={narrow || undefined}>
@@ -496,7 +494,7 @@ export function WidgetPreview() {
           </div>}
         </div>
         <div className="widget-actions" role="group" aria-label="快捷控车">{(small ? controls.slice(0, 2) : controls).map(c =>
-          <button key={c.id} className={'widget-action' + (c.active ? ' on' : '')} disabled={!c.enabled} onClick={lab ? undefined : c.invoke} aria-label={c.title}>
+          <button key={c.id} className={'widget-action' + (c.active ? ' on' : '')} disabled data-unavailable={!c.enabled || undefined} aria-label={c.title}>
             <i><Icon name={c.icon} size={layout.icon} /></i><span>{c.label}</span></button>)}</div>
       </section>
       </div></div>

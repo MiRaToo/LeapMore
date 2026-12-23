@@ -343,8 +343,12 @@ try{
  await b.click('[aria-label=模拟行驶]'); await page('/home'); assert.match(await b.run('document.body.innerText'),/停车挂 P/);
  await page('/widgets');
  assert.deepEqual(await widgetRangeCaption(), ['CLTC', rangeFontSize]);
- assert.deepEqual(await b.run('[...document.querySelectorAll(".widget-actions button")].map(button => button.disabled)'), [false, true, true, true]);
- await b.click('.widget-actions [aria-label=上锁车门]'); await click('确认发送');
+ assert.equal(await b.run('document.querySelectorAll(".widget-actions button:disabled").length'), 4);
+ assert.equal(await b.run('!!document.querySelector(".widget-page .driving-notice, .widget-frame a, .widget-frame button:enabled")'), false);
+ await b.run('document.querySelector(".widget-actions [aria-label=上锁车门]").click()');
+ assert.equal(await b.run('!!document.querySelector("dialog[open]")'), false);
+ await page('/home');
+ await b.click('.hero-actions [aria-label=上锁车门]'); await click('确认发送');
  await waitForCommandClose();
  await page('/home');
  assert.equal(await b.run('document.querySelector(".hero-actions [aria-label=解锁车门]").disabled'), false);

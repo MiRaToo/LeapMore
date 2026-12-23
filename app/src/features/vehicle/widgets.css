@@ -33,7 +33,7 @@
 html[data-theme=dark] .widget-desktop { background: linear-gradient(145deg,#243449,#2e4149); }
 .widget-desktop figcaption { font-size: 10px; line-height: 15px; color: var(--text2); }
 .widget-space { width: 100%; min-width: 0; overflow: clip; overflow-clip-margin: 9px; }
-.widget-frame { margin-inline: auto; }
+.widget-frame { margin-inline: auto; pointer-events: none; }
 .widget-sizing { margin: 6px 0 16px; font-size: 13px; }
 .widget-sizing label { min-height: 38px; display: grid; grid-template-columns: 64px minmax(0,1fr) 48px; align-items: center; }
 .widget-sizing input { accent-color: var(--accent); }
@@ -126,8 +126,6 @@ html[data-theme=dark] .widget-desktop { background: linear-gradient(145deg,#2434
 }
 .widget-overview[data-full] .widget-map-label { left: auto; right: 12px; bottom: 12px; z-index: 1; }
 .widget-overview[data-full] .map-pin { z-index: 1; }
-.widget-overview[data-full] .widget-details { pointer-events: none; }
-.widget-overview[data-full] .widget-map { pointer-events: auto; }
 .widget-actions { display: flex; flex: none; padding: 3px var(--widget-inset) 5px; background: var(--widget-surface); }
 .widget-action {
   display: flex; flex: 1; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
@@ -135,9 +133,10 @@ html[data-theme=dark] .widget-desktop { background: linear-gradient(145deg,#2434
   background: transparent; color: var(--widget-ink); font-size: var(--widget-label); line-height: 1.15; font-weight: 500;
 }
 .widget-action i { display: grid; flex: none; place-items: center; width: var(--widget-badge); height: var(--widget-badge); background: var(--widget-tile); border-radius: 50%; }
-.widget-action.on, .widget-action:active:not(:disabled) { color: var(--widget-accent); }
-.widget-action.on i, .widget-action:active:not(:disabled) i { background: var(--widget-selected); }
-.widget-action:disabled { opacity: .46; }
+.widget-action.on { color: var(--widget-accent); }
+.widget-action.on i { background: var(--widget-selected); }
+.widget-action:disabled { opacity: 1; -webkit-text-fill-color: currentColor; }
+.widget-action[data-unavailable] { opacity: .46; }
 .widget-small .widget-actions { padding-block: 0 3px; }
 .widget-small .widget-action { flex-direction: row; gap: 2px; }
 .widget-small .widget-action span { white-space: nowrap; }
