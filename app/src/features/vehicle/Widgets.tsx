@@ -60,7 +60,7 @@ function useWidgetData() {
       Number.isFinite(electricRange) && Number.isFinite(fuelRange) && electricRange >= 0 && fuelRange >= 0 && {
       electricRange: value(electricRange) + ' km', fuelRange: value(fuelRange) + ' km',
     }),
-    vehicleArt: widgetVehicleArt(model),
+    vehicleArt: model.showWidgetArt ? widgetVehicleArt(model) : undefined,
     reportTime: model.simulated ? model.debug.updated ? clock(model.debug.updated) : '20:35' :
       current.reportedAt ? stamp(current.reportedAt) : undefined,
     tireBars: pressures.lowest === null ? undefined : Array.from({ length: 4 }, (_, index) => {
@@ -511,6 +511,8 @@ export function WidgetPreview() {
     </div>
     {phone === 'android' && size !== 'small' && <div className="widget-columns">桌面宽度
       <Seg current={width} options={[[4, '4 列'], [5, '5 列']]} choose={setWidth} label="桌面宽度" /></div>}
+    {widgetVehicleArt(model) && <Row list icon="car" title="显示车辆图片" sub="适用于本车所有尺寸的小组件"
+      right={<Switch checked={model.showWidgetArt} label="显示车辆图片" action={() => model.setShowWidgetArt(!model.showWidgetArt)} />} />}
     {canPreviewSizes && <WidgetSizingPanel showMap={showMap} sizing={sizing} theme={model.colorScheme} reev={current.powertrain === 'reev'} />}
     {platform === 'android' && <button type="button" className="btn accent widget-pin" onClick={pin}>
       添加 {size === 'small' ? '2×2' : columns + (large ? '×4' : '×2')} 到桌面

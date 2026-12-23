@@ -157,6 +157,7 @@ function useModel(widgetControl: boolean, setToast: (notice: Notice) => void) {
   // A null entry records an explicit skip without fixing a calculated default.
   const [vehicleEnergySettings, setVehicleEnergySettings] = useSetting<Record<string, VehicleEnergySettings | null>>('vehicleEnergy', {});
   const [favoriteSets, setFavoriteSets] = useSetting<Record<string, Favorite[]>>('favorites.v2', {});
+  const [widgetArtSettings, setWidgetArtSettings] = useSetting<Record<string, boolean>>('widget.vehicleArt', {});
   const [paintSets, setPaintSets] = useSetting<Record<string, { hex: string; name: string }>>('paint', {});
   const [tireRanges, setTireRanges] = useSetting<Record<string, { min: number; max: number }>>('tireRanges', {});
   const defaultPaint = { hex: '#C4C4BC', name: '苔原灰' };
@@ -1148,6 +1149,10 @@ function useModel(widgetControl: boolean, setToast: (notice: Notice) => void) {
     },
     controlStateReady: cloudState.isSuccess,
     tireRange, setTireRange: (range: typeof tireRange) => setTireRanges(all => ({ ...all, [tireRangeKey]: range })),
+    showWidgetArt: widgetArtSettings[favoriteKey] !== false,
+    setShowWidgetArt: (show: boolean) => {
+      if (favoriteKey) setWidgetArtSettings(all => ({ ...all, [favoriteKey]: show }));
+    },
     readCloudVehicle, controlClient, showControlState, showConfirmedControl, refreshChargePlan, expireCloud: () => setCloudExpired(true),
     refreshVehicles, vehiclesLoading: cloudVehicles.isFetching, vehiclesError: cloudVehicles.isError, clearLocal, chooseMode, logout,
     rename: (model: Vehicle, name: string) => {
