@@ -36,7 +36,19 @@ jobs:
           pnpm install --frozen-lockfile
       - run: python3 -B ../.github/scripts/test_update_manifest.py
       - run: npm test
-      - run: npm run build:identity
+      - run: python3 -B ../.github/scripts/test_sync_gitcode.py
+      - name: Build and check mobile identity for new app sources
+        run: |
+          # A workflow-only commit after a release does not create a new mobile build.
+          tag="refs/tags/v$(node -p "require('./package.json').version")"
+          if [[ "$GITHUB_REF_TYPE" != tag && "$GITHUB_EVENT_NAME" != workflow_dispatch ]] &&
+             git merge-base --is-ancestor "$tag" HEAD &&
+             [[ "$(git rev-parse "$tag^{commit}")" != "$GITHUB_SHA" ]] &&
+             git diff --quiet "$tag" HEAD -- ':/' ':(top,exclude).github/'; then
+            npm run build
+          else
+            npm run build:identity
+          fi
       - run: npm run test:browser:ci
       - name: Require an immutable companion revision
         if: inputs.backend_sha != ''
