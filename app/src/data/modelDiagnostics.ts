@@ -1,4 +1,5 @@
 import { failureLabels, type FailureKind } from './serviceFailure.ts';
+import { packageProblems } from './backend/packages.ts';
 import md5 from 'blueimp-md5';
 import { readSetting, saveSetting } from './localDatabase.ts';
 
@@ -8,6 +9,7 @@ export const diagnosticSteps = {
   manifest: '收到素材清单', unavailable: '清单缺少 3D 素材参数',
   pictureOnly: '云端本次仅返回 2D 素材', noModel: '云端本次未提供车模素材',
   h5: '下载查看器包', src: '下载本车模型包', received: '收到素材包',
+  packages: '从后端下载查看器和车模', packageError: '后端素材下载失败',
   unpackH5: '解压查看器包', unpackSrc: '解压本车模型包', files: '检查模型目录与文件',
   store: '写入素材缓存', viewerBuild: '识别查看器版本', prepared: '素材准备就绪', failed: '素材准备失败', cancelled: '加载已取消',
   manifestCheckError: '缓存命中，在线清单复查失败', boot: '查看器脚本已启动',
@@ -20,6 +22,7 @@ type Step = keyof typeof diagnosticSteps;
 type Facts = {
   kind?: FailureKind; businessCode?: number; modelType?: number; modelVersion?: string; hasH5Key?: boolean; hasSrcKey?: boolean; hasCarType?: boolean; hasYear?: boolean;
   family?: string; year?: number; bytes?: number; format?: 'zip' | 'gzip' | 'other';
+  packageProblem?: keyof typeof packageProblems; part?: number;
   hasViewer?: boolean; hasWorker?: boolean; hasStarter?: boolean; hasFull?: boolean; matchesDirectory?: boolean;
   viewerSha256?: string; c01Compat?: boolean; httpStatus?: number; elapsedMs?: number; identity?: 'login' | 'vehicle';
 };
@@ -61,6 +64,10 @@ export function modelFinding(run: DiagnosticRun) {
   }
   if (last.step === 'failed') {
     const previous = run.events.at(-2);
+    if (previous?.step === 'packageError' && previous.facts?.packageProblem) {
+      const { packageProblem, part } = previous.facts;
+      return (part ? '第 ' + part + ' 个分片 · ' : '') + packageProblems[packageProblem];
+    }
     const manifest = [...run.events].reverse().find(e => e.step === 'manifest')?.facts;
     if (previous?.step === 'unavailable' && manifest?.modelType === 2) return '云端本次仅返回 2D 素材';
     if (previous?.step === 'unavailable' && manifest?.modelType === 1) return '云端本次未提供车模素材';

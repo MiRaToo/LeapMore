@@ -14,6 +14,7 @@ import type { ModelTrace } from '../modelDiagnostics';
 import { ServiceFailure } from '../serviceFailure';
 import { DeviceControlGuard, deviceControlOf, untilAbort } from './deviceAccess';
 import { freshCommandReport } from './commandFeedback';
+import { PackageFailure, packageModel, packageProblems } from './packages.ts';
 import type { Capability, Vehicle } from '../types';
 import { backendVehicles, backendState, backendCapabilities, backendChargeRight, commandPayload, imageSource, shareExpired, keyDiscoveryHint,
   type BackendState, type BackendIssue, type PendingCommand } from './protocol';
@@ -29,9 +30,10 @@ const invalid = () => new ServiceFailure('response');
 const rejectedControls = new Set(['unauthorized', 'ha_auth', 'studio_auth', 'upstream_auth', 'forbidden', 'vehicle_unavailable',
   'pin_locked', 'pin_unset', 'stale_state', 'conflict', 'unsupported', 'expired', 'invalid_format', 'rate_limited']);
 
-function packageBytes(value: string) {
-  if (typeof value !== 'string' || !value || value.length > 240_000_000) throw invalid();
-  const binary = atob(value);
+function packageBytes(value: string, problem: 'viewer' | 'source') {
+  if (typeof value !== 'string' || !value || value.length > 240_000_000) throw new PackageFailure(problem);
+  let binary: string;
+  try { binary = atob(value); } catch { throw new PackageFailure(problem); }
   const bytes = new Uint8Array(binary.length);
   for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
   return bytes.buffer;
@@ -219,7 +221,9 @@ export class BackendVehicleClient implements VehicleService {
     const { data, picture } = await this.call<Pick<Manifest, 'data' | 'picture'>>('media/manifest', id, { purpose }, signal);
     if (!data || !Array.isArray(picture?.urls) || !picture.urls.every(imageSource)) throw invalid();
     const { vin, carType } = this.vehicle(id);
-    trace?.('manifest', { modelType: Number(data.modelType) || undefined, hasCarType: !!carType, hasYear: !!picture.year });
+    const model = data.modelParam as Record<string, unknown> | undefined;
+    trace?.('manifest', { modelType: Number(data.modelType) || undefined,
+      hasCarType: !!(model?.carType ?? picture.carType), hasYear: !!(model?.year ?? picture.year) });
     return { data, picture, vin, carType, userId: this.connection.accountScope };
   }
   async get3DPackages(id: string, trace?: ModelTrace, signal?: AbortSignal) {
@@ -234,13 +238,13 @@ export class BackendVehicleClient implements VehicleService {
       trace?.('noModel');
       throw new CarModelNotProvided();
     }
-    trace?.('h5');
+    trace?.('packages');
     const download = data.packageDelivery === 'chunks-v1'
       ? this.authorized('media/packages', id, current => readBackendPackages(this.connection, id, current), signal)
       : this.call<{ h5: string; src: string; modelParam: Record<string, unknown> }>('media/packages', id, {}, signal)
         .then(reply => {
-          if (!reply?.modelParam?.carType) throw invalid();
-          return { h5: packageBytes(reply.h5), src: packageBytes(reply.src), modelParam: reply.modelParam };
+          const modelParam = packageModel(reply?.modelParam);
+          return { h5: packageBytes(reply.h5, 'viewer'), src: packageBytes(reply.src, 'source'), modelParam };
         });
     const reply = await download.catch(async error => {
       if (error instanceof BackendError && error.code === 'picture_only') {
@@ -251,10 +255,13 @@ export class BackendVehicleClient implements VehicleService {
         trace?.('noModel');
         throw new CarModelNotProvided();
       }
+      if (error instanceof PackageFailure) trace?.('packageError', { packageProblem: error.problem, part: error.part });
+      else if (error instanceof BackendError && Object.hasOwn(packageProblems, error.code)) {
+        trace?.('packageError', { packageProblem: error.code as keyof typeof packageProblems });
+      }
       throw error;
     });
-    trace?.('src');
-    if (!reply?.modelParam?.carType) throw invalid();
+    trace?.('received', { bytes: reply.h5.byteLength + reply.src.byteLength });
     return reply;
   }
   async getParkingPhoto(id: string) {

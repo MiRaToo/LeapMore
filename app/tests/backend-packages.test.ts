@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { assemblePackages } from '../src/data/backend/packages.ts';
+import { assemblePackages, packageModel, PackageFailure } from '../src/data/backend/packages.ts';
+import { diagnosticCsv, diagnosticRuns, diagnosticText, modelFinding, startModelTrace } from '../src/data/modelDiagnostics.ts';
+import { failureFacts } from '../src/data/serviceFailure.ts';
 
 const KiB = 1024, MiB = KiB * KiB, block = 512 * KiB;
 const id = '10203040'.repeat(4), modelParam = { carType: 'C10', year: '2025', colorCode: 'TEST' };
@@ -27,6 +29,58 @@ test('model packages compare byte-for-byte across exact and split file boundarie
     assert.ok(Buffer.from(result.h5).equals(all.subarray(0,a)));
     assert.ok(Buffer.from(result.src).equals(all.subarray(a)));
     assert.deepEqual(result.modelParam,modelParam);
+  }
+});
+
+test('native JSON key order and numeric car types from older servers do not change the model', async () => {
+  const { all, page } = packages(block - 1, 16);
+  for (const carType of ['C10', 123, '00123']) {
+    const result = await assemblePackages(async cursor => ({
+      ...page(cursor?.offset ?? 0),
+      modelParam: cursor ? { colorCode: 'TEST', year: '2025', carType } : { ...modelParam, carType },
+    }));
+    assert.deepEqual(result.modelParam, { ...modelParam, carType: String(carType) });
+    assert.ok(Buffer.from(result.h5).equals(all.subarray(0, block - 1)));
+    assert.ok(Buffer.from(result.src).equals(all.subarray(block - 1)));
+  }
+});
+
+test('the second chunk must match every field, including optional and newly added fields', async () => {
+  const { page } = packages(block, 7);
+  for (const changed of [{ ...modelParam, carType: 'C11' }, { ...modelParam, alias: 'different' },
+    { ...modelParam, colorCode: 'B' }, { carType: 'C10', year: '2025' }, { ...modelParam, year: 2025 }]) {
+    await assert.rejects(assemblePackages(async cursor => !cursor ? page(0) : { ...page(cursor.offset), modelParam: changed }),
+      { kind: 'response', problem: 'changedModel', part: 2 });
+  }
+});
+
+test('invalid model metadata cannot become a valid car type through coercion', async () => {
+  const { page } = packages(2, 2);
+  assert.deepEqual(packageModel({ carType: 123 }), { carType: '123' }); // Legacy response without year.
+  await assert.rejects(assemblePackages(async () => ({ ...page(0), modelParam: { carType: 123 } })),
+    { kind: 'response', problem: 'year', part: 1 });
+  for (const carType of ['', ' ', 0, -1, 1.2, 2 ** 53, null, true, {}, ['C10']]) {
+    await assert.rejects(assemblePackages(async () => ({ ...page(0), modelParam: { ...modelParam, carType } })),
+      { kind: 'response', problem: 'model', part: 1 });
+  }
+});
+
+test('malformed chunks report the specific page and reason without material or transfer identifiers', async () => {
+  const scope = 'private-vehicle', trace = startModelTrace(scope);
+  const { page } = packages(block, 7);
+  trace('packages');
+  await assert.rejects(assemblePackages(async cursor => !cursor ? page(0) : { ...page(cursor.offset), chunk: 'private-bytes' }),
+    error => {
+      assert.ok(error instanceof PackageFailure);
+      trace('packageError', { packageProblem: error.problem, part: error.part });
+      trace('failed', failureFacts(error));
+      return true;
+    });
+  const runs = diagnosticRuns(scope);
+  assert.match(modelFinding(runs[0]), /第 2 个分片.*编码无效/);
+  for (const report of [diagnosticText({}, runs), diagnosticCsv({}, runs)]) {
+    assert.doesNotMatch(report, /private|C10|TEST/);
+    assert.ok(!report.includes(id));
   }
 });
 
