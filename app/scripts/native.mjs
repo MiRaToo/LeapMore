@@ -47,8 +47,8 @@ if (platform === 'android') {
   if (existsSync('../icons/android')) cpSync('../icons/android', main + '/res', { recursive: true });
   const host = process.env.LEAPMORE_ANDROID_HA_HTTP_HOST;
   if (host && !/^[a-z0-9-]+(?:\.[a-z0-9-]+)*\.local$/i.test(host) &&
-      !(isIP(host) === 4 && /^(10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.)/.test(host))) {
-    throw new Error('明文 HA 主机须为单个局域网 IPv4 或 .local 主机名。');
+      !(isIP(host) === 4 && Number(host.split('.')[0]) < 224 && !/^(0|127|169\.254)\./.test(host))) {
+    throw new Error('明文 HA 主机须为单个可直连的 IPv4 或 .local 主机名。');
   }
   const domains = ['127.0.0.1', 'localhost', ...(host ? [host] : [])];
   writeFileSync(main + '/res/xml/leap_network.xml', `<?xml version="1.0" encoding="utf-8"?>

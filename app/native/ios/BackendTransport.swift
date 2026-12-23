@@ -55,8 +55,8 @@ enum BackendTransport {
             guard let value = UInt8(part) else { return false }
             return String(value) == part
         }) else { return false }
-        return octets[0] == "10" || (octets[0] == "172" && (16...31).contains(Int(octets[1]) ?? -1)) ||
-            (octets[0] == "192" && octets[1] == "168")
+        guard let first = UInt8(octets[0]) else { return false }
+        return (1...223).contains(first) && first != 127 && !(first == 169 && octets[1] == "254")
     }
 
     private struct LAN {

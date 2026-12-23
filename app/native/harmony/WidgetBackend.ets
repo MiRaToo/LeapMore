@@ -51,8 +51,8 @@ function isLANBase(base: string): boolean {
       (!/^[1-9][0-9]{0,4}$/.test(parts[1]) || Number(parts[1]) > 65535))) return false;
   const ip = parts[0].split('.');
   if (ip.length !== 4 || !ip.every(value => /^(0|[1-9][0-9]{0,2})$/.test(value) && Number(value) <= 255)) return false;
-  return ip[0] === '10' || (ip[0] === '172' && Number(ip[1]) >= 16 && Number(ip[1]) <= 31) ||
-    (ip[0] === '192' && ip[1] === '168');
+  const first = Number(ip[0]);
+  return first > 0 && first < 224 && first !== 127 && !(first === 169 && ip[1] === '254');
 }
 
 function decodePacket(value: string): Uint8Array {

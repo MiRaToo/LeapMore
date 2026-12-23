@@ -31,9 +31,9 @@ async def run():
             if item.get("revoke"):
                 await manager.configure(host.entry, host.entry.options, revoke=[device["device_id"]])
             body = item["body"].encode("utf-8")
-            envelope = await manager.lan.handle(Post(body, raw=True))
+            envelope = await manager.lan.handle(Post(body, raw=True, local="100.84.5.10", peer="100.86.1.20"))
             assert envelope is not None
-            assert await manager.lan.handle(Post(body, raw=True)) is None
+            assert await manager.lan.handle(Post(body, raw=True, local="100.84.5.10", peer="100.86.1.20")) is None
             print(json.dumps(envelope), flush=True)
         assert host.host.client.calls.count("pin") == 1
         assert sum(type(item) is tuple and type(item[0]) is int for item in host.host.client.calls) == 1

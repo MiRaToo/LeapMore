@@ -71,13 +71,14 @@ export function lanAddress(value: string) {
     && /^http:\/\/([0-9]{1,3}(?:\.[0-9]{1,3}){3})(?::([1-9][0-9]{0,4}))?\/?$/i.exec(value.trim());
   if (match && (!match[2] || Number(match[2]) <= 65535)) {
     const octets = match[1]!.split('.');
+    // Virtual networks can use any unicast subnet. Keep non-server destinations out.
     const [a, b] = octets.map(Number);
     if (octets.every(n => String(Number(n)) === n && Number(n) <= 255) &&
-        (a === 10 || a === 192 && b === 168 || a === 172 && b! >= 16 && b! <= 31)) {
+        a! > 0 && a! < 224 && a !== 127 && !(a === 169 && b === 254)) {
       return new URL(value.trim()).origin;
     }
   }
-  throw new Error('请使用局域网 IPv4 地址和实际端口。');
+  throw new Error('请使用 HA 的 IPv4 直连地址和实际端口。');
 }
 
 function base64(bytes: Uint8Array) {

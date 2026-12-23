@@ -64,9 +64,8 @@ final class BackendTransport {
         for (String part : ip) {
             if (!part.matches("0|[1-9][0-9]{0,2}") || Integer.parseInt(part) > 255) return false;
         }
-        int second = Integer.parseInt(ip[1]);
-        return ip[0].equals("10") || ip[0].equals("172") && second >= 16 && second <= 31 ||
-                ip[0].equals("192") && second == 168;
+        int first = Integer.parseInt(ip[0]);
+        return first > 0 && first < 224 && first != 127 && !(first == 169 && ip[1].equals("254"));
     }
 
     private static String encode(byte[] bytes) { return Base64.encodeToString(bytes, Base64.NO_WRAP); }

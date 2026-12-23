@@ -147,14 +147,15 @@ async function verify(name, host) {
     for (const patch of [{accountScope:'backend:fixture:other'},{token:'x'.repeat(30)},{url:'http://127.0.0.1'}])
       assert.deepEqual(await inspect([car],patch), {selected:false});
   }
-  for (const host of ['10.0.0.0:1', '10.255.255.255:80', '172.16.0.1', '172.31.255.255:65535', '192.168.1.2:8123']) {
+  for (const host of ['10.0.0.0:1', '10.255.255.255:80', '172.16.0.1', '172.31.255.255:65535', '192.168.1.2:8123',
+    '100.64.0.1:8123', '100.127.255.254', '100.128.0.1', '172.15.255.255', '172.32.0.1', '192.169.0.1', '203.0.113.8']) {
     assert.deepEqual(await run({ patch: { url: 'http://' + host } }), success);
   }
   for (const host of ['192.168.1.8/', '192.168.1.8:8123/', '192.168.1.8/path', '10.0.0.1?query', '10.0.0.1#',
     '10.0.0.1@public.example', 'u:p@10.0.0.1', '10.0.0.1\\@evil', '10.0.0.1%00', '10.0.0.01', '010.0.0.1',
     '10.0.0.1:', '10.0.0.1:080', '10.0.0.1:+1', '10.0.0.1:0', '10.0.0.1:65536', '10.0.0.1:8123\n',
     '10.0.0.1 ', '10.0.0.256', '10.0.1', '10.1', '0xa.0.0.1', '167772161', '[::ffff:192.168.1.2]', '[::1]',
-    '172.15.255.255', '172.32.0.1', '192.169.0.1', '169.254.0.1', '127.0.0.1', '100.64.0.1', '8.8.8.8', 'ha.local']) {
+    '169.254.0.1', '127.0.0.1', '0.1.2.3', '224.0.0.1', '255.255.255.255', 'ha.local']) {
     assert.deepEqual(await run({ patch: { url: 'http://' + host }, count: 0 }), denied, name + ' ' + host);
   }
   for (const patch of [{ kind: 'server' }, { lan: false }, { lan: undefined }, { lan: 1 }, { lan: 'true' },
@@ -357,7 +358,7 @@ async function verifyService(name, host, root) {
   try {
     const { device, cars, command } = await read();
     const accountScope = 'backend:' + encodeURIComponent(device.instance_id) + ':' + encodeURIComponent(device.device_id);
-    const connection = { kind: 'ha', lan: true, url: 'http://192.168.5.10:8123', token: device.token, vehicles: cars,
+    const connection = { kind: 'ha', lan: true, url: 'http://100.84.5.10:8123', token: device.token, vehicles: cars,
       instanceId: device.instance_id, deviceId: device.device_id, accountScope };
     const target = [accountScope, cars[0].id, cars[0].vin];
     let count = 0;
