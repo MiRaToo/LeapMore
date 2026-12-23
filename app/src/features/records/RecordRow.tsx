@@ -39,7 +39,8 @@ export function RecordRow({ row, view, mapStyle, places, onDelete, onExport }: {
   const rate = !trip ? chargeFees.rate.get(row) : undefined;
   const fee = !trip && displayedChargeFee(row, tariff, manual, rate);
   const cost = fee && <span className="record-amount charge-estimate num">
-    <small>{manual !== undefined ? '实付' : '预估'}</small>{' '}{costText(fee.amount)}
+    <small>{manual !== undefined ? '实付' : '预估'}</small>
+    {card ? <>{value(fee.amount, 2)} <small>元</small></> : ' ' + costText(fee.amount)}
     {rate !== undefined && <span role="img" aria-label="本次电价已手动调整"><Icon name="edit" size={12} /></span>}</span>;
   const duration = value(trip ? row.durationMin : chargeMinutes(row)) + ' 分钟';
   const status = trip ? row.reconstructed ? ' · 里程补记' : !row.complete ? ' · 片段' : '' : row.partial ? ' · 片段' : '';
@@ -53,13 +54,16 @@ export function RecordRow({ row, view, mapStyle, places, onDelete, onExport }: {
   const station = !trip && !simulated && location ? <ChargePlace point={row.position} /> : undefined;
   const visual = simple ? <Icon name={trip ? 'route' : 'plug'} size={21} /> : trip ?
     <TripThumbnail trips={previewTrips} mapStyle={mapStyle} /> : <ChargeThumbnail charge={row} combined={card} />;
-  const amount = <span className="record-amount num">{value(trip ? row.distanceKm : row.kwh, 1)} <small>{trip ? 'km' : 'kWh'}</small></span>;
+  const amount = <span className="record-amount num">
+    {card && !trip && <small>充入</small>}
+    {value(trip ? row.distanceKm : row.kwh, 1)} <small>{trip ? 'km' : 'kWh'}</small>
+  </span>;
   return <SwipeRecord className={'trip-row' + (card ? ' trip-card' : simple ? '' : ' trip-row-with-map')}
     to={(trip ? '/trips/' : '/charges/') + encodeURIComponent(row.id)} onDelete={onDelete} onExport={onExport}>
     {!card && <span className="record-visual">{visual}</span>}
     <span className="trip-main">
       <span className="trip-time num">{clock(row.startedAt)} – {!trip && row.active ? '充电中' : clock(row.endedAt)}</span>
-      {card && <>{amount}{cost}</>}
+      {card && (trip ? amount : <span className="charge-readings">{amount}{cost}</span>)}
       {card && (station ?? (trip || place ? <span className="record-places">{place || info}</span> : null))}
       <small className="record-caption">
         {simple || card ? summary : trip ? place || info : <>{place || info} · {duration}</>}{status}
