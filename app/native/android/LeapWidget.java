@@ -52,7 +52,7 @@ public abstract class LeapWidget extends AppWidgetProvider {
     static void publishPickerPreviews(Context context) {
         if (Build.VERSION.SDK_INT < 35) return;
         SharedPreferences storage = LeapWidgetPlugin.storage(context);
-        int previewVersion = 12;
+        int previewVersion = 13;
         if (storage.getInt("previewVersion", 0) == previewVersion) return;
         AppWidgetManager manager = AppWidgetManager.getInstance(context);
         int category = AppWidgetProviderInfo.WIDGET_CATEGORY_HOME_SCREEN;
@@ -129,6 +129,7 @@ public abstract class LeapWidget extends AppWidgetProvider {
         private final int accent;
         private final int power;
         private final Bitmap map;
+        private static final float PIN_X = .74f, PIN_Y = .60f;
 
         private static Bitmap decodeMap(JSONObject snapshot) {
             if (!snapshot.optBoolean("canLocate") || snapshot.optBoolean("simulated")) return null;
@@ -138,6 +139,21 @@ public abstract class LeapWidget extends AppWidgetProvider {
                 byte[] data = android.util.Base64.decode(encoded, android.util.Base64.DEFAULT);
                 return android.graphics.BitmapFactory.decodeByteArray(data, 0, data.length);
             } catch (IllegalArgumentException ignored) { return null; }
+        }
+
+        // The vehicle pin is already part of the raster. Crop streets and pin together,
+        // using the largest viewport of the requested aspect around the original anchor.
+        private Bitmap mapViewport(float width, float height) {
+            int w = map.getWidth(), h = map.getHeight();
+            boolean legacy = w == h; // old square snapshots marked the centre
+            float x = w * (legacy ? .5f : PIN_X);
+            float y = h * (legacy ? .5f : PIN_Y);
+            float scale = Math.min(x / (PIN_X * width), y / (PIN_Y * height));
+            int cropWidth = Math.max(1, Math.min(w, Math.round(width * scale)));
+            int cropHeight = Math.max(1, Math.min(h, Math.round(height * scale)));
+            int left = Math.max(0, Math.min(w - cropWidth, Math.round(x - cropWidth * PIN_X)));
+            int top = Math.max(0, Math.min(h - cropHeight, Math.round(y - cropHeight * PIN_Y)));
+            return Bitmap.createBitmap(map, left, top, cropWidth, cropHeight);
         }
 
         Card(Context context, JSONObject snapshot, boolean preview) {
@@ -176,7 +192,9 @@ public abstract class LeapWidget extends AppWidgetProvider {
             boolean small = size == 2;
             boolean large = size == 6;
             boolean showMetrics = large && height >= 206;
-            boolean showMap = showMetrics && snapshot.optBoolean("canLocate");
+            boolean canLocate = showMetrics && snapshot.optBoolean("canLocate");
+            boolean demo = snapshot.optBoolean("simulated");
+            boolean showMap = canLocate && (demo || map != null);
             String model = snapshot.optString("vehicleArt");
             int art = "c10".equals(model) ? R.drawable.leap_widget_vehicle_c10 :
                 "b10".equals(model) ? R.drawable.leap_widget_vehicle_b10 : 0;
@@ -199,8 +217,8 @@ public abstract class LeapWidget extends AppWidgetProvider {
 
             RemoteViews view = layout(R.layout.leap_widget);
             background(view, R.id.widget_root, dark ? R.drawable.leap_widget_bg_dark : R.drawable.leap_widget_bg);
-            view.setInt(R.id.widget_overview, "setBackgroundColor",
-                context.getColor(dark ? R.color.widget_overview_dark : R.color.widget_overview_light));
+            int overview = context.getColor(dark ? R.color.widget_overview_dark : R.color.widget_overview_light);
+            view.setInt(R.id.widget_panel, "setBackgroundColor", overview);
             view.setViewPadding(R.id.widget_overview, dp(layout.side), dp(vertical), dp(layout.side), dp(vertical));
             text(view, R.id.widget_name, vehicle, ink);
             text(view, R.id.widget_report_time, bodyWidth >= (sentry ? 286 : 244) ? reportTime + " 更新" : reportTime, muted);
@@ -217,28 +235,39 @@ public abstract class LeapWidget extends AppWidgetProvider {
             visible(view, R.id.widget_sentry, sentry);
             view.setTextColor(R.id.widget_sentry, sentryInk);
 
-            visible(view, R.id.widget_vehicle_slot, art != 0);
+            boolean splitReading = art != 0 || showMap;
+            visible(view, R.id.widget_vehicle_slot, splitReading);
+            visible(view, R.id.widget_vehicle, art != 0);
             if (art != 0) view.setImageViewResource(R.id.widget_vehicle, art);
             // Match the readout/car and readout/details weights in leap_widget.xml.
             float available = height - layout.actionHeight - 2 * vertical - nameSize * 1.25f;
-            readings(view, layout, art == 0 ? bodyWidth : 16 + (bodyWidth - 16) * 5 / 9,
+            readings(view, layout, splitReading ? 16 + (bodyWidth - 16) * 5 / 9 : bodyWidth,
                 showMetrics ? (available - 4) / 2.8f : available, large, small);
             visible(view, R.id.widget_details, showMetrics);
             visible(view, R.id.widget_map, showMap);
             view.removeAllViews(R.id.widget_map);
             if (showMap) {
-                RemoteViews location = layout(R.layout.leap_widget_map);
-                boolean demo = snapshot.optBoolean("simulated");
-                visible(location, R.id.widget_roads, demo || map != null);
-                if (map != null) location.setImageViewBitmap(R.id.widget_roads, map);
-                else location.setImageViewResource(R.id.widget_roads, dark ? R.drawable.leap_widget_roads_dark : R.drawable.leap_widget_roads_light);
-                visible(location, R.id.widget_map_pin, demo);
-                background(location, R.id.widget_place, dark ? R.drawable.leap_widget_action_dark : R.drawable.leap_widget_action);
-                text(location, R.id.widget_place_name, demo ? "世纪公园  ›" : map != null ? "高德地图  ›" : "车辆位置  ›", ink);
-                visible(location, R.id.widget_place_description, map == null);
-                text(location, R.id.widget_place_description, demo ? "演示位置" : "在 App 中查看", muted);
-                if (!preview) location.setOnClickPendingIntent(R.id.widget_location, openLocation(context));
-                view.addView(R.id.widget_map, location);
+                RemoteViews backdrop = layout(R.layout.leap_widget_map);
+                visible(backdrop, R.id.widget_demo_roads, demo);
+                visible(backdrop, R.id.widget_map_pin, demo);
+                visible(backdrop, R.id.widget_roads, !demo);
+                if (demo) backdrop.setImageViewResource(R.id.widget_demo_roads,
+                    dark ? R.drawable.leap_widget_roads_dark : R.drawable.leap_widget_roads_light);
+                else backdrop.setImageViewBitmap(R.id.widget_roads, mapViewport(width, height - layout.actionHeight));
+                backdrop.setInt(R.id.widget_map_shade, "setColorFilter", overview);
+                backdrop.setInt(R.id.widget_header_shade, "setColorFilter", overview);
+                view.addView(R.id.widget_map, backdrop);
+            }
+            // Only the open area below the car opens the map. The rest still opens the app.
+            visible(view, R.id.widget_location, canLocate);
+            if (!preview) view.setOnClickPendingIntent(R.id.widget_location, canLocate ? openLocation(context) : null);
+            if (canLocate) {
+                background(view, R.id.widget_place, dark ? R.drawable.leap_widget_action_dark : R.drawable.leap_widget_action);
+                view.setTextViewTextSize(R.id.widget_place_name, TypedValue.COMPLEX_UNIT_DIP, layout.label);
+                view.setTextViewTextSize(R.id.widget_place_description, TypedValue.COMPLEX_UNIT_DIP, layout.label - 1);
+                text(view, R.id.widget_place_name, demo ? "世纪公园  ›" : map != null ? "高德地图  ›" : "车辆位置  ›", ink);
+                visible(view, R.id.widget_place_description, map == null);
+                text(view, R.id.widget_place_description, demo ? "演示位置" : "在 App 中查看", muted);
             }
             visible(view, R.id.widget_metrics, showMetrics);
             view.removeAllViews(R.id.widget_metrics);
