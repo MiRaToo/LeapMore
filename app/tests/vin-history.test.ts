@@ -1,12 +1,13 @@
 import 'fake-indexeddb/auto';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readDataset, saveDataset, updateDatasets } from '../src/data/localDatabase.ts';
+import { readDataset, saveDataset, deleteDataset } from '../src/data/localDatabase.ts';
 import { rememberPhoneHistory, clearVinView, readVinHistory, readVinTrack, type VinSource } from '../src/data/vinHistory.ts';
 import { ledgerKey, savedLedgerKey, trackPrefix } from '../src/data/ha/cacheKeys.ts';
 import { combineTrips, combineCharges } from '../src/data/combinedRecords.ts';
-import { copyKey, mergeLocalHistory } from '../src/data/historyTransfer.ts';
-import { copyHistory, type HistoryCopy, includeCopy } from '../src/data/historyCopy.ts';
+import { loadVehicleHistory } from '../src/data/vinHistory.ts';
+import { clearVehicleArchive, readVehicleArchive, storeVehicleRows, vehicleHistoryScope } from '../src/data/vehicleHistory.ts';
+import { copyHistory, includeCopy } from '../src/data/historyCopy.ts';
 import type { Charge, Trip } from '../src/data/ha/measurements.ts';
 
 const settings = { capacityKwh: 60, acEfficiency: 90, dcEfficiency: 90 };
@@ -118,25 +119,132 @@ test('old scoped window is used only if saved records are missing', async () => 
   assert.equal((await read(vin)).trips.length,0);
 });
 
-test('one-tap merge is local, atomic and idempotent, with destination prices and access taking priority', async () => {
-  const vin = 'LFA00000000000008', scope = 'paired-8';
-  const owner = {scope,vin,location:false};
-  const incoming = {...copyHistory({trips:[{...trip,route:[point]}],charges:[charge]}, true,
-    {get:()=>23.45,rate:{get:()=>1.5}}),vin};
-  await assert.rejects(mergeLocalHistory({...owner,vin:'LFB00000000000008'},incoming,signal));
-  const cancelled = new AbortController();
-  cancelled.abort();
-  await assert.rejects(mergeLocalHistory(owner,incoming,cancelled.signal),{name:'AbortError'});
-  assert.equal(await readDataset(copyKey(owner)), undefined);
-  await saveDataset('charge-fees:' + scope,[{ids:[incoming.charges[0].id],amount:18}]);
-  await Promise.all([mergeLocalHistory(owner,incoming,signal),mergeLocalHistory(owner,incoming,signal)]);
-  const saved = (await readDataset<HistoryCopy>(copyKey(owner)))!;
-  assert.deepEqual([saved.trips.length,saved.charges.length],[1,1]);
-  assert.equal(saved.trips[0].route.length,0);
-  assert.equal(saved.charges[0].position,undefined);
-  assert.equal(incoming.charges[0].position?.lat,31);
-  assert.deepEqual(await readDataset('charge-fees:' + scope),[{ids:[incoming.charges[0].id],amount:18}]);
-  assert.deepEqual(await readDataset('charge-rates:' + scope),incoming.rates);
-  await assert.rejects(updateDatasets([copyKey(owner),'bad-value'],()=>[null,()=>{}],signal));
-  assert.deepEqual(await readDataset(copyKey(owner)),saved);
+const load = (vin:string, location = true, first = false) =>
+  loadVehicleHistory(vin,name(vin, first),location,settings,signal);
+
+test('upgrade imports current and previous ledgers, phone caches and standalone copies without consuming them', async () => {
+  const vin = 'LFA00000000000008', old = name(vin,true), current = name(vin);
+  const original = {trips:[trip],charges:[charge]};
+  const duplicate = copyHistory(original,true);
+  const independent = copyHistory({trips:[{...trip,startedAt:2e6,endedAt:3e6}],charges:[]},true);
+  const legacy = 'copied-history:' + JSON.stringify([current.owner,vin]);
+  await saveDataset(old.ledger!,original);
+  await saveDataset(current.ledger!,duplicate);
+  await saveDataset(legacy,independent);
+  await saveDataset('charge-fees:' + old.owner,[{ids:[charge.id],amount:23.45}]);
+  await saveDataset('charge-rates:' + old.owner,[{ids:[charge.id],amount:0}]);
+  await rememberPhoneHistory('account-8',[{id:'phone',vin}]);
+  await saveDataset('cloud-charges:account-8:phone',{rows:[{...charge,startedAt:4e6,endedAt:5e6}]});
+  const before = await load(vin);
+  assert.deepEqual([before.trips.length,before.charges.length],[2,2]);
+  assert.deepEqual(await readDataset(old.ledger!),original);
+  assert.deepEqual(await readDataset(legacy),independent);
+  await Promise.all([load(vin), load(vin,false,true)]);
+  for (const key of [old.ledger!, current.ledger!,legacy,'cloud-charges:account-8:phone','charge-fees:'+old.owner,'charge-rates:'+old.owner]) await deleteDataset(key);
+  const after = await load(vin,true,true);
+  assert.deepEqual([after.trips.length,after.charges.length],[2,2]);
+  assert.equal(after.fees.get(duplicate.charges[0].id),23.45);
+  assert.equal(after.rates.get(duplicate.charges[0].id),0);
+  assert.equal(after.charges.find(row=>row.id===duplicate.charges[0].id)?.position?.lat,31);
+  assert.equal((await load('LFB00000000000008')).charges.length,0);
+  assert.equal(vehicleHistoryScope(vin),vehicleHistoryScope(vin.toLowerCase()));
+  assert.throws(()=>vehicleHistoryScope('000008'));
+});
+
+test('an interrupted upgrade leaves the input usable and a restricted reader cannot destroy saved locations', async () => {
+  const vin = 'LFA00000000000009', original = { trips:[{...trip,route:[{...point,at:120000}]}],charges:[charge] };
+  const owner = name(vin);
+  await saveDataset(owner.ledger!,original);
+  const abort = new AbortController();
+  abort.abort();
+  await assert.rejects(loadVehicleHistory(vin,owner,true,settings,abort.signal),{name:'AbortError'});
+  assert.deepEqual(await readDataset(owner.ledger!),original);
+  assert.equal((await readVehicleArchive(vin,true,signal)).trips.length,0);
+  const limited = await load(vin,false);
+  assert.doesNotMatch(JSON.stringify(limited), /"lat"|"lon"|"position"/);
+  await load(vin,true);
+  await deleteDataset(owner.ledger!);
+  await storeVehicleRows(vin,original,false,signal);
+  const restored = await load(vin,true,true);
+  assert.equal(restored.trips[0].route.length,1);
+  assert.equal(restored.charges[0].position?.lat,31);
+  assert.doesNotMatch(JSON.stringify(await load(vin,false)), /"lat"|"lon"|"position"/);
+  await assert.rejects(async()=>storeVehicleRows('LFB00000000000009',original,true,signal,restored));
+});
+
+test('clear applies only to this VIN, and stale snapshots cannot re-import old rows', async () => {
+  const vin='LFA00000000000010', other='LFB00000000000010';
+  for (const car of [vin,other]) {
+    await saveDataset(name(car,true).ledger!,{ trips:[trip],charges:[charge] });
+    await load(car);
+    await saveDataset('charge-fees:'+vehicleHistoryScope(car),[{ids:['test'],amount:7}]);
+  }
+  await clearVehicleArchive(vin);
+  await storeVehicleRows(vin,{trips:[trip],charges:[charge]},true,signal);
+  for (const first of [true,false]) assert.equal((await load(vin,true,first)).trips.length,0);
+  assert.equal(await readDataset('charge-fees:'+vehicleHistoryScope(vin)),undefined);
+  assert.equal((await load(other)).trips.length,1);
+  assert.ok(await readDataset('charge-fees:'+vehicleHistoryScope(other)));
+  assert.ok(await readDataset(name(vin,true).ledger!));
+});
+
+test('an unreadable legacy bucket does not block another source and retries on the next open', async () => {
+  const vin='LFA00000000000011', old = name(vin,true);
+  await saveDataset(old.ledger!,{trips:null});
+  await saveDataset(name(vin).ledger!,{trips:[],charges:[charge]});
+  const partial = await load(vin);
+  assert.ok(partial.incomplete);
+  assert.equal(partial.charges.length,1);
+  await saveDataset(old.ledger!,{trips:[trip],charges:[]});
+  const repaired = await load(vin);
+  assert.ok(!repaired.incomplete);
+  assert.equal(repaired.trips.length,1);
+});
+
+test('saved high-resolution and preview routes survive source removal without leaking through a narrower grant', async () => {
+  const vin = 'LFA00000000000012', source = name(vin,true).ledger!;
+  await saveDataset(source,{trips:[trip],charges:[]});
+  const keys = [20000,120].map(size=>trackPrefix(previous,vin)+'"old":'+size);
+  for (const key of keys) await saveDataset(key,[{at:110000,position:{...point,at:110000}}]);
+  await load(vin);
+  for (const key of [source,...keys]) await deleteDataset(key);
+  const full = await load(vin);
+  const track = full.tracks.get(full.trips[0].id)!;
+  assert.equal((await readVinTrack(track,full.trips[0],true))[0].position?.lat,31);
+  assert.equal((await readVinTrack(track,full.trips[0],false))[0].position?.lat,31);
+  assert.equal((await load(vin,false)).tracks.size,0);
+  await clearVehicleArchive(vin);
+  assert.equal((await readVinTrack(track,full.trips[0],false)).length,0);
+});
+
+test('older 90-day cache and later 7-day cache are both recovered if no saved ledger exists', async () => {
+  const vin='LFA00000000000013';
+  await saveDataset(ledgerKey({...previous,days:90},vin),{trips:[trip],charges:[]});
+  await saveDataset(ledgerKey({...previous,days:7},vin),{trips:[{...trip,id:'ha-trip-new',startedAt:9e6,endedAt:10e6}],charges:[charge]});
+  const upgraded=await load(vin);
+  assert.deepEqual([upgraded.trips.length,upgraded.charges.length],[2,1]);
+});
+
+test('quota failure rolls back all VIN writes, legacy sources remain readable and retry works', async () => {
+  const vin='LFA00000000000014', source=name(vin,true).ledger!;
+  await saveDataset(source,{trips:[trip],charges:[charge]});
+  const put=IDBObjectStore.prototype.put;
+  let writes=0;
+  IDBObjectStore.prototype.put=function(value,key) {
+    if (String(key).startsWith('records:'+vehicleHistoryScope(vin)+':') && ++writes===2) {
+      throw new DOMException('Synthetic quota','QuotaExceededError');
+    }
+    return put.call(this,value,key);
+  };
+  try {
+    const first=await load(vin);
+    assert.equal(first.incomplete,true);
+    assert.deepEqual([first.trips.length,first.charges.length],[1,1]);
+  } finally { IDBObjectStore.prototype.put=put; }
+  const partial=await readVehicleArchive(vin,true,signal);
+  assert.deepEqual([partial.trips.length,partial.charges.length],[0,0]);
+  assert.ok(await readDataset(source));
+  await load(vin);
+  const retry=await readVehicleArchive(vin,true,signal);
+  assert.deepEqual([retry.trips.length,retry.charges.length],[1,1]);
 });

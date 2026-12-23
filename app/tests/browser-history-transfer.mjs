@@ -1,58 +1,69 @@
-// Uses a disposable Chromium profile and the IndexedDB implementation in the app.
+// Exercise upgrade, automatic same-VIN history and source removal in a disposable browser.
 import assert from 'node:assert/strict';
 import { browser } from './cdp.mjs';
+import { openPhoneRecords, shows, until } from './backend-integration.mjs';
 
 const app = new URL(process.env.LEAPMORE_DEMO_ORIGIN);
 assert.equal(app.hostname, '127.0.0.1');
 assert.equal(new URL(process.env.LEAPMORE_CDP_ORIGIN).hostname, '127.0.0.1');
 const tab = await browser('about:blank', 375, 812);
 const clear = () => tab.send('Storage.clearDataForOrigin', {origin:app.origin,storageTypes:'all'});
+const vin = 'TEST0000000000001';
 try {
   await clear();
   await tab.send('Network.enable');
   await tab.send('Network.setBlockedURLs', {urls:['https://*','http://*.leapmotor.com/*','http://*.leapmotor.cn/*']});
   await tab.navigate(app.origin + '/#/login');
   const result = await tab.run(`(async () => {
-    const {mergeLocalHistory,copyKey} = await import('/src/data/historyTransfer.ts');
-    const {updateDatasets,saveDataset,readDataset} = await import('/src/data/localDatabase.ts');
-    const {copyHistory} = await import('/src/data/historyCopy.ts');
+    const {loadVehicleHistory} = await import('/src/data/vinHistory.ts');
+    const {readVehicleArchive, storeVehicleRows} = await import('/src/data/vehicleHistory.ts');
+    const {saveDataset,readDataset,deleteDataset} = await import('/src/data/localDatabase.ts');
     const check = (ok, label) => { if (!ok) throw new Error(label); return label; };
     const rejects = fn => Promise.resolve().then(fn).then(()=>false,()=>true);
-    const origin = {vin:'TEST0000000000001',scope:'phone',location:true};
-    const destination = {...origin,scope:'paired',location:false};
-    const isolated = {...destination,vin:'TEST0000000000002'};
+    const vin = '${vin}', other = 'TEST0000000000002';
+    const settings = {capacityKwh:60,acEfficiency:90,dcEfficiency:90};
     const signal = new AbortController().signal;
-    const point = {lat:30,lon:120,at:900,coordinate:'wgs84'};
-    const data = copyHistory({trips:[{id:'private',source:'ha',startedAt:900,endedAt:2300,route:[point],speeds:[],distanceKm:8}],
-      charges:[{id:'private',source:'ha',startedAt:4000,endedAt:5000,position:point,powers:[],kwh:4}]}, true,
-      {get:()=>10.5,rate:{get:()=>1.5}});
-    const merge = (target=destination, abort=signal) => mergeLocalHistory(target,{...data,vin:origin.vin},abort);
-    const tests = [];
-    tests.push(check(await rejects(()=>merge(isolated)) && !await readDataset(copyKey(isolated)),'another VIN cannot receive the copy'));
-    tests.push(check(await rejects(()=>merge({...destination,scope:''})),'no account scope'));
+    const load = (owner,location=true) => loadVehicleHistory(vin,{owner},location,settings,signal);
+    const end = Date.now()-60000;
+    const point = {lat:30,lon:120,at:end-500,coordinate:'wgs84'};
+    const source = 'ha-saved-records:'+JSON.stringify(['old','https://old.invalid',vin]);
+    const account = 'old-account';
+    await saveDataset('vin-history-sources:'+vin,[{owner:account,ledger:source}]);
+    await saveDataset(source, {trips:[{id:'ha-trip-old',source:'ha',startedAt:end-3600000,endedAt:end-2400000,route:[],speeds:[],distanceKm:8}],
+      charges:[{id:'ha-charge-old',source:'ha',startedAt:end-1800000,endedAt:end,position:point,powers:[],type:'ac',kwh:4,gridKwh:5,partial:false}]});
+    await saveDataset('charge-fees:'+account,[{ids:['ha-charge-old'],amount:23.45}]);
+    await saveDataset('charge-rates:'+account,[{ids:['ha-charge-old'],amount:0}]);
+    const tests=[];
     const aborted = new AbortController();
     aborted.abort();
-    tests.push(check(await rejects(()=>merge(destination,aborted.signal)) && !await readDataset(copyKey(destination)),
-      'cancelled operation creates no copy'));
-    await Promise.all([merge(), merge()]);
-    const saved = await readDataset(copyKey(destination));
-    tests.push(check(saved.trips.length===1 && saved.charges.length===1, 'concurrent merges are idempotent'));
-    tests.push(check(saved.trips[0].route.length===0 && !saved.charges[0].position && saved.trips[0].id!=='private',
-      'receiving with no location grant discards coordinates and source ids'));
-    tests.push(check((await readDataset('charge-fees:paired'))[0].amount===10.5 && (await readDataset('charge-rates:paired'))[0].amount===1.5,
-      'manual charge fees and unit prices commit together'));
-    const full = {...origin,scope:'full'};
-    await merge(full);
-    tests.push(check((await readDataset(copyKey(full))).trips[0].route.length===1, 'authorized copy retains a deliberately included route'));
-    await saveDataset('source','intact');
-    await saveDataset('prior',77);
-    const failed = await rejects(()=>updateDatasets(['prior','later'],()=>[42,()=>{}],signal));
-    tests.push(check(failed && (await readDataset('source'))==='intact' && (await readDataset('prior'))===77 &&
-      await readDataset('later')===undefined,'write failure rolls back every record, keeping the source intact'));
+    tests.push(check(await rejects(()=>loadVehicleHistory(vin,{owner:'new'},true,settings,aborted.signal)) &&
+      !!await readDataset(source),'cancelled upgrade retains the source'));
+    const rows = await load('new');
+    tests.push(check(rows.charges.length===1 && !!rows.charges[0].position && rows.trips.length===1,'automatic import after switch'));
+    tests.push(check(await rejects(()=>storeVehicleRows(other,rows,true,signal,rows)) &&
+      (await readVehicleArchive(other,true,signal)).charges.length===0,'another VIN remains isolated'));
+    const limited = await load('limited',false);
+    tests.push(check(!limited.charges[0].position && !limited.tracks.size,'current location restriction'));
+    await Promise.all([load('new'),load('another')]);
+    tests.push(check(!!await readDataset(source),'repeated reads preserve old source'));
+    await deleteDataset(source);
+    await deleteDataset('charge-fees:'+account);
+    await deleteDataset('charge-rates:'+account);
+    const saved = await load('independent');
+    tests.push(check(saved.charges.length===1 && saved.trips.length===1 && saved.charges[0].position.lat===30 &&
+      saved.fees.get(saved.charges[0].id)===23.45 && saved.rates.get(saved.charges[0].id)===0,
+      'VIN archive survives loss of the account cache with prices and location intact'));
     return tests;
   })()`);
-  assert.equal(result.length, 8);
-  for (const label of result) console.log('PASS', label);
+  for (const label of result) console.log('PASS',label);
+  await openPhoneRecords(tab, app.origin, vin);
+  await tab.run('location.hash="/data-management?open=transfer"');
+  await shows(tab,'导出本机记录 CSV');
+  assert.equal(await tab.run('!!document.querySelector("dialog[open], [aria-label=合并本机历史]")'),false);
+  await tab.run('location.hash="/records?tab=charges"');
+  await shows(tab,'23.45');
+  await until(tab,'document.querySelectorAll(".trip-row").length===1','single charge');
+  console.log('PASS upgraded UI shows the charge once with no manual merge flow');
   assert.deepEqual(tab.errors, []);
 } finally {
   await tab.navigate('about:blank').catch(()=>{});

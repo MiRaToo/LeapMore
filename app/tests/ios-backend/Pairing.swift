@@ -157,7 +157,7 @@ final class Pairing: XCTestCase {
         }
         save.tap()
         XCTAssertTrue(fileBar.waitForNonExistence(timeout: 12))
-        _ = try label("合并本机历史")
+        _ = try label("导出本机记录 CSV")
         XCTAssertTrue(saveAgain.waitForNonExistence(timeout: 12))
         saveScreen("Returned from local save")
     }

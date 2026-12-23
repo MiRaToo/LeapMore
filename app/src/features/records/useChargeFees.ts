@@ -1,10 +1,11 @@
 import { useCallback, useMemo } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { readDataset, updateDataset } from '../../data/localDatabase';
+import { copyId } from '../../data/historyCopy';
 import type { VinHistory } from '../../data/vinHistory';
 import type { Charge } from '../../data/ha/measurements';
 
-type ChargeKey = Pick<Charge, 'id' | 'sampledId'>;
+type ChargeKey = Pick<Charge, 'id' | 'sampledId' | 'startedAt' | 'endedAt'>;
 type SavedFee = { ids: string[]; amount: number; automatic?: boolean };
 
 export function useChargeFees(scope: string, aliases?: Map<string, string[]>, ownedLegacyScope = '', previous?: VinHistory) {
@@ -28,9 +29,11 @@ function useChargeAmounts(kind: 'charge-fees' | 'charge-rates', scope: string, a
     for (const fee of query.data ?? []) for (const id of fee.ids) amounts.set(id, fee.automatic ? undefined : fee.amount);
     return amounts;
   }, [query.data]);
-  const idsFor = useCallback((charge: ChargeKey) => [
-    charge.id, ...(charge.sampledId ? [charge.sampledId] : []), ...(aliases?.get(charge.id) ?? []),
-  ], [aliases]);
+  const idsFor = useCallback((charge: ChargeKey) => {
+    const ids = [copyId('charge', charge), charge.id, ...(charge.sampledId ? [charge.sampledId] : []),
+      ...(aliases?.get(charge.id) ?? [])];
+    return scope.startsWith('vin-v1:') && charge.endedAt != null ? ids.filter(id => id.startsWith('copy-charge-')) : ids;
+  }, [aliases, scope]);
   const get = useCallback((charge: ChargeKey) => {
     const ids = idsFor(charge);
     for (const id of ids) if (byId.has(id)) return byId.get(id);
@@ -47,7 +50,7 @@ function useChargeAmounts(kind: 'charge-fees' | 'charge-rates', scope: string, a
         return false;
       });
       if (amount !== null) other.push({ ids: [...ids], amount });
-      else if (Array.from(ids).some(id => inherited?.has(id))) other.push({ ids: [...ids], amount: 0, automatic: true });
+      else if (scope.startsWith('vin-v1:') || Array.from(ids).some(id => inherited?.has(id))) other.push({ ids: [...ids], amount: 0, automatic: true });
       return other;
     });
     client.setQueryData([storageKey], saved);

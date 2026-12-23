@@ -10,7 +10,7 @@ import { flushSync } from 'react-dom';
 import type { ComponentProps, MouseEvent, ReactNode } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { ChildPageLink, useOpenChildPage, useReturnToParent, useSavedPageView } from '../../ui/pageNavigation';
+import { ChildPageLink, useOpenChildPage, useSavedPageView } from '../../ui/pageNavigation';
 import { PullToRefresh } from '../../ui/PullToRefresh';
 import { SettingsPage } from '../settings/SettingsPage';
 import { backendConnectionStatus } from '../account/connectionStatus';
@@ -43,7 +43,6 @@ import { DetailMetrics, MoreTripMetrics, ExpandableMetrics, RecordFaces, useReco
 import { useRecordTemperatures } from './useRecordTemperature';
 import { VirtualRecordRows } from './VirtualRecordRows';
 import { RecordRow, recordViews, type RecordView, demoPlace } from './RecordRow';
-import { TransferHistory } from './TransferHistory';
 import { ExportArchive } from './ExportArchive';
 import { ExportRecords } from './ExportRecords';
 
@@ -306,7 +305,7 @@ export function RecordsPage({ tab, active, view, changeView, readings }: {
       close={() => setExportId(undefined)} saved={() => { setExportId(undefined); m.setToast('已导出充电记录'); }} />}
     {selected && <Sheet title={'删除' + label} dismissOnBackdrop={false} swipeToClose={!deleting} close={() => { if (!deleting) setPendingDelete(undefined); }}>
       <p>{stamp(selected.startedAt)} · {'kwh' in selected ? liveReading(selected.kwh, 'kWh') : liveReading(selected.distanceKm, 'km')}</p>
-      <p className="muted">仅从本机的{label}列表和导出中移除。云端和 Home Assistant 上的记录会保留。</p>
+      <p className="muted">将从本机这辆车的{label}列表和导出中移除，其他账号查看同一辆车时也会生效。服务器上的记录会保留。</p>
       {deleteIssue && <Hint kind="err">{deleteIssue}</Hint>}
       <SheetButtons cancel={() => { if (!deleting) setPendingDelete(undefined); }} action={() => void confirmDelete()}
         label={deleting ? '正在删除…' : '确认删除'} disabled={deleting} danger />
@@ -314,7 +313,7 @@ export function RecordsPage({ tab, active, view, changeView, readings }: {
     <div className="page records-page" data-platform={Capacitor.getPlatform()}>
     <PullToRefresh enabled={active && permitted} refreshing={refreshing} onRefresh={refresh} label="刷新记录" />
     {!permitted ? <MileageNotice /> : <>
-      {m.vinHistoryError && <Hint kind="warn">暂时无法合并本机其他账号的历史，当前连接的记录仍可查看。</Hint>}
+      {m.vinHistoryError && <Hint kind="warn">部分本机历史暂未归档，请检查存储空间。原始记录仍保留。</Hint>}
       {m.usesHA && (m.recordService.issue || m.ha.error) && <RecordConnectionNotice key={m.tripScope} />}
       {!m.recordsViaBackend && m.source === 'ha' && !m.ha.vin && <Hint>{m.ha.identifying ? '正在识别 HA 车辆…' : '需要连接 HA 并识别到车辆。'} <Link className="link" to="/ha">设置 HA</Link></Hint>}
       {cloudRecords && m.background.supported && !m.background.active && !m.background.busy &&
@@ -924,7 +923,7 @@ export function RecordsSource() {
     </Section>)}
     <Section title="相关设置">
       <Row icon="bolt" title="电价设置" onClick={() => setSettings({ setting: 'tariff' }, { state: { ...state, tariffFromSettings: true } })} />
-      <Row icon="file" title="数据管理" to="/data-management" keepOrigin sub="导出、合并与清除本机记录" />
+      <Row icon="file" title="数据管理" to="/data-management" keepOrigin sub="导出与清除本机记录" />
     </Section>
     {settings.get('setting') === 'tariff' && <TariffSheet close={closeTariff} />}
     {selection && m.ha.config && <Sheet title={viaBackend ? '后端同步范围' : 'Recorder 同步范围'} close={() => setSelection(false)} className="ha-range">
@@ -953,7 +952,7 @@ function ClearRecords({ close }: { close: () => void }) {
       close();
     } catch (error) {
       setIssue(error instanceof UnverifiedClearTarget ?
-        m.recordsViaBackend ? '无法核对当前车辆。请先在账号与连接中确认车辆，再重试。' :
+        m.mode !== 'ha' ? '无法核对当前车辆。请先在账号与连接中确认车辆，再重试。' :
           '无法核对当前车辆。请先在 HA 同步设置中确认车辆，再重试。' :
         '清除未完成，请检查本机记录后重试。');
     }
@@ -961,7 +960,7 @@ function ClearRecords({ close }: { close: () => void }) {
   }
   return <Sheet title="清除本机记录？" sub={isVehicleVin(vin) ? '本车 · 尾号 ' + vin.slice(-4) : undefined}
     close={busy ? undefined : close} dismissOnBackdrop={false} swipeToClose={!busy}>
-    <p id={description} className="confirm-desc">将清除当前连接下本车的本机记录，隐藏其他账号已合并的历史，并暂停本机记录和自动同步。其他账号的原记录和服务器数据保留。建议先导出备份。</p>
+    <p id={description} className="confirm-desc">将清除这辆车的本机历史、手填电费和单价，影响本机上使用这辆车的所有账号。当前采集和自动同步将暂停，其他车辆和服务器数据不受影响。建议先导出备份。</p>
     <form onSubmit={event => { event.preventDefault(); void clear(); }}>
       <label className="small">输入「{clearConfirmation}」确认
         <span className="field"><input aria-label="输入清除本机记录" aria-describedby={description} disabled={busy}
@@ -976,46 +975,25 @@ function ClearRecords({ close }: { close: () => void }) {
   </Sheet>;
 }
 
-type DataAction = 'csv' | 'archive' | 'transfer' | 'clear';
+type DataAction = 'csv' | 'archive' | 'clear';
 
 export function DataManagement() {
   const m = useModelContext();
-  const { key, search } = useLocation();
-  const returnFromTransfer = useReturnToParent('/data-management');
-  const requested = new URLSearchParams(search).get('open') === 'transfer';
-  const handledRequest = useRef<string>();
   const [action, setAction] = useState<{ type: DataAction; scope: string }>();
   const permitted = m.canSee('mileage');
-  const owner = m.historyOwner && JSON.stringify(m.historyOwner);
   const scopes = {
     csv: permitted ? m.tripScope : null,
     archive: permitted ? m.ha.archiveExport?.key : null,
-    transfer: owner,
-    clear: JSON.stringify([m.profileScope, m.vehicleId, m.ha.config?.localScope, m.ha.vin]),
+    clear: JSON.stringify([m.profileScope, m.vehicleId, m.vehicle?.vin, m.ha.config?.localScope, m.ha.vin]),
   };
   function open(type: DataAction) {
     const scope = scopes[type];
     if (scope) setAction({ type, scope });
   }
   const visible = action && action.scope === scopes[action.type] ? action.type : null;
-  // A cold link may arrive before the vehicle list and permissions. Consume
-  // it once per navigation and never reopen an old form for another owner.
-  useEffect(() => {
-    if (!requested) handledRequest.current = undefined;
-    else if (owner && handledRequest.current !== key) {
-      handledRequest.current = key;
-      setAction({ type: 'transfer', scope: owner });
-    }
-  }, [requested, owner, key]);
   useEffect(() => { if (action && !visible) setAction(undefined); }, [action, visible]);
-  function close() {
-    setAction(undefined);
-    if (requested && visible === 'transfer') returnFromTransfer();
-  }
+  function close() { setAction(undefined); }
   return <SettingsPage title="数据管理" back="/mine" className="records-source records-data">
-    {requested && !owner && <Hint>合并前需要核对完整车架号和当前里程权限。
-      <ChildPageLink className="link" to={m.mode === 'ha' ? '/ha' : '/backend'}>账号与连接</ChildPageLink>
-    </Hint>}
     <Section title="导出">
       <Row icon="file" title="导出本机记录 CSV" label="导出本机记录 CSV"
         sub="按日期导出行程和充电明细" disabled={!permitted} onClick={() => open('csv')} />
@@ -1023,16 +1001,9 @@ export function DataManagement() {
         sub="全部时间的采样和记录，可离线核验" onClick={() => open('archive')} />}
       {!permitted && <p className="tiny muted">当前车辆未授权里程，无法导出记录。</p>}
     </Section>
-    {!m.simulated && <Section title="本机历史">
-      <Row icon="refresh" title="合并本机历史" label="合并本机历史"
-        disabled={!owner}
-        sub={owner ? '自动显示同车记录，可合并保存到当前连接' : !permitted ? '需要当前车辆的里程权限' :
-          '请先在「账号与连接」核对车辆和连接状态'} onClick={() => open('transfer')} />
-    </Section>}
     <Section className="record-clear">
-      <Row icon="trash" title={clearConfirmation} label={clearConfirmation} sub="清除当前连接的记录并隐藏本车已合并历史" onClick={() => open('clear')} />
+      <Row icon="trash" title={clearConfirmation} label={clearConfirmation} sub="清除本机同一车架号的行程和充电历史" onClick={() => open('clear')} />
     </Section>
-    {visible === 'transfer' && <TransferHistory close={close} />}
     {visible === 'archive' && <ExportArchive close={close} />}
     {visible === 'csv' && <ExportRecords {...m.records} close={close} saved={() => { close(); m.setToast('已导出本机记录 CSV'); }} />}
     {visible === 'clear' && <ClearRecords close={close} />}

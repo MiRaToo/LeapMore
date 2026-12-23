@@ -56,23 +56,6 @@ export const saveDatasets = (entries: [string, unknown][], signal?: AbortSignal)
 export const deleteDataset = (key: string) => mutate(store => store.delete(key));
 export const deleteDatasetsWithPrefix = (prefix: string) => mutate(store => store.delete(IDBKeyRange.bound(prefix, prefix + '\uffff')));
 
-// Read-modify-write a group without dropping concurrent changes to individual keys.
-export function updateDatasets(keys: string[], convert: (values: unknown[]) => unknown[], signal: AbortSignal) {
-  if (!keys.length || new Set(keys).size !== keys.length) throw new Error('无效的本机存储目标。');
-  return datasetTransaction<void>('readwrite', (store, finish, fail) => {
-    const previous = keys.map(key => store.get(key));
-    previous[previous.length - 1].onsuccess = () => {
-      try {
-        signal.throwIfAborted();
-        const values = convert(previous.map(request => request.result));
-        if (values.length !== keys.length) throw new Error('本机数据不完整。');
-        keys.forEach((key, index) => store.put(values[index], key));
-        finish();
-      } catch (error) { fail(error); }
-    };
-  }, signal);
-}
-
 export async function updateDataset<T>(key: string, update: (value: T | undefined) => T, signal?: AbortSignal): Promise<T> {
   let value: T;
   await mutate(store => {

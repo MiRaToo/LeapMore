@@ -14,10 +14,12 @@ import type { Charge, Trip } from '../data/ha/measurements';
 import { normalizeRecordPeriod, type RecordPeriod } from '../data/recordPeriod';
 import { combineCharges, combineTrips } from '../data/combinedRecords';
 import { isVehicleVin, normalizedVin } from '../data/ha/discovery';
-import { copyHistory, includeCopy, noHistory, type HistoryCopy } from '../data/historyCopy';
-import { clearVinView, readVinHistory, rememberPhoneHistory } from '../data/vinHistory';
+import { copyHistory, copyId, includeCopy, type HistoryCopy } from '../data/historyCopy';
+import { loadVehicleHistory, rememberPhoneHistory } from '../data/vinHistory';
+import { UnverifiedClearTarget } from '../data/ha/clearTarget';
 import { savedLedgerKey } from '../data/ha/cacheKeys';
-import { clearLegacyTransfer, copyKey } from '../data/historyTransfer';
+import { clearLegacyTransfer } from '../data/historyTransfer';
+import { clearVehicleArchive, pendingVehicleRows, storeVehicleRows, vehicleHistoryScope } from '../data/vehicleHistory';
 import { useChargeFees } from './records/useChargeFees';
 import { allGrants, defaultRecordSource, defaultTariff, sourceUsesHA, sourceUsesPhone, themeAccents, themeModes, useSetting } from '../data/preferences';
 import type { Favorite, Grant, Source, ThemeAccent, ThemeMode } from '../data/preferences';
@@ -812,51 +814,32 @@ function useModel(widgetControl: boolean, setToast: (notice: Notice) => void) {
   const favoriteKey = favoriteScope(mode, cloudKey, ha.config?.localScope, ha.vin, currentId);
   const preferenceKeyFor = (car: Vehicle) => favoriteScope(mode, account ? account + ':' + car.id : '', ha.config?.localScope, ha.vin, car.id);
   const localVehicleName = (car: Vehicle) => names[preferenceKeyFor(car)];
-  // Local annotations belong to the current account, while aliases still join data sources.
-  const recordVehicleScope = (phoneTripScope || haTripScope) && favoriteKey ? JSON.stringify(['private-v2', favoriteKey]) : '';
-  const ownedLegacyScope = mode === 'cloud' ? phoneTripScope : '';
+  // Keep the account key solely for legacy reads and for unverified local sources.
+  const legacyOwner = (phoneTripScope || haTripScope) && favoriteKey ? JSON.stringify(['private-v2', favoriteKey]) : '';
   const historyVin = normalizedVin(mode === 'ha' ? ha.vin : vehicle?.vin);
   const vinLocation = grants.location && !ha.config?.hideLocation;
-  const historyOwner = useMemo(() => !simulated && recordVehicleScope && isVehicleVin(historyVin)
-    ? { scope: recordVehicleScope, vin: historyVin, location: vinLocation } : null,
-  [simulated, recordVehicleScope, historyVin, vinLocation]);
-  const copyStorage = historyOwner ? copyKey(historyOwner) : '';
-  const historyCopy = useQuery({
-    queryKey: ['local-history', copyStorage, vinLocation], enabled: !!copyStorage,
-    networkMode: 'always', staleTime: Infinity, retry: false,
-    queryFn: async () => {
-      const copy = await readDataset<HistoryCopy>(copyStorage);
-      return !copy ? noHistory : vinLocation ? copy : copyHistory(copy, false);
-    },
-  });
-  const mayTransfer = !!historyOwner && (mode === 'ha' ? !!ha.archiveExport && !ha.expired :
-    cloudVehicles.isSuccess && !!cloudVehicles.data?.some(car => car.id === currentId && normalizedVin(car.vin) === historyVin));
-  async function refreshHistoryCopy() {
-    await Promise.all([
-      qc.invalidateQueries({ queryKey: ['local-history', copyStorage] }),
-      qc.invalidateQueries({ queryKey: ['charge-fees:' + recordVehicleScope] }),
-      qc.invalidateQueries({ queryKey: ['charge-rates:' + recordVehicleScope] }),
-    ]);
-  }
-  const verifiedVin = mayTransfer && !expired && grants.mileage && !widgetControl && !ha.historyIssue && !ha.expired &&
+  const historyAuthorized = !simulated && legacyOwner && isVehicleVin(historyVin) &&
+    (mode === 'ha' ? ha.connected && (!!ha.archiveExport ||
+      ha.candidates.some(car => normalizedVin(car.vin) === historyVin)) : cloudVehicles.isSuccess &&
+      !!cloudVehicles.data?.some(car => car.id === currentId && normalizedVin(car.vin) === historyVin));
+  const shareEnded = vehicle?.shared && vehicle.shareExpiresAt && vehicle.shareExpiresAt <= Date.now();
+  const verifiedVin = historyAuthorized && !shareEnded && !expired && grants.mileage && !widgetControl && !ha.historyIssue && !ha.expired &&
     (!(backend || recordBackend.connection) || ha.connected && ha.vin === historyVin) ? historyVin : '';
+  const recordVehicleScope = verifiedVin ? vehicleHistoryScope(verifiedVin) : legacyOwner;
+  const ownedLegacyScope = !verifiedVin && mode === 'cloud' ? phoneTripScope : '';
   const currentLedger = ha.config?.localScope && ha.vin === verifiedVin && verifiedVin
     ? savedLedgerKey(ha.config, verifiedVin) : undefined;
   const vinHistory = useQuery({
-    queryKey: ['vin-history', verifiedVin, recordVehicleScope, currentLedger, vinLocation, energySettings],
+    queryKey: ['vin-history', verifiedVin, legacyOwner, currentLedger, vinLocation, energySettings],
     enabled: !!verifiedVin, networkMode: 'always', staleTime: Infinity, gcTime: 0, retry: false,
-    queryFn: ({ signal }) => readVinHistory(verifiedVin, { owner: recordVehicleScope,
+    queryFn: ({ signal }) => loadVehicleHistory(verifiedVin, { owner: legacyOwner,
       phone: readCloudHistory ? cloudKey : undefined, ledger: currentLedger }, vinLocation, energySettings, signal),
   });
   const previous = verifiedVin ? vinHistory.data : undefined;
-  const supplements = useMemo(() => [
-    ...(historyOwner && historyCopy.data ? [historyCopy.data] : []), ...(previous ? [previous] : []),
-  ], [historyOwner, historyCopy.data, previous]);
   const combineHistory = useCallback((local: HistoryCopy, synced: HistoryCopy, chargesOnly = false) => {
-    let merged = { trips: combineTrips(local.trips, synced.trips), charges: combineCharges(local.charges, synced.charges) };
-    for (const copy of supplements) merged = includeCopy(merged.trips, merged.charges, chargesOnly ? { trips: [], charges: copy.charges } : copy);
-    return merged;
-  }, [supplements]);
+    const merged = { trips: combineTrips(local.trips, synced.trips), charges: combineCharges(local.charges, synced.charges) };
+    return previous ? includeCopy(merged.trips, merged.charges, chargesOnly ? { trips: [], charges: previous.charges } : previous) : merged;
+  }, [previous]);
   const { trips: combinedTrips, charges: combinedCharges } = useMemo(() =>
     combineHistory(cloudRecords, ha.records), [cloudRecords.trips, cloudRecords.charges, ha.records, combineHistory]);
   const localTrack = useCallback((trip?: Trip) => {
@@ -876,27 +859,53 @@ function useModel(widgetControl: boolean, setToast: (notice: Notice) => void) {
   const chargeFees = useChargeFees(recordVehicleScope, combinedCharges.aliases, ownedLegacyScope, previous);
   const removedLocal = useRemovedRecords('deleted-trips', recordVehicleScope, ownedLegacyScope);
   const removedCharges = useRemovedRecords('deleted-charges', recordVehicleScope);
-  const tripsLoading = vinHistory.isLoading || historyCopy.isLoading || removedLocal.isLoading || cloudRecords.restoringFrames || ha.restoringTrips;
-  const chargesLoading = vinHistory.isLoading || historyCopy.isLoading || removedCharges.isLoading || cloudRecords.restoringFrames || cloudRecords.loading || ha.restoringCharges;
+  const tripsLoading = vinHistory.isLoading || removedLocal.isLoading || cloudRecords.restoringFrames || ha.restoringTrips;
+  const chargesLoading = vinHistory.isLoading || removedCharges.isLoading || cloudRecords.restoringFrames || cloudRecords.loading || ha.restoringCharges;
   const visibleCharges = useMemo(() => {
-    const removed = new Set(removedCharges.data);
-    return (rows: Charge[], aliases?: Map<string, string[]>) => removedCharges.isLoading ? [] : !removed.size ? rows : rows.filter(row =>
-      !removed.has(row.id) && !(row.sampledId && removed.has(row.sampledId)) && !aliases?.get(row.id)?.some(id => removed.has(id)));
-  }, [removedCharges.data, removedCharges.isLoading]);
+    const removed = new Set([...(removedCharges.data ?? []), ...(previous?.legacyRemoved?.charges ?? [])]);
+    const cutoff = previous?.cleared ?? 0;
+    return (rows: Charge[], aliases?: Map<string, string[]>) => removedCharges.isLoading ? [] : !removed.size && !cutoff ? rows : rows.filter(row =>
+      (row.endedAt == null || row.endedAt > cutoff) &&
+      !removed.has(row.id) && !removed.has(copyId('charge', row)) && !(row.sampledId && removed.has(row.sampledId)) && !aliases?.get(row.id)?.some(id => removed.has(id)));
+  }, [removedCharges.data, removedCharges.isLoading, previous]);
   const records = useMemo(() => {
-    const trips = new Set(removedLocal.data);
+    const trips = new Set([...(removedLocal.data ?? []), ...(previous?.legacyRemoved?.trips ?? [])]);
+    const cutoff = previous?.cleared ?? 0;
     return {
-      trips: removedLocal.isLoading ? [] : !trips.size ? rawRecords.trips : rawRecords.trips.filter(trip =>
-        !trips.has(trip.id) && !trip.formerIds?.some(id => trips.has(id)) && !combinedTrips?.aliases.get(trip.id)?.some(id => trips.has(id))),
+      trips: removedLocal.isLoading ? [] : !trips.size && !cutoff ? rawRecords.trips : rawRecords.trips.filter(trip =>
+        (trip.endedAt == null || trip.endedAt > cutoff) &&
+        !trips.has(trip.id) && !trips.has(copyId('trip', trip)) && !trip.formerIds?.some(id => trips.has(id)) && !combinedTrips?.aliases.get(trip.id)?.some(id => trips.has(id))),
       charges: visibleCharges(rawRecords.charges, combinedCharges?.aliases),
     };
-  }, [removedLocal.data, removedLocal.isLoading, visibleCharges, rawRecords, combinedTrips, combinedCharges]);
+  }, [removedLocal.data, removedLocal.isLoading, visibleCharges, rawRecords, combinedTrips, combinedCharges, previous]);
+  const [writeIssue, setWriteIssue] = useState('');
+  const archived = useRef<{ base: typeof previous; rows: HistoryCopy }>();
+  useEffect(() => {
+    if (!previous || previous.vin !== verifiedVin) return;
+    const controller = new AbortController();
+    const known = archived.current?.base === previous ? archived.current.rows : previous;
+    const delta = pendingVehicleRows({
+      trips: records.trips.filter(row => row.source !== 'replay'),
+      charges: records.charges.filter(row => row.source !== 'replay'),
+    }, known);
+    if (!delta.trips.length && !delta.charges.length) return;
+    void storeVehicleRows(verifiedVin, delta, vinLocation, controller.signal).then(() => {
+      if (controller.signal.aborted) return;
+      const copy = copyHistory(delta, vinLocation);
+      archived.current = { base: previous, rows: { trips: [...known.trips, ...copy.trips], charges: [...known.charges, ...copy.charges] } };
+      setWriteIssue('');
+    }).catch(() => { if (!controller.signal.aborted) setWriteIssue(verifiedVin); });
+    return () => controller.abort();
+  }, [previous, verifiedVin, vinLocation, records]);
+  useEffect(() => () => { archived.current = undefined; }, [previous]);
   async function removeFromDevice(kind: 'deleted-trips' | 'deleted-charges', ids: string[]) {
     const queryKey = [kind, recordVehicleScope];
     await qc.cancelQueries({ queryKey, exact: true });
     const key = kind + ':' + recordVehicleScope;
     // An alias may already have been hidden. Undo only what this operation added.
-    const added = new Set(ids);
+    // Server IDs are scoped to a connection and may be reused by another
+    // backend. Only persist time-based vehicle identities for completed rows.
+    const added = new Set(verifiedVin ? ids.filter(id => id.startsWith('copy-')) : ids);
     const saved = await updateDataset<string[]>(key, (prior = []) => {
       for (const id of prior) added.delete(id);
       return [...prior, ...added];
@@ -917,7 +926,7 @@ function useModel(widgetControl: boolean, setToast: (notice: Notice) => void) {
   async function deleteTrip(id: string) {
     const trip = records.trips.find(row => row.id === id);
     if (!trip || !canDeleteTrip(id)) throw new Error('这段行程暂时无法删除。');
-    await removeFromDevice('deleted-trips', [id, ...(trip.formerIds ?? []), ...(combinedTrips?.aliases.get(id) ?? [])]);
+    await removeFromDevice('deleted-trips', [id, copyId('trip', trip), ...(trip.formerIds ?? []), ...(combinedTrips?.aliases.get(id) ?? [])]);
   }
   const canDeleteCharge = (charge: Charge) => !!recordVehicleScope && !removedCharges.isError && !charge.active &&
     ![charge.id, charge.sampledId, ...(combinedCharges?.aliases.get(charge.id) ?? [])].some(id =>
@@ -925,7 +934,7 @@ function useModel(widgetControl: boolean, setToast: (notice: Notice) => void) {
   async function deleteCharge(id: string) {
     const row = records.charges.find(charge => charge.id === id);
     if (!row || !canDeleteCharge(row)) throw new Error('这次充电暂时无法删除。');
-    await removeFromDevice('deleted-charges', [id, ...(row.sampledId ? [row.sampledId] : []), ...(combinedCharges?.aliases.get(id) ?? [])]);
+    await removeFromDevice('deleted-charges', [id, copyId('charge', row), ...(row.sampledId ? [row.sampledId] : []), ...(combinedCharges?.aliases.get(id) ?? [])]);
   }
   const favorites = useMemo<Favorite[]>(() => favoriteSets[favoriteKey] ?? (simulated ? [
     { name: '家', address: '上海市浦东新区花木路 · 世纪公园', point: { lat: 31.2158, lon: 121.5506 } }, { name: '公司', address: '上海市浦东新区张江 · 集电港', point: { lat: 31.2116, lon: 121.6272 } },
@@ -1072,21 +1081,30 @@ function useModel(widgetControl: boolean, setToast: (notice: Notice) => void) {
   }
   async function clearLocal() {
     const clearHistory = simulated ? undefined : ha.planClearHistory();
+    // With HA sync paused there may be no live archive list. The clear plan
+    // has checked the selected VIN and its stored HA binding independently.
+    const clearVin = verifiedVin || (mode === 'ha' && ha.connected && !ha.expired && clearHistory &&
+      isVehicleVin(historyVin) ? historyVin : '');
+    if (!simulated && isVehicleVin(historyVin) && !clearVin) throw new UnverifiedClearTarget();
     if (live && hasBackgroundRecorder()) noteRecording(cloudKey, ['disableForCleanup']);
     setSource('off');
     await qc.cancelQueries({ queryKey: ['cloud'], predicate: q => ['charges', 'cached-charges', 'energy'].includes(String(q.queryKey[1])) });
     if (hasBackgroundRecorder()) await recorder.stop({ reason: 'scope-change' });
     await manualTrip.clear();
-    if (historyOwner) {
+    if (clearVin) {
       await qc.cancelQueries({ queryKey: ['vin-history', historyVin] });
-      await clearVinView(historyVin, recordVehicleScope);
+      await clearVehicleArchive(clearVin);
     }
     await Promise.all([clearHistory?.(), cloudRecords.clear(),
-      ...(historyOwner ? [clearLegacyTransfer(historyOwner), deleteDataset(copyStorage)] : []),
+      ...(clearVin ? [clearLegacyTransfer({ scope: legacyOwner, vin: clearVin }),
+        deleteDataset('copied-history:' + JSON.stringify([legacyOwner, clearVin]))] : []),
       ...(currentId ? [clearLegacyPhoneRecording(currentId), deleteDataset('phone:' + currentId)] : [])]);
     qc.removeQueries({ queryKey: ['cloud'], predicate: q => ['charges', 'cached-charges', 'energy'].includes(String(q.queryKey[1])) });
-    if (historyOwner) await qc.invalidateQueries({ queryKey: ['vin-history', historyVin] });
-    if (copyStorage) qc.removeQueries({ queryKey: ['local-history', copyStorage] });
+    if (clearVin) {
+      for (const key of ['charge-fees:', 'charge-rates:']) qc.setQueryData([key + vehicleHistoryScope(clearVin)], []);
+      for (const key of ['deleted-trips', 'deleted-charges']) qc.setQueryData([key, vehicleHistoryScope(clearVin)], []);
+      await qc.invalidateQueries({ queryKey: ['vin-history', clearVin] });
+    }
     if (live && hasBackgroundRecorder()) noteRecording(cloudKey, ['historyCleared']);
     if (simulated) { setLocalRecords(false); setFinishedDemoTrips({}); }
   }
@@ -1170,10 +1188,7 @@ function useModel(widgetControl: boolean, setToast: (notice: Notice) => void) {
     },
     demo: mode === 'demo', simulated, debug, setDebug, expired, canSee, grants, scenario, current, canResolveVehicleAddress, records, tripsLoading, chargesLoading, tripScope, canDeleteTrip, deleteTrip, canDeleteCharge, deleteCharge, ha, background, client, cloudKey, cloudRecords, manualTrip: demoRecorder.available ? demoRecorder : { ...manualTrip, issue: manualTrip.issue || historyIssue }, operationScope,
     chargeFees, visibleCharges, canSeeTripLocation, combineHistory, localTrack,
-    vinHistoryError: !!verifiedVin && vinHistory.isError,
-    historyScan: { previous, saved: historyCopy.data, scanning: vinHistory.isFetching, rescan: vinHistory.refetch },
-    historyOwner: verifiedVin && !removedLocal.isError && !removedCharges.isError && !historyCopy.isError ? historyOwner : null,
-    refreshHistoryCopy,
+    vinHistoryError: !!verifiedVin && (vinHistory.isError || previous?.incomplete || writeIssue === verifiedVin),
     demoTrip, endDemoTrip,
     findTrip: (id?: string) => records.trips.find(row => row.id === id || !!id && (row.formerIds?.includes(id) || combinedTrips?.aliases.get(row.id)?.includes(id))),
     findCharge: (id?: string) => records.charges.find(row => row.id === id || !!id &&

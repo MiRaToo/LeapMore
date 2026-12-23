@@ -56,11 +56,6 @@ async function stop() {
   child = null;
 }
 const press = text => pressButton(phone, text);
-async function localHistory() {
-  await phone.run('location.hash="/data-management"');
-  await shows(phone, '合并本机历史');
-  await phone.click('button[aria-label="合并本机历史"]');
-}
 async function saveManualFee() {
   await until(phone, '!!document.querySelector(".trip-row")', 'charge row');
   await phone.click('.trip-row');
@@ -70,21 +65,14 @@ async function saveManualFee() {
   await press('保存');
   await shows(phone, '23.45');
 }
-async function mergeHistory() {
-  await phone.run('location.hash="/records?tab=charges"');
-  await shows(phone, '23.45');
-  await localHistory();
-  await shows(phone, '可合并 1 段行程和 1 次充电');
-  await capture(phone, 'history-prepare');
-  await press('合并到当前连接');
-  await until(phone, '!document.querySelector("dialog[open]")', 'merge completed');
+async function verifyVehicleHistory() {
   await phone.run('location.hash="/records?tab=charges"');
   await shows(phone, '23.45');
   await shows(phone, '本机历史');
-  await capture(phone, 'history-received');
-  await localHistory();
-  await shows(phone, '没有待合并的记录');
-  await press('取消');
+  await capture(phone, 'history-restored');
+  await phone.run('location.hash="/data-management"');
+  await shows(phone, '导出本机记录 CSV');
+  assert.equal(await phone.run('!!document.querySelector("[aria-label=合并本机历史]")'),false);
   await phone.run('location.hash="/backend?use=records"');
   await shows(phone, '保留手机登录');
 }
@@ -374,7 +362,7 @@ async function run() {
   });
   await openPhoneRecords(phone, origin, 'TEST0000000000002');
   if (!packaged) {
-    await mergeHistory();
+    await verifyVehicleHistory();
     console.log('PASS automatic same-VIN history after sign out, manual fee retained, no duplicate merge');
   }
   await fillPairing(recordsCode, true);

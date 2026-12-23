@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { addHistoryCopy, copyHistory, noHistory, includeCopy } from '../src/data/historyCopy.ts';
+import { copyHistory, includeCopy } from '../src/data/historyCopy.ts';
 import { combineTrips, combineCharges } from '../src/data/combinedRecords.ts';
 import type { Charge, Trip } from '../src/data/ha/measurements.ts';
 
@@ -23,21 +23,20 @@ test('local copies omit active sessions, backend identities and optional locatio
   assert.equal(copy.charges[0].position?.lon,115);
   assert.equal(copy.fees[0].amount,23.45);
   assert.equal(copy.rates[0].amount,0);
-  const narrowed = addHistoryCopy(noHistory, copy, [], [], false);
+  const narrowed = copyHistory(copy,false);
   assert.doesNotMatch(JSON.stringify(narrowed), /"lat"|"lon"|"position"/);
-  assert.equal(narrowed.copy.trips[0].pointCount,0);
+  assert.equal(narrowed.trips[0].pointCount,0);
   assert.equal(copy.trips[0].route.length,2);
 });
 
 test('copies supplement active sources, preserve prior aliases and prices and never double count re-imports', () => {
   const copy = copyHistory(rows,true,prices);
-  const first = addHistoryCopy(noHistory, copy, [], [], true);
-  const repeated = addHistoryCopy(first.copy, copy, [{...copy.fees[0],amount:0}], first.rates, true);
-  assert.equal(repeated.copy.trips.length,1);
-  assert.equal(repeated.copy.charges.length,1);
-  assert.deepEqual(repeated.fees,[{...copy.fees[0],amount:0}]);
+  const first = includeCopy(combineTrips([],[]),combineCharges([],[]),copy);
+  const repeated = includeCopy(first.trips, first.charges, copy);
+  assert.equal(repeated.trips.trips.length,1);
+  assert.equal(repeated.charges.charges.length,1);
   const result = includeCopy(combineTrips([{...trip,id:'phone'}],[{...trip,id:'new-trip',route:[]}]),
-    combineCharges([{...charge,id:'phone-charge'}],[{...charge,id:'new-charge'}]),repeated.copy);
+    combineCharges([{...charge,id:'phone-charge'}],[{...charge,id:'new-charge'}]),{trips:repeated.trips.trips,charges:repeated.charges.charges});
   assert.equal(result.trips.trips.length,1);
   assert.equal(result.charges.charges.length,1);
   assert.equal(result.trips.trips[0].id,'new-trip');

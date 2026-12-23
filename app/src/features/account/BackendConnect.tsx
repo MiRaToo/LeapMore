@@ -414,11 +414,9 @@ export function BackendConnect() {
         {disconnect && <Sheet title={recordsOnly ? '断开记录后端？' : '断开这部手机？'}
           close={busy ? undefined : () => setDisconnect(false)}>
           {recordsOnly ? <p className="confirm-desc">手机直连和已保存在本机的同车历史会保留。断开后可重新选择原有 HA 同步。</p> : <>
-            <p className="confirm-desc">断开后需要重新登录或配对。本机记录会保留，同一车辆重新获得里程授权后会自动合并历史。其他设备与后端采集不受影响。</p>
+            <p className="confirm-desc">断开后需要重新登录或配对。本机历史按车架号保留，再次获得同车里程授权后即可查看。其他设备与后端采集不受影响。</p>
             <p className="small muted">在手机上登录同一子账号可能使后端下线，也可能清除旧设备的蓝牙钥匙记录。请先在「蓝牙钥匙」核对本机记录。</p>
           </>}
-          {m.historyOwner && !busy && <ChildPageLink className="btn secondary sm" to="/data-management?open=transfer">
-            前往合并本机历史</ChildPageLink>}
           <SheetButtons danger disabled={busy} label="断开连接" cancel={() => setDisconnect(false)} action={() => void leave()} />
         </Sheet>}
       </>}

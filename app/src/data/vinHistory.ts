@@ -5,6 +5,7 @@ import { isVehicleVin, normalizedVin } from './ha/discovery.ts';
 import { deriveTrips, withChargePositions, type Charge, type TrackSample, type Trip } from './ha/measurements.ts';
 import { copyHistory, includeCopy, noHistory, type Fee, type HistoryCopy } from './historyCopy.ts';
 import { datasetTransaction, readDataset, readSetting, saveDataset, updateDataset } from './localDatabase.ts';
+import { pendingVehicleRows, readVehicleArchive, storeVehicleRows, type Archive } from './vehicleHistory.ts';
 import type { Vehicle } from './types.ts';
 import type { VehicleEnergySettings } from './vehicleEnergy.ts';
 
@@ -119,28 +120,53 @@ export async function readVinTrack(track: VinTrack, trip: Trip, preview: boolean
 }
 
 export async function readVinHistory(rawVin: string, current: VinSource, location: boolean,
-  settings: VehicleEnergySettings, signal: AbortSignal): Promise<VinHistory> {
+  settings: VehicleEnergySettings, signal: AbortSignal, archive?: Archive): Promise<VinHistory> {
   const vin = normalizedVin(rawVin);
   if (!isVehicleVin(vin) || !current.owner) throw new Error('无法核对本车的完整车架号。');
   const windowPrefix = 'ha-ledger-v3:';
-  const [sources, ledgers, copies, windows, cutoff = 0] = await Promise.all([
+  const [sources, ledgers, copies, windows, legacyCutoff = 0] = await Promise.all([
     sourcesFor(vin, current, signal), keysWithPrefix(ledgerPrefix, signal), keysWithPrefix(copyPrefix, signal),
     keysWithPrefix(windowPrefix, signal),
     readDataset<number>(cutoffKey(vin, current.owner)),
   ]);
+  const cutoff = Math.max(legacyCutoff, archive?.cleared ?? 0);
   const owners = previousOwners(vin);
   const phones = new Map<string, string>();
   for (const { owner, phone, ledger } of sources) {
     if (ledger) owners.set(ledger, owner);
-    if (phone && phone !== current.phone) phones.set(phone, owner);
+    if (phone && (archive || phone !== current.phone)) phones.set(phone, owner);
   }
   const phoneByOwner = new Map(Array.from(phones, ([phone, owner]) => [owner, phone]));
   const fees = new Map<string, number>(), rates = new Map<string, number>(), tracks = new Map<string, VinTrack>();
   let history = noHistory;
+  if (archive) {
+    history = { trips: archive.trips.filter(t => t.endedAt != null && t.endedAt > cutoff),
+      charges: archive.charges.filter(c => c.endedAt != null && c.endedAt > cutoff) };
+    for (const [id, track] of archive.tracks) tracks.set(id, track);
+    for (const [id, amount] of archive.fees) fees.set(id, amount);
+    for (const [id, amount] of archive.rates) rates.set(id, amount);
+  }
   const notes = new Map<string, Awaited<ReturnType<typeof annotations>>>();
+  if (archive) {
+    const saved = await annotations(current.owner, current.phone);
+    notes.set(current.owner, saved);
+    archive.legacyRemoved = { trips: saved.trips, charges: saved.charges };
+  }
+  async function recover(load: () => Promise<void>) {
+    try { await load(); }
+    catch (error) {
+      signal.throwIfAborted();
+      if (!archive) throw error;
+      archive.incomplete = true;
+    }
+  }
   async function add(rows: HistoryCopy | undefined, owner: string, prefix?: string) {
     signal.throwIfAborted();
     if (!rows) return;
+    if (!Array.isArray(rows.trips) || !Array.isArray(rows.charges)) {
+      if (archive) archive.incomplete = true;
+      return;
+    }
     const saved = notes.get(owner) ?? await annotations(owner, phoneByOwner.get(owner));
     notes.set(owner, saved);
     const trips = rows.trips.filter(t => t.endedAt != null && t.endedAt > cutoff &&
@@ -155,12 +181,23 @@ export async function readVinHistory(rawVin: string, current: VinSource, locatio
         const base = prefix + JSON.stringify(trip.id.slice(8)) + ':';
         const full = keys.has(base + 20000) ? base + 20000 : undefined;
         const preview = keys.has(base + 120) ? base + 120 : undefined;
-        if (full || preview) tracks.set(copy.trips[i].id, { full, preview });
+        const id = copy.trips[i].id;
+        const prior = tracks.get(id);
+        if (full || preview) tracks.set(id, { full: prior?.full ?? full, preview: prior?.preview ?? preview });
       });
     }
-    for (const fee of copy.fees) fees.set(fee.ids[0], fee.amount);
-    for (const rate of copy.rates) rates.set(rate.ids[0], rate.amount);
-    const merged = includeCopy({ trips: history.trips, aliases: new Map() },
+    for (const fee of copy.fees) if (!fees.has(fee.ids[0])) fees.set(fee.ids[0], fee.amount);
+    for (const rate of copy.rates) if (!rates.has(rate.ids[0])) rates.set(rate.ids[0], rate.amount);
+    // The same interval may first have been read without location permission.
+    // A precise ID match can restore even a single saved point. Never borrow
+    // a partial route from a merely overlapping drive.
+    const byId = new Map(copy.trips.map(t => [t.id, t]));
+    const enriched = history.trips.map(row => {
+      const match = byId.get(row.id);
+      return match && match.route.length > row.route.length
+        ? { ...row, route: match.route, pointCount: match.pointCount } : row;
+    });
+    const merged = includeCopy({ trips: enriched, aliases: new Map() },
       { charges: history.charges, aliases: new Map() }, copy);
     for (const [id, aliases] of merged.trips.aliases) {
       const track = aliases.map(key => tracks.get(key)).find(Boolean);
@@ -174,8 +211,8 @@ export async function readVinHistory(rawVin: string, current: VinSource, locatio
   }
   // A legacy window is only a fallback. A newer saved ledger can be
   // intentionally empty after reconciliation or clearing.
-  const ledgerKeys = new Map(ledgers.map(key => [key, key]));
-  const widest = new Map<string, number>();
+  const savedKeys = new Set(ledgers);
+  const ledgerKeys = ledgers.map(key => [key, key]);
   for (const key of windows) {
     let value: unknown;
     try { value = JSON.parse(key.slice(windowPrefix.length)); } catch { continue; }
@@ -184,30 +221,70 @@ export async function readVinHistory(rawVin: string, current: VinSource, locatio
     if (typeof scope !== 'string' || typeof url !== 'string' || typeof car !== 'string' ||
         normalizedVin(car) !== vin || !Number.isInteger(days) || days <= 0) continue;
     const saved = ledgerPrefix + JSON.stringify([scope, url, car]);
-    if (ledgerKeys.get(saved) === saved || days <= (widest.get(saved) ?? 0)) continue;
-    widest.set(saved, days);
-    ledgerKeys.set(saved, key);
+    // Cached windows can have different sync dates. A newer 7-day window
+    // may contain a trip missing from a previously fetched 90-day window.
+    if (!savedKeys.has(saved)) ledgerKeys.push([saved, key]);
   }
   for (const [key, storage] of ledgerKeys) {
     const [scope, url, car] = parts(key, ledgerPrefix);
-    if (!scope || !url || normalizedVin(car) !== vin || key === current.ledger) continue;
+    if (!scope || !url || normalizedVin(car) !== vin || (!archive && key === current.ledger)) continue;
     const prefix = 'ha-track:' + JSON.stringify([scope, url, car]) + ':';
-    await add(await readDataset<HistoryCopy>(storage), owners.get(key) ?? '', prefix);
+    await recover(async () => add(await readDataset<HistoryCopy>(storage), owners.get(key) ?? '', prefix));
   }
   for (const [key, owner] of phones) {
     signal.throwIfAborted();
     if (await readDataset<string>('vin-history-phone:' + key) !== vin) continue;
-    const frames = await readCloudFrames('cloud-frames:' + key);
-    const official = await readDataset<{ rows: Charge[] }>('cloud-charges:' + key);
-    const now = Date.now();
-    const charges = reconcileCharges(official?.rows ?? [], sampledCharges(frames, settings.capacityKwh, now), settings);
-    await add({ trips: deriveTrips(frames, 'live', settings.capacityKwh, now),
-      charges: location ? withChargePositions(charges, frames) : charges }, owner);
+    await recover(async () => {
+      const frames = await readCloudFrames('cloud-frames:' + key);
+      const official = await readDataset<{ rows: Charge[] }>('cloud-charges:' + key);
+      const now = Date.now();
+      const charges = reconcileCharges(official?.rows ?? [], sampledCharges(frames, settings.capacityKwh, now), settings);
+      await add({ trips: deriveTrips(frames, 'live', settings.capacityKwh, now),
+        charges: location ? withChargePositions(charges, frames) : charges }, owner);
+    });
   }
   for (const key of copies) {
     const [owner, car] = parts(key, copyPrefix);
-    if (owner && owner !== current.owner && normalizedVin(car) === vin) await add(await readDataset<HistoryCopy>(key), owner);
+    if (owner && (archive || owner !== current.owner) && normalizedVin(car) === vin) {
+      await recover(async () => add(await readDataset<HistoryCopy>(key), owner));
+    }
   }
   signal.throwIfAborted();
   return { ...history, vin, fees, rates, tracks };
+}
+
+// Keep every old key readable. There is deliberately no global "migrated"
+// flag: another legacy account can become identifiable on a later sign-in.
+export async function loadVehicleHistory(vin: string, current: VinSource, location: boolean,
+  settings: VehicleEnergySettings, signal: AbortSignal): Promise<Archive> {
+  if (!current.owner) throw new Error('无法核对当前车辆授权。');
+  const archive = await readVehicleArchive(vin, location, signal);
+  let merged: VinHistory;
+  try {
+    merged = await readVinHistory(vin, current, location, settings, signal, archive);
+  } catch {
+    signal.throwIfAborted();
+    return { ...archive, incomplete: true };
+  }
+  const delta = pendingVehicleRows(merged, archive);
+  const known = new Set(delta.charges.map(c => c.id));
+  const extra = merged.charges.filter(c => !known.has(c.id) &&
+    ((!archive.fees.has(c.id) && merged.fees.has(c.id)) || (!archive.rates.has(c.id) && merged.rates.has(c.id))));
+  delta.charges.push(...extra);
+  if (location) {
+    const added = new Set(delta.trips.map(t => t.id));
+    for (const t of merged.trips) {
+      const track = merged.tracks.get(t.id);
+      const prior = archive.tracks.get(t.id);
+      if (!added.has(t.id) && track && (!prior || (!prior.full && track.full) || (!prior.preview && track.preview))) delta.trips.push(t);
+    }
+  }
+  try {
+    await storeVehicleRows(vin, delta, location, signal, merged);
+  } catch {
+    signal.throwIfAborted();
+    // A full disk must not hide the records we just read successfully.
+    archive.incomplete = true;
+  }
+  return { ...merged, cleared: archive.cleared, incomplete: archive.incomplete, legacyRemoved: archive.legacyRemoved };
 }

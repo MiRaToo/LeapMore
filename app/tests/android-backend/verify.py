@@ -200,7 +200,7 @@ async def save_archive(screen):
     picker = await wait_for("leapmore-archive-", "(?i)save|保存", package="com.android.documentsui")
     await capture("07-save")
     await picker.tap(next(label for label in picker.labels if label.lower() in ("save", "保存")))
-    screen = await wait_for("合并本机历史", "导出历史档案")
+    screen = await wait_for("导出本机记录 CSV", "导出历史档案")
     listing = (await shell("ls", "/sdcard/Download")).splitlines()
     files = [name for name in listing if re.fullmatch(r"leapmore-archive-\d{8}-\d{6}\.txt", name)]
     check(len(files) == 1, "local archive was not saved exactly once")
