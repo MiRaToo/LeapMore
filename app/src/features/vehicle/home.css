@@ -6,7 +6,7 @@
   --float: #fffffff0;
   --float-rim: #ffffffeb;
   --tile-ink: #24384a;
-  --disc-shadow: 0 4px 16px #223a5216, 0 1px 2px #1f374c09;
+  --disc-shadow: 0 1px 3px #1f374c12, 0 3px 10px #223a520f;
   --trim: clamp(0px, (var(--stage-height) + var(--sw) * .5 + 277px + var(--nav-bottom) - var(--app-height)) * .55, 18px);
   display: flex; flex-direction: column; min-height: calc(var(--app-height) - 76px - var(--nav-bottom));
 }
@@ -16,7 +16,7 @@ html[data-theme="dark"] .home {
   --float: #19232de8;
   --float-rim: #a5bbd238;
   --tile-ink: #edf3f8;
-  --disc-shadow: 0 4px 12px #03081040, inset 0 1px 0 #a5bbd21a;
+  --disc-shadow: 0 2px 8px #0308102b, inset 0 1px 0 #a5bbd214;
 }
 .home button { cursor: pointer; }
 .home button:disabled { cursor: default; opacity: .46; }

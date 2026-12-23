@@ -18,7 +18,7 @@ html[data-theme=dark] :is(.energy-page,.card-library,.expense-card,.composition-
 .energy-grid { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 10px; }
 .energy-grid > .energy-card { --tone: var(--stat-green); position: relative; min-width: 0; grid-column: 1 / -1; margin: 0; }
 .energy-grid > .compact-metric { grid-column: span 1; }
-.energy-grid .card { box-shadow: var(--shadow-card); margin: 0; }
+.energy-grid .card { box-shadow: var(--shadow-small); margin: 0; }
 .energy-grid [data-tone=orange], .card-library [data-tone=orange] { --tone: var(--stat-orange); }
 .energy-grid [data-tone=blue], .card-library [data-tone=blue] { --tone: var(--stat-blue); }
 .energy-grid [data-tone=purple], .card-library [data-tone=purple] { --tone: var(--stat-purple); }
