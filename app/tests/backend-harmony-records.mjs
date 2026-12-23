@@ -62,7 +62,7 @@ export async function checkHarmonyRecords(b, records) {
   assert.equal(await b.run('JSON.parse(localStorage.getItem("leapmore.mode"))'), 'cloud');
   assert.ok(records.operations.includes('pair') && records.operations.includes('history/trips/list') &&
     records.operations.includes('history/charging/history'));
-  assert.ok(records.operations.every(op => ['pair', 'vehicles'].includes(op) || op.startsWith('history/')));
+  assert.ok(records.operations.every(op => ['info', 'pair', 'vehicles'].includes(op) || op.startsWith('history/')), '仅允许配对、版本信息、已授权的只读操作及历史同步');
   await b.run('location.hash="/backend?use=records"');
   await pressButton(b, '断开记录后端');
   await pressButton(b, '断开连接');

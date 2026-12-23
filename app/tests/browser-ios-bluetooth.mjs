@@ -223,7 +223,7 @@ export async function checkIOSBluetooth(b, records) {
     assert.ok(records.operations.includes('pair') && records.operations.includes('history/trips/list') &&
       records.operations.includes('history/charging/history'));
     assert.ok(records.operations.includes('diagnostics/summary'));
-    assert.ok(records.operations.every(op => ['pair', 'vehicles', 'diagnostics/summary'].includes(op) || op.startsWith('history/')));
+    assert.ok(records.operations.every(op => ['info', 'pair', 'vehicles', 'diagnostics/summary'].includes(op) || op.startsWith('history/')), '仅允许配对、版本信息、已授权的只读操作及历史同步');
     assert.deepEqual(b.errors, []);
     console.log('PASS records-only', records.ha_token ? 'HA' : 'HTTP',
       'simulated iOS direct Bluetooth picker, four touch attempts, cancel, timeout, connect, diagnostics and retained history');

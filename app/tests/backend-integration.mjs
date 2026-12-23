@@ -271,7 +271,7 @@ async function checkSources(phone, operations, name) {
   await until(phone, checked(autoSwitch, true), 'sync setting restored');
   await route('/records?tab=charges');
   await shows(phone, 'kWh');
-  assert.ok(operations.every(op => ['vehicles', 'pair'].includes(op) || op.startsWith('history/')));
+  assert.ok(operations.every(op => ['info', 'vehicles', 'pair'].includes(op) || op.startsWith('history/')), '仅允许配对、版本信息、已授权的只读操作及历史同步');
   assert.deepEqual(phone.errors, []);
   await route('/home');
   await shows(phone, '55%');
@@ -293,7 +293,7 @@ export async function checkHybrid(phone, operations, name, confirmLan) {
   await phone.run('location.hash="/records?tab=charges"');
   await shows(phone, 'kWh');
   assert.ok(operations.includes('history/trips/list') && operations.includes('history/charging/history'));
-  assert.ok(operations.every(op => ['vehicles', 'pair'].includes(op) || op.startsWith('history/')));
+  assert.ok(operations.every(op => ['info', 'vehicles', 'pair'].includes(op) || op.startsWith('history/')), '仅允许配对、版本信息、已授权的只读操作及历史同步');
   if (name === 'hybrid') assert.ok(!operations.includes('history/trips/track'));
   await phone.run('location.hash="/home"');
   await shows(phone, '55%');

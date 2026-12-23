@@ -67,7 +67,7 @@ export async function checkDevices({ primary, base, origin, admin }) {
     await shows(second, '55%');
     assert.equal(await second.run(sessionPresent), true);
     assert.equal(await second.run('JSON.parse(localStorage.getItem("leapmore.mode"))'), 'cloud');
-    assert.ok(operations.every(op => ['vehicles','pair'].includes(op) || op.startsWith('history/')));
+    assert.ok(operations.every(op => ['info', 'vehicles','pair'].includes(op) || op.startsWith('history/')), '仅允许配对、版本信息、已授权的只读操作及历史同步');
     assert.equal(operations.filter(op => op === 'pair').length, 1);
     assert.deepEqual(second.errors, []);
 
