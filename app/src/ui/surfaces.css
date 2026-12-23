@@ -28,9 +28,10 @@ body { color: var(--text); }
     radial-gradient(ellipse 82% 48% at 5% 88%, #ebedf6, transparent 95%),
     linear-gradient(155deg, #f1f5fa, #f5f6f8 46%, #eff4f6);
   --tab-floor: #eff3f8;
-  --tab-glass: linear-gradient(134deg, #ffffffc2, #ffffff8a 75%, #ffffff9e);
-  --tab-shadow: inset 0 0 0 1px #ffffffa8, inset 0 1px 0 #fff9, 0 2px 7px #273c5b0a;
-  --tab-filter: blur(20px) saturate(120%);
+  --tab-glass: linear-gradient(134deg, #ffffff7a, #ffffff52 75%, #ffffff61);
+  --tab-group: #ffffffb3;
+  --tab-shadow: inset 0 0 0 1px #ffffff80, inset 0 1px 0 #ffffff66, 0 2px 7px #273c5b0a;
+  --tab-filter: blur(16px) saturate(120%);
   background: var(--tab-wash);
 }
 html[data-theme=dark] .app-screen.with-nav {
@@ -39,6 +40,8 @@ html[data-theme=dark] .app-screen.with-nav {
     radial-gradient(ellipse 80% 64% at 100% 48%, #182a30, transparent), var(--night-floor);
   --tab-floor: var(--night-floor);
   --tab-glass: linear-gradient(134deg, #2d3946d6, #212b36bf 75%, #27313ad6);
+  --tab-group: var(--card);
+  --tab-filter: blur(20px) saturate(120%);
   --tab-shadow: inset 0 0 0 1px #d4e8ff19, inset 0 1px 0 #ffffff0a, 0 2px 7px #0001;
 }
 .with-nav.tab-swipe-active > .app-view,
@@ -55,6 +58,7 @@ html[data-theme=dark] .app-screen.with-nav {
 @media (prefers-reduced-transparency: reduce), (prefers-contrast: more), (forced-colors: active) {
   html[data-theme] .app-screen.with-nav {
     --tab-glass: var(--card);
+    --tab-group: var(--card);
     --tab-shadow: inset 0 0 0 1px var(--line-strong);
     --tab-filter: none;
   }
