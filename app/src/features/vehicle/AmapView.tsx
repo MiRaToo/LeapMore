@@ -327,7 +327,7 @@ export const AmapView = memo(function AmapView({ lat, lon, height = 240, marker 
     <div className={'amap-view' + (isDark ? ' is-dark' : '') + (preview ? ' amap-preview' : '') + (preview ? '' : ' amap-record') + (route ? ' amap-trip' : '')}
       data-map-style={mapChoice} data-map-zoom={z.toFixed(3)}
       onPointerDownCapture={drawingRoute ? finishRouteIntro : undefined} onKeyDownCapture={drawingRoute ? finishRouteIntro : undefined}
-      style={{ height, '--map-bottom': size.bottom + 'px' } as CSSProperties} ref={box}>
+      style={{ height, '--map-bottom': size.bottom + 'px', '--map-visible-height': visibleHeight + 'px' } as CSSProperties} ref={box}>
       <div className={tileClass(mapStyle, appleMaps, illustrated, !useKeyForMap || palette === 'soft')}>
         {illustrated && <div className="illustrated-map" style={preview ? undefined : {
           transform: `translate(${illustrationCenter.x - p.x}px, ${illustrationCenter.y - originY - size.h / 2}px) scale(${Math.max(.55, 2 ** (z - (fit?.zoom ?? defaultLocationZoom)))})`,
@@ -357,7 +357,7 @@ export const AmapView = memo(function AmapView({ lat, lon, height = 240, marker 
       </svg>}
       {picked && <span aria-hidden="true" className="map-sample-time" style={{ left: picked.x, top: picked.y }}>{pinTime}</span>}
       {trajectory.withSpeed && segments.length > 1 && <div className="amap-speed-legend" aria-label="轨迹速度范围">
-        <span>{Math.round(trajectory.lo)}</span><i /><span>{Math.round(trajectory.hi)} km/h</span>
+        <span>{Math.round(trajectory.lo)}</span><i /><span>{Math.round(trajectory.hi)} <span className="speed-unit">km/h</span></span>
       </div>}
       {pins?.map((favorite, i) => {
         const pin = project(favorite.point.lat, favorite.point.lon, z);
@@ -376,7 +376,7 @@ export const AmapView = memo(function AmapView({ lat, lon, height = 240, marker 
         aria-label={name || '充电位置'}
         title={name || undefined}
       >
-        <Icon name={marker === 'charge' ? 'bolt' : mapWindow ? 'carFill' : 'car'} size={mapWindow ? 24 : 15} />
+        <Icon name={marker === 'charge' ? 'bolt' : mapWindow ? 'carFill' : 'car'} size={mapWindow && marker === 'car' ? 24 : 15} />
         {marker === 'charge' && <span>{name}<time>{pinTime}</time></span>}
       </button>}
       {!preview && (

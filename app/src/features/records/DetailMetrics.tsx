@@ -26,21 +26,23 @@ export function useRecordFace() {
   return { view, showChart: () => setView('chart'), showData: () => setView(current => current === 'initial' ? current : 'data') };
 }
 
-export function RecordFaces({ title, chart, children, face }: {
-  title: string; chart?: ReactNode; children: ReactNode; face: ReturnType<typeof useRecordFace>;
+export function RecordFaces({ title, chart, children, face, compact = false }: {
+  title: string; chart?: ReactNode; children: ReactNode; face: ReturnType<typeof useRecordFace>; compact?: boolean;
 }) {
   const data = face.view !== 'chart' || !chart;
   const id = useId();
-  return <div className="record-stack" data-active={data ? 'data' : 'chart'}>
+  return <div className="record-stack" data-active={data ? 'data' : 'chart'} data-compact={compact || undefined}>
     {chart && face.view !== 'initial' && <div className="record-face" hidden={data}>{chart}</div>}
     <div className="record-face" hidden={!data} id={id}
       onFocusCapture={face.showData} onClickCapture={face.showData}>
-      <h2 className="record-face-title"><Icon name="chart" size={17} />{title}</h2>
+      <h2 className="record-face-title">{!compact && <Icon name="chart" size={17} />}{title}</h2>
       {children}
     </div>
     {chart && <button type="button" className="record-face-switch" data-page-fold="record-data"
       aria-label={'显示' + (data ? '采样曲线' : title)} aria-expanded={data} aria-controls={id}
-      onClick={data ? face.showChart : face.showData}><span>{data ? '采样曲线' : title}</span></button>}
+      onClick={data ? face.showChart : face.showData}>
+      {compact ? <Icon name={data ? 'lineChart' : 'listView'} size={19} /> : <span>{data ? '采样曲线' : title}</span>}
+    </button>}
   </div>;
 }
 
@@ -126,7 +128,7 @@ export function ExpandableMetrics({ blocks, footer, topHandle }: {
         setRows(Math.min(count, Math.max(0, rows + (event.key === 'ArrowDown' ? direction : -direction))));
       }}
       onClick={event => { if (!moved.current || event.detail === 0) setRows((rows + 1) % (count + 1)); }}>
-      {count === 1 && <span className="metric-hint">{rows ? '收起数据' : '更多数据'}</span>}
+      {count === 1 && !topHandle && <span className="metric-hint">{rows ? '收起数据' : '更多数据'}</span>}
       <span className="trip-metrics-grip" aria-hidden="true" />
     </button>;
   return <>
