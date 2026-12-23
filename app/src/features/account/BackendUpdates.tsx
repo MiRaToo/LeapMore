@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { checkBackendUpdate, type BackendUpdate } from '../../data/backend/updates';
-import { studioOrigin } from '../../data/backend/studio';
+import { StudioUpdateGuide } from './StudioUpdateGuide';
 import type { BackendConnection } from '../../data/ha/backend';
 import { Row } from '../../ui/components';
 import { useModelContext } from '../context';
@@ -18,12 +18,15 @@ function useBackendUpdate() {
     staleTime: query => ['unavailable', 'unreachable'].includes(query.state.data?.status ?? '') ? 15 * 60_000 : sixHours,
     gcTime: sixHours,
   });
-  return { automatic, query, target };
+  const result = query.data;
+  const studio = !!target?.studio || (!!result && 'deployment' in result && result.deployment === 'studio');
+  return { automatic, query, target, studio };
 }
 
 export function BackendUpdateNotice() {
-  const { automatic, query: { data } } = useBackendUpdate();
+  const { automatic, studio, target, query: { data } } = useBackendUpdate();
   if (!automatic || data?.status !== 'new') return null;
+  if (studio) return <StudioUpdateGuide key={target?.scope} notice={data} />;
   return <Row list icon="refresh" title="后端有新版本" right={'v' + data.latest} to="/backend" keepOrigin />;
 }
 
@@ -38,9 +41,9 @@ function summary(data: BackendUpdate) {
 }
 
 type Connection = Pick<BackendConnection, 'kind' | 'url'>;
-function upgradeSteps(connection: Connection, data: Extract<BackendUpdate, { status: 'unknown' | 'new' }>) {
+function upgradeSteps(connection: Connection, studio: boolean, data: Extract<BackendUpdate, { status: 'unknown' | 'new' }>) {
   if (connection.kind === 'ha') return '在 Home Assistant 中备份完整配置，更新零跑集成后重启 Home Assistant。请保留原集成。';
-  if (studioOrigin(connection.url) || data.deployment === 'studio') {
+  if (studio) {
     const prepare = data.status === 'new' && data.managed
       ? '在上方「打开后端管理台」中点击「准备更新」，按提示操作。'
       : '如果管理台没有「准备更新」，请先在原空间手动换用一次支持更新的部署包。';
@@ -50,18 +53,19 @@ function upgradeSteps(connection: Connection, data: Extract<BackendUpdate, { sta
 }
 
 export function BackendUpdateDetails({ connection }: { connection: Connection }) {
-  const { query, target } = useBackendUpdate();
+  const { query, target, studio } = useBackendUpdate();
   if (!target) return null;
   const { data, isFetching } = query;
   return <>
     <Row list icon="refresh" label="检查后端更新" title={isFetching ? '正在检查后端更新…' : '检查后端更新'}
       disabled={isFetching} onClick={() => void query.refetch({ cancelRefetch: false })}
       sub={data && <span role="status">{summary(data)}</span>} />
+    {studio && connection.kind !== 'ha' && <StudioUpdateGuide key={target.scope} />}
     {data && (data.status === 'new' || data.status === 'unknown') &&
-      <details className="backend-upgrade" key={target.scope} open={data.status === 'new'}>
+      <details className="backend-upgrade" key={target.scope + '-notes'} open={data.status === 'new'}>
         <summary>{data.status === 'new' ? '更新说明与操作步骤' : '如何手动更新'}</summary>
         {data.status === 'new' && data.notes.length > 0 && <ul>{data.notes.map((note, i) => <li key={i}>{note}</li>)}</ul>}
-        <p>请等行程和充电结束后再操作。{upgradeSteps(connection, data)}</p>
+        <p>请等行程和充电结束后再操作。{upgradeSteps(connection, studio, data)}</p>
         <p>完成后再次检查版本和记录。无需断开配对。</p>
       </details>}
   </>;

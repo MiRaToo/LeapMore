@@ -33,6 +33,7 @@ import { displayedDeviceControl, needsDeviceAccess } from '../data/backend/devic
 import { useBackendClient, useBackendVehicles, useBackendSnapshot, useRecoveredReceipt, discardBackendState,
   useVehicleView } from '../data/backend/useBackend';
 import { useRecordBackend } from '../data/backend/useRecordBackend';
+import { studioOrigin } from '../data/backend/studio';
 import { readServiceReport } from '../data/backend/diagnostics';
 import { commitHandoff, handoffPending, resumeHandoff, rollbackHandoff, stageHandoff } from '../data/backend/handoff';
 import { BackendError, loadBackend, clearBackend, requestBackend, rememberBackendVehicles, renewStudioToken, type BackendConnection } from '../data/ha/backend';
@@ -1090,6 +1091,7 @@ function useModel(widgetControl: boolean, setToast: (notice: Notice) => void) {
   const diagnosticConnection = mode === 'backend' ? backend : mode === 'cloud' ? recordBackend.connection : null;
   const backendUpdateTarget = !widgetControl && diagnosticConnection ? {
     scope: diagnosticConnection.accountScope,
+    studio: diagnosticConnection.kind !== 'ha' && studioOrigin(diagnosticConnection.url),
     instanceId: diagnosticConnection.instanceId,
     read: (signal: AbortSignal) => requestBackend<unknown>(diagnosticConnection, 'info', {}, signal),
   } : null;

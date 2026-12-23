@@ -272,8 +272,33 @@ async function checkBackendUpdates(kind, recordsOnly) {
   const manual = '[aria-label="检查后端更新"]:enabled';
   await goto('/mine');
   await until(has('后端有新版本'));
+  const studio = kind === 'server' && recordsOnly;
+  const tutorial = '[aria-label="魔搭空间更新教程"]';
+  if (studio) {
+    await b.click('[aria-label="后端有新版本，查看魔搭空间更新教程"]');
+    await until(exists('dialog[open] .studio-guide'));
+    if (process.env.LEAPMORE_SCREENSHOT_DIR) {
+      await wait(350);
+      const shot = await b.send('Page.captureScreenshot', { format: 'png' });
+      writeFileSync(join(process.env.LEAPMORE_SCREENSHOT_DIR, 'app.png'), Buffer.from(shot.data, 'base64'));
+    }
+    await b.click('.studio-guide details:nth-of-type(2) summary');
+    await until(has('leapmore-source.zip'));
+    assert.equal(await b.run("document.querySelector('.studio-guide-sheet').scrollWidth <= document.querySelector('.studio-guide-sheet').clientWidth"), true);
+    await b.click('.studio-guide-sheet [aria-label="关闭"]');
+    await until('!document.querySelector("dialog[open]")');
+  }
   await b.click('a[href="#/backend"]');
   await until(has('可更新至 v0.4.10'));
+  assert.equal(await b.run(exists(tutorial)), studio);
+  if (studio) {
+    await b.click(tutorial);
+    await until(exists('dialog[open] .studio-guide'));
+    await b.click('.studio-guide details:last-of-type summary');
+    await until(has('LEAPMORE_UPDATE_ROLLBACK'));
+    await b.click('.studio-guide-sheet [aria-label="关闭"]');
+    await until('!document.querySelector("dialog[open]")');
+  }
   assert.ok(await b.run(has(kind === 'ha' ? '保留原集成' : recordsOnly ? '点击「准备更新」' : '挂载原数据卷')));
   assert.equal(await b.run('document.documentElement.scrollWidth <= innerWidth'), true);
   assert.equal(await b.run('window.backendFeedChecks'), 1, 'reuse the check between pages');

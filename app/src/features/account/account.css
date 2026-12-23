@@ -174,3 +174,20 @@
 .backend-upgrade summary { color: var(--accent); cursor: pointer; padding-block: 9px; }
 .backend-upgrade ul { margin: 0 0 8px; padding-inline-start: 20px; }
 .backend-upgrade p { margin: 4px 0; }
+
+.studio-guide-sheet { --guide-ink: var(--text); --guide-accent: var(--accent); --guide-soft: var(--card-2); }
+.studio-guide-sheet .sheet-heading { position: sticky; top: -10px; background: var(--card); padding-block: 10px; z-index: 1; }
+.studio-guide-sheet .studio-guide ul { margin: 6px 0; padding-left: 1.5em; }
+.studio-guide { overflow-wrap: anywhere; font-size: 14px; line-height: 1.7; color: var(--guide-ink); }
+.studio-guide h3 { display: flex; align-items: center; gap: 9px; margin: 22px 0 9px; font-size: 1.1em; font-weight: 650; line-height: 1.45; }
+.studio-guide h3 span { color: var(--guide-accent); background: var(--guide-soft); font-size: .88em; line-height: 1.9; min-width: 1.9em; text-align: center; border-radius: 50%; }
+.studio-guide p { margin: 8px 0; color: inherit; }
+.studio-guide code { font-size: .92em; background: var(--guide-soft); border-radius: 4px; padding: 1px 4px; }
+.studio-guide a { color: var(--guide-accent); text-decoration: underline; text-underline-offset: 3px; }
+.studio-guide ol { margin: 8px 0 12px; padding-left: 1.5em; }
+.studio-guide li + li { margin-top: 8px; }
+.studio-guide details { margin: 0; padding: 0; border: 0; border-bottom: 1px solid var(--line); }
+.studio-guide summary { display: flex; align-items: center; justify-content: space-between; gap: 10px; cursor: pointer; list-style: none; padding: 11px 0; font-weight: 550; color: var(--guide-accent); }
+.studio-guide summary::-webkit-details-marker { display: none; }
+.studio-guide summary::after { content: ""; flex: none; width: 7px; height: 7px; border-right: 1.6px solid; border-bottom: 1.6px solid; transform: rotate(45deg); margin: 0 5px 3px 0; }
+.studio-guide details[open] > summary::after { transform: rotate(225deg); margin-top: 6px; }
