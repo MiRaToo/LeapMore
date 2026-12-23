@@ -102,11 +102,13 @@ public class WidgetLayoutTest {
                 if (spec[0] == 6) {
                     Rect map = bounds(view, R.id.widget_map);
                     Rect reading = bounds(view, R.id.widget_range);
-                    Rect battery = bounds(view, R.id.widget_battery);
+                    Rect battery = bounds(view, R.id.widget_soc);
                     Rect plug = bounds(view, R.id.widget_charge_side);
-                    assertTrue("map on the right", map.left >= reading.right);
-                    assertTrue("battery below range", battery.top >= reading.bottom);
-                    assertTrue("plug below battery", plug.top >= battery.bottom);
+                    assertTrue("map on the right of metrics", map.left >= bounds(view, R.id.widget_metrics).right);
+                    assertTrue("battery beside range", battery.left >= reading.right && battery.top < reading.bottom
+                        && battery.bottom > reading.top);
+                    assertTrue("charging details below battery", plug.top >= battery.bottom);
+                    assertTrue("map below reading", map.top >= plug.bottom);
                     assertTrue("map visible", map.height() > dp(85));
                 }
                 ViewGroup controls = view.findViewById(R.id.widget_actions);
@@ -128,11 +130,13 @@ public class WidgetLayoutTest {
     }
 
     @Test
-    public void tallLauncherPlacesMapAcrossFullWidth() throws Exception {
+    public void tallLauncherKeepsMapBesideMetrics() throws Exception {
         View view = render(6, 368, 520, "light", true);
         Rect map = bounds(view, R.id.widget_location);
         assertTrue(map.top >= bounds(view, R.id.widget_range).bottom);
-        assertTrue(map.width() > dp(320));
+        Rect metrics = bounds(view, R.id.widget_metrics);
+        assertTrue(map.left >= metrics.right);
+        assertTrue(map.width() > metrics.width());
         assertTrue(map.height() > dp(160));
     }
 

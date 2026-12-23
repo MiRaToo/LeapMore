@@ -41,73 +41,61 @@ html[data-theme=dark] .widget-desktop { background: linear-gradient(145deg,#2434
 .widget-sizing .widget-columns { gap: 6px; }
 .widget-sizing .seg button { padding-inline: 5px; min-width: 44px; }
 .widget {
-  display: flex; flex-direction: column; min-width: 0; padding: 9px var(--widget-inset) 5px;
+  display: flex; flex-direction: column; min-width: 0;
   transform-origin: top left; overflow: hidden; isolation: isolate;
   background: var(--widget-surface); border-radius: 22px; box-shadow: var(--shadow-card);
   font-variant-numeric: tabular-nums; color: var(--widget-ink);
 }
-.widget-small { padding-bottom: 3px; }
-.widget-large { padding-top: 14px; }
-.widget[data-tier="0"] { padding-block: 6px 3px; }
-.widget[data-tight] { padding-block: 2px 1px; }
-.widget-head, .widget-vehicle, .widget-state, .widget-charge-state, .widget-levels, .widget-level,
-.widget-condition, .widget-telemetry { display: flex; align-items: center; min-width: 0; }
-.widget-head { justify-content: space-between; gap: 6px; }
-.widget-vehicle b { font-size: 13px; line-height: 18px; font-weight: 620; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.widget-overview {
+  position: relative; isolation: isolate; display: flex; flex-direction: column; flex: 1; min-height: 0;
+  background: var(--widget-overview); padding: var(--widget-pad) var(--widget-inset) 3px;
+}
+.widget-head, .widget-main, .widget-vehicle, .widget-state, .widget-condition,
+.widget-telemetry, .widget-level, .widget-stat, .widget-gas { display: flex; align-items: center; min-width: 0; }
+.widget-head { justify-content: space-between; gap: 6px; line-height: 16px; }
+.widget-vehicle b { font-size: 13px; font-weight: 600; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .widget-state time { overflow: hidden; text-overflow: ellipsis; }
-.widget-state { gap: 6px; font-size: min(11px, var(--widget-label)); color: var(--widget-muted); white-space: nowrap; }
+.widget-state { gap: 7px; font-size: min(11px, var(--widget-label)); color: var(--widget-muted); white-space: nowrap; }
 .widget-condition { flex: none; gap: 4px; }
 .widget-condition::before { content: ''; width: 5px; height: 5px; border-radius: 50%; background: var(--widget-power); }
 .widget-state[data-stale] .widget-condition::before { background: var(--widget-muted); }
 .widget .sentry-indicator { --sentry-ink: var(--widget-sentry); font-size: inherit; }
-.widget-main { display: flex; flex: 1; align-items: stretch; gap: 7px; min-height: 0; margin-block: 2px 5px; }
-.widget-range { display: flex; flex: 1; flex-direction: column; align-items: start; justify-content: center; gap: 5px; min-width: 0; }
-.widget-stat { display: flex; align-items: baseline; flex-direction: row-reverse; gap: 5px; min-width: 0; }
-.widget-stat > span, .widget-metrics dt { font-size: 11px; line-height: 15px; color: var(--widget-muted); }
-.widget-stat strong { font: 650 var(--widget-range)/1.04 var(--numeric); letter-spacing: -1.2px; white-space: nowrap; }
-.widget-stat small, .widget-metrics small { font: 500 12px/1 var(--numeric); color: var(--widget-muted); letter-spacing: 0; }
-.widget-visual { display: flex; flex: 1; flex-direction: column; gap: 4px; min-width: 0; }
-.widget-car { display: block; flex: 1; object-fit: contain; width: 100%; min-width: 0; height: 0; min-height: 0; }
-.widget-telemetry { flex-wrap: wrap; gap: 3px 8px; white-space: nowrap; }
-.widget-levels { gap: 9px; }
-.widget-level { gap: 5px; font-size: 12px; line-height: 16px; }
-.widget-level b { font-weight: 560; }
-.widget-energy > i { position: relative; width: 18px; height: 10px; border: 1px solid var(--widget-muted); border-radius: 3px; padding: 1px; }
-.widget-energy > i::after { content: ''; position: absolute; right: -3px; top: 2px; width: 1.5px; height: 4px; border-radius: 1px; background: var(--widget-muted); }
-.widget-energy i i { display: block; height: 100%; border-radius: 1px; background: var(--widget-power); }
-.widget-level.fuel svg { color: var(--widget-fuel); }
-.widget-charge-state { gap: 3px; font-size: 10px; line-height: 15px; color: var(--widget-muted); }
+.widget-main { flex: 1; min-height: 0; gap: 4px; }
+.widget-range { display: grid; align-content: center; gap: 4px; white-space: nowrap; }
+.widget-stat { gap: 2px; width: max-content; }
+.widget-stat > svg { color: var(--widget-power); fill: currentColor; }
+.widget-stat strong { font: 620 calc(var(--widget-range) * .76)/1.05 var(--numeric); letter-spacing: -.65px; }
+.widget-stat small, .widget-metrics small, .widget-pressures small { font: 500 10px/1 var(--numeric); color: var(--widget-muted); letter-spacing: 0; }
+.widget-energy { margin-left: 5px; font: 550 calc(var(--widget-range) * .54)/1 var(--numeric); }
+.widget-gas { margin-left: 6px; gap: 2px; }
+.widget-gas svg, .widget-level.fuel svg { color: var(--widget-fuel); }
+.widget-range[data-dual] .widget-stat strong, .widget-range[data-dual] .widget-energy { font-size: calc(var(--widget-range) * .50); }
+.widget-telemetry { flex-wrap: wrap; gap: 1px 8px; font-size: 10px; line-height: 14px; color: var(--widget-muted); }
+.widget-level { gap: 2px; }
 .widget-charge-state[data-status=charging], .widget-charge-state[data-status=done] { color: var(--widget-accent); }
-.widget-small .widget-main { gap: 3px; margin-block: 0; }
-.widget-small .widget-range { gap: 1px; }
-.widget-small:not([data-art]) .widget-range { flex-direction: row; align-items: center; justify-content: space-between; }
-.widget-small[data-art] .widget-visual { flex: .86; }
-.widget-small[data-art] .widget-telemetry { align-items: start; }
-.widget-small .widget-stat { flex-direction: column-reverse; gap: 0; }
-.widget-small .widget-stat > span { font-size: 9px; line-height: 11px; }
-.widget-small .widget-stat strong { letter-spacing: -.9px; }
-.widget-small .widget-stat small { font-size: 10px; }
-.widget-small .widget-vehicle b, .widget-small .widget-energy { font-size: 11px; }
+.widget-car { display: block; width: 38%; margin-left: auto; height: 100%; min-width: 0; object-fit: contain; object-position: right center; }
+.widget-small .widget-range { gap: 3px; }
+.widget-small .widget-energy { margin: 0; color: var(--widget-ink); font-size: 11px; }
+.widget-small .widget-vehicle b { font-size: 11px; }
 .widget-small .widget-state { gap: 3px; font-size: 9px; }
-.widget-small .widget-telemetry { flex-direction: column; align-items: end; gap: 0; }
-.widget-small .widget-energy > i { width: 13px; height: 8px; }
-.widget-small .widget-energy > i::after { top: 1px; }
-.widget-large .widget-vehicle b { font-size: 15px; }
-.widget-large .widget-main { margin-block: 8px 4px; }
-.widget-large .widget-range { flex: 1.06; gap: 7px; }
-.widget-large .widget-charge-state { font-size: 11px; }
-.widget-large .widget-map { flex: 1; min-width: 0; }
-.widget-large .widget-map-label { max-width: calc(100% - 12px); }
-.widget-large .widget-map-label b { white-space: nowrap; }
-.widget-pressures { display: grid; width: 100%; max-width: 160px; grid-template-columns: 1fr 1fr;
-  gap: 3px 11px; color: var(--widget-muted); font-size: 10px; }
-.widget-pressures > div { grid-column: 1 / -1; }
+.widget-small .widget-telemetry { gap: 1px 4px; }
+.widget-small .widget-car { width: 44%; }
+.widget-large .widget-overview { padding-block: 12px; }
+.widget-large .widget-main { flex: 0 0 64px; }
+.widget-details { display: flex; flex: 1; gap: 5%; min-height: 0; padding-top: 6px; }
+.widget-readings { display: flex; flex: 0 0 42%; flex-direction: column; justify-content: space-evenly; gap: 7px; min-width: 0; }
+.widget-readings:only-child { flex: 1; flex-direction: row; align-items: center; gap: 10%; }
+.widget-readings:only-child > * { flex: 1; }
+.widget-pressures, .widget-metrics { display: grid; gap: 4px 9px; color: var(--widget-muted); font-size: 10px; line-height: 15px; margin: 0; }
+.widget-pressures { grid-template-columns: 1fr 1fr; }
+.widget-pressures > div { grid-column: 1 / -1; font-weight: 550; }
 .widget-pressures[data-alert] > div { color: var(--widget-sentry); font-weight: 600; }
-.widget-pressures span { display: flex; justify-content: space-between; align-items: baseline; gap: 2px; white-space: nowrap; }
-.widget-pressures b { color: var(--widget-ink); font: 600 12px/15px var(--numeric); }
+.widget-pressures span, .widget-metrics div { display: flex; justify-content: space-between; align-items: baseline; gap: 2px; white-space: nowrap; }
+.widget-pressures b, .widget-metrics dd { color: var(--widget-ink); font: 560 12px/15px var(--numeric); margin: 0; }
+.widget-pressures b { font-weight: 620; }
 .widget-pin { margin-top: 16px; width: 100%; }
 .widget-map {
-  position: relative; isolation: isolate; overflow: hidden; flex: 1 0 70px; min-height: 70px;
+  position: relative; isolation: isolate; overflow: hidden; flex: 1; min-width: 0;
   border-radius: 12px; background: var(--card-2); text-align: left;
 }
 .widget-map .demo-roads { width: 100%; height: 100%; inset: 0; }
@@ -119,12 +107,16 @@ html[data-theme=dark] .widget-desktop { background: linear-gradient(145deg,#2434
 }
 .widget-map-label b { display: flex; align-items: center; gap: 4px; font-size: 11px; font-weight: 580; line-height: 15px; }
 .widget-map-label small { font-size: 10px; line-height: 13px; color: var(--widget-muted); }
-.widget-metrics { display: flex; gap: 5px; margin: 7px 0 10px; }
-.widget-metrics div { flex: 1; min-width: 0; }
-.widget-metrics div:last-child { flex-grow: 1.25; }
-.widget-metrics dd { margin: 2px 0 0; font-size: 14px; font-weight: 580; line-height: 18px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.widget-metrics small { font-size: 10px; }
-.widget-actions { display: flex; flex: none; padding-top: 3px; border-top: 1px solid var(--widget-divider); }
+.widget-overview[data-full] .widget-map { position: absolute; inset: 0; border-radius: 0; z-index: -1; }
+.widget-overview[data-full] .widget-map::after {
+  content: ''; position: absolute; inset: 0; pointer-events: none;
+  background: linear-gradient(90deg,var(--widget-overview) 0%,var(--widget-overview) 25%,transparent 74%),
+    linear-gradient(180deg,var(--widget-overview),transparent 58%);
+}
+.widget-overview[data-full] .widget-map-label { left: auto; right: 12px; bottom: 12px; z-index: 1; }
+.widget-overview[data-full] .map-pin { z-index: 1; }
+.widget-overview[data-full] .widget-details { pointer-events: none; }
+.widget-actions { display: flex; flex: none; padding: 3px var(--widget-inset) 5px; background: var(--widget-surface); }
 .widget-action {
   display: flex; flex: 1; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
   height: var(--widget-hit); min-width: 0; padding: 0; border: 0;
@@ -134,40 +126,29 @@ html[data-theme=dark] .widget-desktop { background: linear-gradient(145deg,#2434
 .widget-action.on, .widget-action:active:not(:disabled) { color: var(--widget-accent); }
 .widget-action.on i, .widget-action:active:not(:disabled) i { background: var(--widget-selected); }
 .widget-action:disabled { opacity: .46; }
-.widget-small .widget-actions { padding-top: 0; }
+.widget-small .widget-actions { padding-block: 0 3px; }
 .widget-small .widget-action { flex-direction: row; gap: 2px; }
 .widget-small .widget-action span { white-space: nowrap; }
-.widget[data-tier="0"] .widget-actions { padding-top: 0; }
-.widget[data-tier="0"] .widget-main { margin-block: 0 1px; }
+.widget[data-tier="0"] .widget-actions { padding-block: 1px 2px; }
+.widget[data-tier="0"] .widget-head { line-height: 14px; }
 .widget[data-tier="0"] .widget-range { gap: 2px; }
-.widget[data-tier="0"] .widget-vehicle b { line-height: 15px; }
-.widget[data-tier="0"] .widget-telemetry { gap: 1px 5px; }
-.widget[data-tier="0"] .widget-pressures { column-gap: 5px; }
-.widget[data-tier="0"] .widget-metrics { margin-block: 2px 4px; }
-.widget[data-tier="0"] .widget-metrics dd { font-size: 13px; }
+.widget[data-tier="0"] .widget-telemetry { gap: 1px 4px; line-height: 12px; }
+.widget[data-tier="0"] .widget-pressures, .widget[data-tier="0"] .widget-metrics { gap: 1px 5px; line-height: 13px; }
+.widget-large[data-tier="0"] .widget-overview { padding-block: 6px; }
+.widget-large[data-tier="0"] .widget-main { flex-basis: 46px; }
+.widget-large[data-tier="0"] .widget-details { padding-top: 2px; }
+.widget-large[data-tier="0"] .widget-readings { gap: 3px; }
+.widget-overview[data-narrow] .widget-readings { flex-basis: 51%; }
+.widget-overview[data-narrow] .widget-pressures, .widget-overview[data-narrow] .widget-metrics { font-size: 9px; }
+.widget-overview[data-narrow] .widget-pressures b, .widget-overview[data-narrow] .widget-metrics dd { font-size: 10px; }
+.widget-overview[data-narrow] .widget-stat svg { width: 12px; }
+.widget-overview[data-narrow] .widget-gas, .widget-overview[data-narrow] .widget-energy { margin-left: 1px; }
+.widget-overview[data-narrow] .widget-stat small { font-size: 9px; }
+.widget-overview[data-narrow] .widget-range[data-dual] .widget-stat :is(strong,.widget-energy) { font-size: 12px; }
 .widget[data-tight] .widget-action { gap: 0; }
-.widget[data-tight] .widget-main { gap: 2px; }
-.widget[data-tight] .widget-level, .widget[data-tight] .widget-charge-state { font-size: 10px; line-height: 12px; }
-.widget[data-tight] .widget-charge-state svg { display: none; }
-.widget-medium[data-tier] { padding-block: var(--widget-pad) min(5px,var(--widget-pad)); }
-.widget-medium .widget-main { margin: 0; }
-.widget-medium .widget-actions { padding-top: 0; }
-.widget-medium .widget-range { gap: 2px; }
-.widget-medium .widget-vehicle b { line-height: 16px; }
-.widget-medium .widget-telemetry { flex-wrap: nowrap; }
-.widget-medium .widget-visual { flex: .92; }
-.widget-medium[data-tier="0"] .widget-visual { flex: .75; }
-.widget-medium[data-tier="0"] .widget-charge-state svg { display: none; }
-.widget-medium[data-tier="0"] .widget-level { font-size: 10px; }
-.widget-medium[data-tight] .widget-vehicle b { font-size: 11px; line-height: 13px; }
-.widget-medium[data-tight] .widget-range { gap: 1px; }
-.widget-large[data-tier="0"] .widget-visual { flex: .9; }
-.widget-large[data-tier="0"] .widget-pressures { gap: 1px 5px; }
-.widget-large[data-tier="0"] .widget-level { font-size: 11px; line-height: 13px; }
-.widget-large[data-tier="0"] .widget-levels { gap: 5px; }
-.widget-large[data-tier="0"] .widget-charge-state { line-height: 13px; }
-.widget[data-tier="0"] .widget-map { min-height: 52px; }
-.widget[data-tier="0"] .widget-stat > span:not(.sr-only) { font-size: 9px; }
+.widget[data-tight] .widget-overview { padding-block: 2px; }
+.widget[data-tight] .widget-vehicle b { font-size: 11px; }
+.widget[data-tight] .widget-range { gap: 1px; }
 @media(max-width:359px) {
   .widget-desktop { padding-inline: 6px; }
 }

@@ -66,6 +66,7 @@ const icons = {
     blinds: '<path d="M4 4h16M4 8h16M4 12h16M4 16h16M6 20h12"/><path d="M8 4v16M16 4v16"/>',
     plug: '<path d="M9 3v5M15 3v5M7 8h10v3a5 5 0 0 1-10 0V8ZM12 16v5"/>',
     battery: '<rect x="3" y="8" width="16" height="9" rx="2.5"/><path d="M21 11.5v2"/><path d="M6 11h6"/>',
+    drop: '<path d="M12 2C10 6 5 11 5 15a7 7 0 0 0 14 0C19 11 14 6 12 2Z" fill="currentColor" stroke="none"/>',
     bolt: '<path d="M13 2 4 14h6l-1 8 9-12h-6l1-8Z"/>',
     gauge: '<path d="M4 18a8 8 0 1 1 16 0"/><path d="M12 18l4.5-5.5"/><circle cx="12" cy="18" r="1.4" fill="currentColor"/>',
     search: '<circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.5 15.5 5 5"/>',

@@ -9,6 +9,8 @@ struct WidgetSnapshot: Decodable {
     var soc: String? = nil
     var range: String? = nil
     var rangeLabel: String? = nil
+    var electricRange: String? = nil
+    var fuelRange: String? = nil
     var fuel: String? = nil
     var state: String? = nil
     var sentry: Bool? = nil

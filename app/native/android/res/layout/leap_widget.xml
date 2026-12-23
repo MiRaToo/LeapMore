@@ -15,26 +15,41 @@
             <TextView android:id="@+id/widget_report_time" style="@style/LeapWidgetLabel" android:layout_marginStart="6dp"
                 android:textSize="10sp" android:visibility="gone" />
         </LinearLayout>
-        <LinearLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1"
-            android:gravity="center_vertical" android:baselineAligned="false">
-            <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical">
-                <TextView android:id="@+id/widget_range_label" style="@style/LeapWidgetLabel"
-                    android:layout_width="match_parent" android:text="剩余续航" />
-                <TextView android:id="@+id/widget_range" style="@style/LeapWidgetReading" android:text="— km"
-                    android:fontFamily="sans-serif-medium" android:letterSpacing="-0.04" android:textStyle="normal" />
-                <LinearLayout android:id="@+id/widget_below_range" android:orientation="horizontal" android:layout_width="match_parent"
-                    android:layout_height="wrap_content" android:layout_marginTop="1dp" />
+        <LinearLayout android:id="@+id/widget_reading" android:layout_width="match_parent" android:layout_height="0dp"
+            android:layout_weight="1" android:gravity="center_vertical" android:baselineAligned="false">
+            <LinearLayout android:layout_width="16dp" android:layout_height="wrap_content" android:layout_weight="5"
+                android:orientation="vertical">
+                <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+                    android:gravity="center_vertical" android:baselineAligned="false">
+                    <ImageView android:id="@+id/widget_bolt" style="@style/LeapWidgetIcon"
+                        android:layout_width="13dp" android:layout_height="13dp" android:layout_marginEnd="1dp" />
+                    <TextView android:id="@+id/widget_range" style="@style/LeapWidgetReading" android:text="— km"
+                        android:fontFamily="sans-serif-medium" android:letterSpacing="-0.04" android:textStyle="normal" />
+                    <TextView android:id="@+id/widget_soc" style="@style/LeapWidgetLabel"
+                        android:layout_marginStart="3dp" android:fontFamily="sans-serif-medium" />
+                    <FrameLayout android:id="@+id/widget_fuel_inline" android:layout_width="wrap_content"
+                        android:layout_height="wrap_content" android:layout_marginStart="5dp" android:visibility="gone" />
+                </LinearLayout>
+                <FrameLayout android:id="@+id/widget_fuel_below" android:layout_width="match_parent"
+                    android:layout_height="wrap_content" android:visibility="gone" />
+                <include layout="@layout/leap_widget_charge" />
             </LinearLayout>
-            <ImageView android:id="@+id/widget_vehicle" style="@style/LeapWidgetIcon" android:layout_width="0dp"
-                android:layout_weight="1" android:layout_height="match_parent" android:scaleType="fitCenter" android:visibility="gone" />
-            <FrameLayout android:id="@+id/widget_map" android:layout_width="0dp" android:layout_height="match_parent"
-                android:layout_weight="1" android:layout_marginStart="8dp" android:visibility="gone" />
+            <FrameLayout android:id="@+id/widget_vehicle_slot" android:layout_width="0dp" android:layout_height="match_parent"
+                android:layout_weight="4" android:visibility="gone">
+                <ImageView android:id="@+id/widget_vehicle" style="@style/LeapWidgetIcon" android:layout_width="match_parent"
+                    android:layout_height="wrap_content" android:maxHeight="82dp" android:adjustViewBounds="true"
+                    android:layout_gravity="center" android:scaleType="fitCenter" />
+            </FrameLayout>
         </LinearLayout>
-        <FrameLayout android:id="@+id/widget_map_below" android:layout_width="match_parent" android:layout_height="0dp"
-            android:layout_weight="1" android:layout_marginTop="4dp" android:visibility="gone" />
-        <LinearLayout android:id="@+id/widget_metrics" android:orientation="horizontal" android:layout_width="match_parent" android:layout_height="wrap_content"
-            android:layout_marginTop="6dp" android:gravity="center_vertical" android:baselineAligned="false" android:visibility="gone" />
+        <LinearLayout android:id="@+id/widget_details" android:layout_width="match_parent" android:layout_height="0dp"
+            android:layout_weight="1.8" android:layout_marginTop="4dp" android:gravity="center_vertical"
+            android:baselineAligned="false" android:visibility="gone">
+            <LinearLayout android:id="@+id/widget_metrics" android:orientation="vertical" android:layout_width="0dp"
+                android:layout_weight="1" android:layout_height="wrap_content" android:visibility="gone" />
+            <FrameLayout android:id="@+id/widget_map" android:layout_width="0dp" android:layout_height="match_parent"
+                android:layout_weight="1.2" android:layout_marginStart="8dp" android:visibility="gone" />
+        </LinearLayout>
     </LinearLayout>
-    <LinearLayout android:id="@+id/widget_actions" android:orientation="horizontal" android:layout_width="match_parent" android:layout_height="wrap_content"
-        android:baselineAligned="false" />
+    <LinearLayout android:id="@+id/widget_actions" android:orientation="horizontal" android:layout_width="match_parent"
+        android:layout_height="wrap_content" android:baselineAligned="false" />
 </LinearLayout>

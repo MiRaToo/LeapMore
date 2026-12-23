@@ -6,7 +6,7 @@ import { widgetLayout, type WidgetSize } from './widgetLayout';
 export const canPreviewSizes = import.meta.env.DEV || !!__LEAPMORE_C10_REVIEW__;
 const tiers = ['紧凑', '标准', '宽松'];
 type Theme = 'light' | 'dark';
-type Options = { width: number; height: number; zoom: number; font: number; theme: Theme; power: 'bev' | 'reev' };
+type Options = { map?: 'side' | 'full'; width: number; height: number; zoom: number; font: number; theme: Theme; power: 'bev' | 'reev' };
 
 export function useWidgetSizing(size: WidgetSize, columns: number, android: boolean, guide: boolean) {
   const container = useRef<HTMLDivElement>(null);
@@ -46,7 +46,8 @@ export function useWidgetSizing(size: WidgetSize, columns: number, android: bool
   return { container, lab, setLab, width, height, layout, frame, style, small, large };
 }
 
-export function WidgetSizingPanel({ sizing, theme, reev }: {
+export function WidgetSizingPanel({ sizing, theme, reev, showMap }: {
+  showMap: boolean;
   sizing: ReturnType<typeof useWidgetSizing>; theme: Theme; reev: boolean;
 }) {
   const { lab, setLab, width, height, small, large } = sizing;
@@ -67,6 +68,10 @@ export function WidgetSizingPanel({ sizing, theme, reev }: {
         <Seg current={lab.theme} options={[[ 'light', '浅色' ], [ 'dark', '深色' ]]} choose={theme => setLab({ ...lab, theme })} label="预览外观" />
         <Seg current={lab.power} options={[[ 'bev', '纯电' ], [ 'reev', '增程' ]]} choose={power => setLab({ ...lab, power })} label="预览车型" />
       </div>
+      {showMap && <div className="widget-columns">地图布局
+        <Seg current={lab.map ?? 'side'} options={[[ 'side', '右侧' ], [ 'full', '全幅' ]]}
+          choose={map => setLab({ ...lab, map })} label="预览地图布局" />
+      </div>}
     </>}
   </div>;
 }

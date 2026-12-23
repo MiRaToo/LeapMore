@@ -543,10 +543,11 @@ export class LeapNet extends CapacitorPlugin {
 
 export interface VehicleSummary {
   vehicleName?: string; vehicleArt?: string; reportTime?: string; tireBars?: string[]; tireAlert?: boolean;
+  electricRange?: string; fuelRange?: string;
   range?: string; rangeLabel?: string; soc?: string; fuel?: string; charging?: string; chargeStatus?: string;
   colorScheme?: string; climateOn?: boolean; trunkOpen?: boolean; sentry?: boolean;
   state?: string; power?: string; locked?: string; inside?: string; odometer?: string;
-  lockAction?: string; simulated?: boolean; canLock?: boolean; canControl?: boolean; canTrunk?: boolean; canFind?: boolean;
+  lockAction?: string; simulated?: boolean; canLocate?: boolean; canLock?: boolean; canControl?: boolean; canTrunk?: boolean; canFind?: boolean;
   directTarget?: string; directActions?: Record<string, string>; directFeedback?: string;
 }
 interface CardData extends VehicleSummary {
@@ -555,7 +556,7 @@ interface CardData extends VehicleSummary {
 interface WidgetAction { action?: string; }
 let pendingWidget: string | undefined;
 export function acceptWidgetAction(action: string): void {
-  if (['open', 'lock', 'climate', 'trunk', 'find'].includes(action)) pendingWidget = action;
+  if (['open', 'location', 'lock', 'climate', 'trunk', 'find'].includes(action)) pendingWidget = action;
 }
 export function widgetPrefs(context: common.Context): preferences.Preferences {
   return preferences.getPreferencesSync(context, { name: 'leapmore_widget' });
@@ -570,17 +571,24 @@ export function widgetData(prefs: preferences.Preferences, dimension: number, sy
   const value = widgetSummary(prefs);
   const updated = prefs.getSync('updated', 0) as number;
   const stale = Date.now() - updated > 900_000;
+  // Older and partial snapshots must keep the combined range intact.
+  const distance = /^\d+(?:[.,]\d+)? km$/;
+  const splitRange = distance.test(value.electricRange ?? '') && distance.test(value.fuelRange ?? '');
   const data: CardData = {
     dimension: dimension,
     fontScale: fontScale > 0 ? fontScale : 1,
     stale: stale,
     sentry: !stale && value.sentry === true,
+    simulated: value.simulated === true,
+    canLocate: value.canLocate === true,
     vehicleName: value.vehicleName ?? '',
     vehicleArt: value.vehicleArt === 'c10' || value.vehicleArt === 'b10' ? value.vehicleArt : '',
     reportTime: value.reportTime ?? '',
     tireBars: value.tireBars ?? [],
     tireAlert: value.tireAlert === true,
     range: value.range ?? '— km',
+    electricRange: splitRange ? value.electricRange : '',
+    fuelRange: splitRange ? value.fuelRange : '',
     rangeLabel: value.rangeLabel ?? '续航',
     colorScheme: value.colorScheme ?? (systemMode === ConfigurationConstant.ColorMode.COLOR_MODE_DARK ? 'dark' : 'light'),
     climateOn: value.climateOn === true,

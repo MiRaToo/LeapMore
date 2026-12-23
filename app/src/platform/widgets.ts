@@ -13,6 +13,8 @@ interface DesktopState {
   soc: string;
   range: string;
   rangeLabel: string;
+  electricRange?: string;
+  fuelRange?: string;
   fuel: string;
   state: string;
   sentry: boolean;

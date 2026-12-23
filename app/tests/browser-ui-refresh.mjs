@@ -428,7 +428,8 @@ try {
   await until('!!document.querySelector(".widget-map")');
   assert.ok(await b.run(`(() => {
     const rect = sel => document.querySelector(sel).getBoundingClientRect();
-    return rect('.widget-map').left >= rect('.widget-stat').right &&
+    return rect('.widget-map').left >= rect('.widget-readings').right &&
+      rect('.widget-map').top >= rect('.widget-main').bottom &&
       rect('.widget-telemetry').top >= rect('.widget-stat').bottom;
   })()`));
   assert.equal(await b.run('document.querySelector(".widget-desktop").dataset.columns'), '4');

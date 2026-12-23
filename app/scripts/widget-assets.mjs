@@ -28,22 +28,22 @@ for (const [model, file] of [['c10', 'c10-widget'], ['b10', 'b10']]) {
   copyFileSync(localCars && existsSync(source) ? source : '../icons/brand/leaplink-icon-simple.png', target);
 }
 
-// Generate the same location illustration for both native widgets. GPS and addresses stay in the app.
-if (ios || platform === 'android') {
+// Only the simulated location uses this illustration. No GPS data is embedded.
+{
   const roads = JSON.parse(readFileSync('src/data/roadIllustration.json', 'utf8'));
   for (const theme of ['light', 'dark']) {
     const name = 'widget_roads_' + theme;
     const paths = roads.map(road => {
       const color = road[theme];
-      if (ios) return '<path d="' + road.path + '" ' + (road.width
+      if (platform !== 'android') return '<path d="' + road.path + '" ' + (road.width
         ? 'fill="none" stroke="' + color + '" stroke-width="' + road.width + '" stroke-linejoin="round" stroke-linecap="round"'
         : 'fill="' + color + '"') + '/>';
       return '<path android:pathData="' + road.path + '" ' + (road.width
         ? 'android:strokeColor="' + color + '" android:strokeWidth="' + road.width + '" android:strokeLineJoin="round" android:strokeLineCap="round"'
         : 'android:fillColor="' + color + '"') + '/>';
     }).join('\n');
-    if (ios) {
-      writeFileSync(iosImage(name, '.svg'), '<svg xmlns="http://www.w3.org/2000/svg" width="354" height="198" viewBox="0 0 354 198">' + paths + '</svg>');
+    if (platform !== 'android') {
+      writeFileSync(ios ? iosImage(name, '.svg') : join(destination, name + '.svg'), '<svg xmlns="http://www.w3.org/2000/svg" width="354" height="198" viewBox="0 0 354 198">' + paths + '</svg>');
     } else {
       const directory = 'android/app/src/main/res/drawable';
       mkdirSync(directory, { recursive: true });

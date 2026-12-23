@@ -54,7 +54,12 @@ function useWidgetData() {
   const rangeLabel = current.rangeLabel === '续航' ? '剩余续航' : current.rangeLabel;
   const power = current.charging === 'charging' && current.power !== null ? value(current.power, 1) + ' kW' : '';
   const pressures = tireSummary(current.tires, model.tireRange);
+  const { electricRange, fuelRange } = current;
   const details = {
+    ...(current.powertrain === 'reev' && electricRange != null && fuelRange != null &&
+      Number.isFinite(electricRange) && Number.isFinite(fuelRange) && electricRange >= 0 && fuelRange >= 0 && {
+      electricRange: value(electricRange) + ' km', fuelRange: value(fuelRange) + ' km',
+    }),
     vehicleArt: widgetVehicleArt(model),
     reportTime: model.simulated ? model.debug.updated ? clock(model.debug.updated) : '20:35' :
       current.reportedAt ? stamp(current.reportedAt) : undefined,
@@ -346,7 +351,7 @@ const widgetSteps = {
   ],
 };
 
-function WidgetLocation() {
+function WidgetLocation({ full }: { full: boolean }) {
   const model = useModelContext();
   const location = model.current.location;
   const point = location && location.coordinate !== 'unknown' ? mapPoint(location) : null;
@@ -355,7 +360,7 @@ function WidgetLocation() {
     demo ? '2 分钟前' : location?.at ? stamp(location.at) : '暂无定位';
   return <ChildPageLink to="/location" className="widget-map" aria-label="查看车辆位置">
     {demo ? <DemoRoads /> : point && <div className="home-mini-map"><AmapView lat={point.lat} lon={point.lon} height="100%" preview /></div>}
-    {point && <span className="map-pin" style={demo ? { left: '55%', top: '38%' } : { left: homeMapAnchor.x * 100 + '%', top: homeMapAnchor.y * 100 + '%' }}>
+    {point && <span className="map-pin" style={demo ? (full ? { left: '73%', top: '61%' } : { left: '55%', top: '38%' }) : { left: homeMapAnchor.x * 100 + '%', top: homeMapAnchor.y * 100 + '%' }}>
       <Icon name="carFill" size={14} /></span>}
     <span className="widget-map-label"><b>{demo ? '世纪公园' : '车辆位置'}<Icon name="chevron" size={10} /></b><small>{updated}</small></span>
   </ChildPageLink>;
@@ -391,7 +396,14 @@ export function WidgetPreview() {
   const sample = !!lab && lab.power !== current.powertrain;
   const caption = sample ? reev ? 'CLTC' : '剩余续航' : rangeLabel;
   const showMap = large && model.canSee('location');
+  const full = showMap && lab?.map === 'full';
   const { vehicleArt, reportTime, tireBars, tireAlert } = details;
+  const total = sample ? reev ? '782 km' : '341 km' : value(range) + ' km';
+  const electric = sample ? '362 km' : details.electricRange;
+  const gas = sample ? '420 km' : details.fuelRange;
+  const dual = !small && reev && !!electric && !!gas;
+  const narrow = sizing.width < 260;
+  const distance = (km: string) => <strong className="num">{km.replace(/ km$/, '')}<small> km</small></strong>;
   const soc = value(current.soc) + (current.soc === null ? '' : '%');
   const fuel = sample ? '38%' : value(current.fuel) + (current.fuel === null ? '' : '%');
   const available = !model.expired && model.scenario !== 'offline' && model.scenario !== 'stale';
@@ -402,50 +414,56 @@ export function WidgetPreview() {
       <div className="widget-frame" style={sizing.frame} ref={el => { el?.toggleAttribute('inert', !!lab); }}>
       <section className={'widget widget-' + size} style={{ ...colors, ...sizing.style } as CSSProperties}
         data-tier={layout.tier} data-art={vehicleArt} data-tight={layout.tight || undefined} aria-label="桌面预览">
-        <header className="widget-head">
-          <div className="widget-vehicle"><b>{sample ? reev ? '增程示例' : '纯电示例' : model.name}</b></div>
-          <div className="widget-state" data-stale={!available || undefined}>
-            {commands.sentryActive && <SentryIndicator />}{(!small || !commands.sentryActive || state !== '已驻车') && <span className="widget-condition">{state}</span>}
-            {!small && !layout.tight && !(layout.tier === 0 && commands.sentryActive) && reportTime && <time aria-label={'车况上报时间 ' + reportTime}>{reportTime}</time>}
-          </div>
-        </header>
-        <div className="widget-main">
-          <div className="widget-range">
-            <div className="widget-stat">
-              <span className={caption === '剩余续航' || (small && vehicleArt) ? 'sr-only' : undefined}>{caption}</span>
-              <strong className="num">{sample ? reev ? 782 : 341 : value(range)}<small> km</small></strong>
+        <div className="widget-overview" data-full={full || undefined} data-narrow={narrow || undefined}>
+          <header className="widget-head">
+            <div className="widget-vehicle"><b>{sample ? reev ? '增程示例' : '纯电示例' : model.name}</b></div>
+            <div className="widget-state" data-stale={!available || undefined}>
+              {commands.sentryActive && <SentryIndicator />}
+              {(!small || !commands.sentryActive || state !== '已驻车') && <span className="widget-condition">{state}</span>}
+              {!small && !layout.tight && !(layout.tier === 0 && commands.sentryActive) && reportTime &&
+                <time aria-label={'车况上报时间 ' + reportTime}>{reportTime}{layout.tier !== 0 && ' 更新'}</time>}
             </div>
-            <div className="widget-telemetry">
-              <div className="widget-levels">
-                <span className="widget-energy widget-level battery" aria-label={'电量 ' + soc}>
-                  <i><i style={{ width: Math.max(0, Math.min(100, current.soc ?? 0)) + '%' }} /></i><b>{soc}</b>
-                </span>
-                {large && reev && <span className="widget-level fuel" aria-label={'油量 ' + fuel}>
-                  <Icon name="fuel" size={16} /><b>{fuel}</b></span>}
+          </header>
+          <div className="widget-main">
+            <div className="widget-range" data-dual={dual || undefined}>
+              <div className="widget-stat">
+                <span className="sr-only">{caption}</span>
+                {!small && (!reev || dual) && <Icon name="bolt" size={17} />}
+                {distance(dual ? electric : total)}
+                {!small && <b className="widget-energy" aria-label={'电量 ' + soc}>{soc}</b>}
+                {dual && <div className="widget-gas" aria-label={'燃油续航 ' + gas}>
+                  <Icon name="drop" size={16} />{distance(gas)}
+                </div>}
               </div>
-              <span className="widget-charge-state" data-status={current.charging}>
-                {size !== 'small' && <Icon name={current.charging === 'charging' ? 'bolt' : 'plug'} size={13} />}
-                {power || commands.chargeLabel}
-              </span>
+              <div className="widget-telemetry">
+                {small && <b className="widget-energy" aria-label={'电量 ' + soc}>{soc}</b>}
+                {dual && <span>{caption === '剩余续航' ? '总' : caption} {total}</span>}
+                {!dual && caption !== '剩余续航' && !small && <span>{caption}</span>}
+                {large && reev && <span className="widget-level fuel" aria-label={'油量 ' + fuel}>
+                  <Icon name="fuel" size={12} />{fuel}</span>}
+                <span className="widget-charge-state" data-status={current.charging}>{power || commands.chargeLabel}</span>
+              </div>
             </div>
-            {large && tireBars && <div className="widget-pressures" data-alert={tireAlert}>
-              <div>{tireAlert ? '胎压异常' : '胎压'} <small>bar</small></div>
-              {['左前', '右前', '左后', '右后'].map((position, i) =>
-                <span key={position}>{position}<b>{tireBars[i]}</b></span>)}
-            </div>}
-          </div>
-          {(vehicleArt || showMap) && <div className="widget-visual">
             {vehicleArt && <img alt="" className="widget-car" src={asset(vehicleArt === 'c10' ? 'c10-widget.png' : 'b10.png')} />}
-            {showMap && <WidgetLocation />}
+          </div>
+          {large && <div className="widget-details">
+            <div className="widget-readings">
+              {tireBars && <div className="widget-pressures" data-alert={tireAlert}>
+                <div>{tireAlert ? '胎压异常' : '胎压'} <small>bar</small></div>
+                {['左前', '右前', '左后', '右后'].map((position, i) =>
+                  <span key={position}>{position}<b>{tireBars[i]}</b></span>)}
+              </div>}
+              <dl className="widget-metrics">
+                <div><dt>车门</dt><dd>{commands.locked === null ? '—' : commands.locked ? '已锁' : '未锁'}</dd></div>
+                <div><dt>车内温度</dt><dd>{current.inside ?? '—'} <small>°C</small></dd></div>
+                {model.canSee('mileage') && <div><dt>总里程</dt><dd>
+                  {current.odometer?.toLocaleString('zh-CN', { maximumFractionDigits: 0 }) ?? '—'} <small>km</small>
+                </dd></div>}
+              </dl>
+            </div>
+            {showMap && <WidgetLocation full={full} />}
           </div>}
         </div>
-        {large && <dl className="widget-metrics">
-          <div><dt>车门</dt><dd>{commands.locked === null ? '—' : commands.locked ? '已锁' : '未锁'}</dd></div>
-          <div><dt>车内温度</dt><dd>{current.inside ?? '—'} <small>°C</small></dd></div>
-          {model.canSee('mileage') && <div><dt>总里程</dt><dd>
-            {current.odometer?.toLocaleString('zh-CN', { maximumFractionDigits: 0 }) ?? '—'} <small>km</small>
-          </dd></div>}
-        </dl>}
         <div className="widget-actions" role="group" aria-label="快捷控车">{(small ? controls.slice(0, 2) : controls).map(c =>
           <button key={c.id} className={'widget-action' + (c.active ? ' on' : '')} disabled={!c.enabled} onClick={lab ? undefined : c.invoke} aria-label={c.title}>
             <i><Icon name={c.icon} size={layout.icon} /></i><span>{c.label}</span></button>)}</div>
@@ -462,7 +480,7 @@ export function WidgetPreview() {
     </div>
     {phone === 'android' && size !== 'small' && <div className="widget-columns">桌面宽度
       <Seg current={width} options={[[4, '4 列'], [5, '5 列']]} choose={setWidth} label="桌面宽度" /></div>}
-    {canPreviewSizes && <WidgetSizingPanel sizing={sizing} theme={model.colorScheme} reev={current.powertrain === 'reev'} />}
+    {canPreviewSizes && <WidgetSizingPanel showMap={showMap} sizing={sizing} theme={model.colorScheme} reev={current.powertrain === 'reev'} />}
     {platform === 'android' && <button type="button" className="btn accent widget-pin" onClick={pin}>
       添加 {size === 'small' ? '2×2' : columns + (large ? '×4' : '×2')} 到桌面
     </button>}
