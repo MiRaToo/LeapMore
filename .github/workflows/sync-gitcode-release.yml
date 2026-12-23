@@ -1,0 +1,46 @@
+name: Sync GitCode release
+
+on:
+  release:
+    types: [published, released, edited]
+  schedule:
+    # Attachment-only changes may not emit a release event.
+    - cron: '37 */6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mirror-gitcode-release
+  cancel-in-progress: false
+
+jobs:
+  mirror:
+    if: github.repository == 'MiRaToo/LeapMore' && !github.event.release.prerelease
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Validate the mirror logic
+        run: python3 -B .github/scripts/test_sync_gitcode.py
+      - name: Get the current public GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api repos/MiRaToo/LeapMore/releases/latest > "$RUNNER_TEMP/github-release.json"
+      - name: Mirror the stable release and verify publicly listed assets
+        env:
+          GITCODE_TOKEN: ${{ secrets.GITCODE_TOKEN }}
+          GIT_TERMINAL_PROMPT: '0'
+        run: python3 -Bu .github/scripts/sync_gitcode.py "$RUNNER_TEMP/github-release.json"
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - name: Verify 0.2.0 update detection with and without GitHub
+        run: |
+          curl -fsS --retry 3 --max-time 60 'https://api.gitcode.com/api/v5/repos/MiraRato/LeapMore/releases?direction=desc&per_page=30' -o "$RUNNER_TEMP/gitcode.json"
+          node .github/scripts/check_legacy_update.mjs "$RUNNER_TEMP/github-release.json" "$RUNNER_TEMP/gitcode.json"
