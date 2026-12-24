@@ -97,8 +97,11 @@ html[data-theme="dark"] .home {
 .hero-metrics .sub > span + span::before {
   content: ''; flex: none; height: 11px; width: 1px; background: currentColor; opacity: .48; margin-inline: 10px;
 }
-.hero-state[data-warn], .lock-state[data-unlocked] { color: #9c3222; }
-[data-night-sky] :is(.hero-state[data-warn], .lock-state[data-unlocked]) { color: #ffaea7; }
+.hero-state { color: #192632; }
+[data-night-sky] .hero-state { color: #edf3f8; }
+.hero-state [data-driving] { color: var(--sky-ok); }
+.lock-state[data-unlocked] { color: #9c3222; }
+[data-night-sky] .lock-state[data-unlocked] { color: #ffaea7; }
 .home-model-slot {
   position: absolute; left: 0; right: 0; height: var(--sw);
   top: max(var(--model-top), 100% - var(--action-space) - var(--sw));
@@ -180,7 +183,7 @@ html[data-platform=android] .home-cards .grid2 { transform: translateZ(0); }
 .temp-main { font: 500 36px/42px var(--numeric); letter-spacing: -1.5px; }
 .temp-main i { font: 500 18px/1 -apple-system, system-ui, sans-serif; margin-left: 2px; letter-spacing: -.5px; }
 .tile-title { display: flex; align-items: center; gap: 4px; font-size: 16px; font-weight: 600; line-height: 22px; letter-spacing: -.22px; }
-.temp-target, .map-time { font-size: 13px; line-height: 18px; margin-top: 2px; color: var(--text2); }
+.temp-target { font-size: 13px; line-height: 18px; margin-top: 2px; color: var(--text2); }
 .air { position: absolute; z-index: -1; width: 245px; height: 94px; right: -65px; top: calc(54% - 47px); color: #96a3b1; opacity: .48; }
 .fan-btn { position: absolute; top: var(--fan-top); right: var(--fan-right); width: var(--tap-size); height: var(--tap-size);
   border-radius: 50%; border: 0; padding: 0; background: none; color: var(--tile-ink); }
@@ -230,9 +233,7 @@ html[data-theme=dark] .tile-actions button[data-warm] span { color: #ffc3a2; bac
 .home .map-card { background: var(--card-2); }
 .home-map-link { padding: 16px 17px; }
 .demo-roads { position: absolute; z-index: -1; top: -9px; right: -30px; }
-.home-map-link::after { content: ''; position: absolute; inset: 0; background: linear-gradient(#f4f8fbfa,#f4f8fbe0 22%,#f4f8fb15 54%,transparent); }
-.map-title { display: block; min-width: 0; }
-.map-top, .map-time { position: relative; z-index: 1; }
+.map-missing { position: relative; color: var(--text2); font-size: 13px; }
 .map-pin { position: absolute; transform: translate(-50%,-50%); display: grid; place-items: center; width: 54px; height: 54px;
   z-index: 1; border-radius: 50%; background: rgba(var(--accent-rgb),.16); }
 .map-pin svg { width: 35px; height: 35px; border: 2px solid white; padding: 6px; color: var(--on-accent); background: var(--accent);
@@ -241,7 +242,6 @@ html[data-theme=dark] .demo-roads {
   --map-land: #29343b; --map-park: #233d36; --map-park-light: #2a4138; --map-water: #254a61;
   --map-minor: #40505a; --map-major: #536777; --map-arterial: #687783;
 }
-html[data-theme=dark] .home-map-link::after { background: linear-gradient(#26333bf8,#26333bdd 24%,#26333b18 64%,transparent); }
 .grant-card .map-pill { border: none; background: var(--card-2); padding: 9px 14px; border-radius: 20px; font: inherit; color: var(--text); }
 /* Same two columns as the climate and location tiles, in one low row. */
 .home-entries { display: flex; gap: 12px; margin: 12px 0 8px; }
@@ -324,7 +324,7 @@ html[data-theme=dark] .home-map-link::after { background: linear-gradient(#26333
   .hero-metrics .sub > span + span::before { margin-inline: 6px; }
   .temp-main { font-size: 28px; }
   .temp-main i { font-size: 14px; }
-  .temp-target, .map-time { font-size: 12px; line-height: 16px; }
+  .temp-target { font-size: 12px; line-height: 16px; }
   .tile-title { font-size: 15px; }
   .home-cards .grid2 { --fan-top: 6px; --fan-right: 7px; }
   .tile-actions { bottom: 4px; inset-inline: 7px; gap: 5px; }

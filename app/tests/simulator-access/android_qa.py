@@ -245,14 +245,14 @@ class Emulator:
         self.launch()
         home = self.screen("基础车况")
         assert contains(home, "模拟车 1") and not contains(home, "后端接收")
-        assert contains(home, "上报延迟") and not contains(home, "车辆上报")
+        assert not contains(home, "上报延迟") and not contains(home, "车辆上报")
         for _ in range(5):
             if any(label(n) == "鸣笛寻车" and n["enabled"] == "true" for n in home):
                 break
             home = self.screen("基础车况")
         else:
             raise AssertionError("A delayed parked report must allow automatic backend preflight")
-        assert contains(home, "上报延迟") and not contains(home, "请先刷新车况")
+        assert not contains(home, "上报延迟") and not contains(home, "请先刷新车况")
         self.press("车窗", home)
         choices = self.screen("微开")
         assert contains(choices, "半开") and contains(choices, "全关")

@@ -12,11 +12,10 @@ import { ChildPageLink } from '../../ui/pageNavigation';
 import { Icon } from '../../ui/Icon';
 import { PullToRefresh } from '../../ui/PullToRefresh';
 import { ChargePool, chargeLevel } from './ChargeDisplay';
-import { homePlace, isToday, pressureBar } from './homeSummary';
-import { mapPoint, positionAge } from './Location';
+import { isToday, pressureBar } from './homeSummary';
+import { mapPoint } from './Location';
 import { ParkingPhoto } from './ParkingPhoto';
 import { VehicleMap, homeMapAnchor } from './AmapView';
-import { amapVehicleScope, placeDistance, useAmapAddress } from './amapServices';
 import { useChargingConfig, usePreheatSchedules } from './chargeSchedules';
 import { SentryIndicator } from './Sentry';
 
@@ -86,23 +85,16 @@ export function Home({ active, modelSlot, basicState, tires, toggleTires }: {
     if (!active) showPicture(false);
   }, [active]);
   const point = v.location && v.location.coordinate !== 'unknown' ? mapPoint(v.location) : null;
-  const { data: locationAddress } = useAmapAddress(model.canResolveVehicleAddress ? point : null,
-    active && model.canSee('location') && !model.simulated, amapVehicleScope(model.profileScope, model.vehicle));
-  const nearby = point && model.canSee('location') && model.favorites.find(fav => fav.point && placeDistance(point, fav.point) <= 50);
-  const mapTitle = nearby ? nearby.name : model.simulated && point ? '世纪公园' : homePlace(locationAddress);
   const level = chargeLevel(v.soc);
   const reev = v.powertrain === 'reev';
-  const showPreviousState = !model.simulated && (model.scenario === 'offline' || model.scenario === 'stale');
+  const offline = model.scenario === 'offline';
   const updateTime = model.simulated ? (model.debug.updated ? clock(model.debug.updated) : '20:35') :
     isToday(v.at, Date.now()) ? clock(v.at) : stamp(v.at);
-  const demoOffline = model.simulated && model.scenario === 'offline';
-  const demoStale = model.simulated && model.scenario === 'stale';
-  const stateLabel = demoOffline ? '车辆离线' : model.scenario === 'offline' ? '连接中断' : demoStale ? '数据可能过期' : v.driving == null ? '状态未知' : v.driving ? '行驶中' : '已驻车';
-  const backend = model.mode === 'backend';
-  const updateLabel = backend && model.scenario === 'stale' ? (v.reportedAt ? '上报延迟 · ' + updateTime : '上报时间未知') :
-    backend && !v.at ? (model.cloudDiagnostics.stateStatus === 'pending' ? '正在读取车况' : '暂无车况') :
-    demoOffline ? '缓存车况' : demoStale ? '38 分钟前' :
-    showPreviousState ? (v.at ? '上次车况 · ' + updateTime : '暂无车况') : v.at || model.simulated ? '更新于 ' + updateTime : '暂无车况';
+  const stateLabel = offline ? (model.simulated ? '车辆离线' : '连接中断') :
+    v.driving == null ? '状态未知' : v.driving ? '行驶中' : '已驻车';
+  const updateLabel = offline && model.simulated ? '缓存车况' :
+    v.at || model.simulated ? (offline ? '上次车况 · ' : '') + updateTime :
+    model.mode === 'backend' && model.cloudDiagnostics.stateStatus === 'pending' ? '正在读取车况' : '暂无车况';
   const recoveryLabel = '正在重新读取车况' + (v.at ? ' · 上次更新 ' + updateTime : '');
   return <div className="home">
     <RefreshVehicle active={active} />
@@ -123,8 +115,8 @@ export function Home({ active, modelSlot, basicState, tires, toggleTires }: {
       <div className="hero-metrics">
         <RangeSummary range={v.range} soc={v.soc} reev={reev} fuel={v.fuel} charging={v.charging === 'charging'} />
         <div className="sub" role="status">
-          <span className="hero-state" data-warn={model.scenario === 'stale' || model.scenario === 'offline' || undefined}>
-            {stateLabel}
+          <span className="hero-state">
+            <span data-driving={(!offline && v.driving) || undefined}>{stateLabel}</span>
             <span className="lock-state" data-unlocked={c.locked === false || undefined}>
               {c.locked !== null && <Icon name={c.locked ? 'doorLock' : 'doorUnlock'} size={14} />}
               <span className={c.locked === null ? undefined : 'sr-only'}>{c.locked === null ? '锁状态未知' : c.locked ? '车门已锁' : '车门未锁'}</span>
@@ -155,8 +147,7 @@ export function Home({ active, modelSlot, basicState, tires, toggleTires }: {
           <Link to="/location" className="home-map-link" aria-label="查看车辆位置">
             {point ? <HomeMap active={active} lat={point.lat} lon={point.lon}
               illustrated={model.simulated} /> : active && <div className="map-bg" />}
-            <span className="map-top tile-title" title={locationAddress}><span className="map-title">{mapTitle}</span></span>
-            <span className="map-time">{v.location ? positionAge(model, v.location.at) : '暂无定位'}</span>
+            {!point && <span className="map-missing">暂无定位</span>}
             {point && <span className="map-pin" aria-hidden="true" style={{ left: 100 * homeMapAnchor.x + '%', top: 100 * homeMapAnchor.y + '%' }}><Icon name="carFill" size={19} /></span>}
           </Link>
           <div className="map-pills tile-actions"><button className="map-pill" aria-label="驻车照片" onClick={() => showPicture(true)}><span><Icon name="camera" size={18} />照片</span></button>

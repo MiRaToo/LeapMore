@@ -438,7 +438,7 @@ try {
   await route('/home');
   assert.ok(await b.run(`(() => {
     const color = selector => getComputedStyle(document.querySelector(selector)).color;
-    return color('.temp-target') === color('.map-time') && color('.temp-main') !== color('.temp-target');
+    return !document.querySelector('.map-time,.map-title') && color('.temp-main') !== color('.temp-target');
   })()`));
   await route('/climate');
   assert.ok(await b.run(`(() => {

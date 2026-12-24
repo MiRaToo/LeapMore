@@ -63,8 +63,8 @@ try {
   assert.match(await b.run("document.querySelector('.confirm-sheet .confirm-desc').textContent"), /冬日温暖/);
   await click('取消');
   await route('/home');
-  await match(/世纪公园/);
-  assert.equal(await b.run("document.querySelector('.map-card .map-title').textContent"), '世纪公园');
+  await match(/充电管理/);
+  assert.equal(await b.run("!!document.querySelector('.map-card :is(.map-title,.map-time)')"), false);
   for (const [x, y] of [[.07, .15], [.12, .6], [.5, .51], [.94, .58]]) {
     await b.run(`(() => {
       const card = document.querySelector('.map-card');
@@ -76,7 +76,7 @@ try {
     })()`);
     await match(/车辆位置/);
     await b.click('.appbar [aria-label=返回]');
-    await match(/世纪公园/);
+    await match(/充电管理/);
   }
   await b.click('.map-pills [aria-label="驻车照片"]'); await wait(120);
   assert.equal(await b.run("document.querySelector('dialog[open] h2')?.textContent"), '驻车照片');
@@ -526,7 +526,7 @@ try {
   assert.equal(await b.run('location.hash'), '#/home');
   assert.equal(await b.run('document.querySelectorAll(".home .amap-favorite").length'), 0);
   await b.reload();
-  await match(/世纪公园/);
+  await match(/充电管理/);
   await route('/location');
   await match(/常用地址/);
   const visiblePlaces = () => b.run('[...document.querySelectorAll(".location-map .amap-favorite")].map(pin => pin.ariaLabel).sort()');

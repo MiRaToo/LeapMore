@@ -47,7 +47,7 @@ async function layout(reev) {
         compact: battery.width <= 20 && battery.height <= 11 && parseFloat(getComputedStyle(get('.soc-line')).fontSize) <= 12,
         fuel: !fuel ? false : fuel.left > soc.right && fuel.bottom <= range.bottom && !!get('.fuel-line svg'),
         singleLock: !get('.lock-state').closest('button,a') && get('.hero-actions button[aria-label*="车门"]') !== null,
-        clean: !get('.hero-refresh,.prototype-toggle,.backend-times,.name-btn svg,.map-top svg,.climate-link .tile-title svg'),
+        clean: !get('.hero-refresh,.prototype-toggle,.backend-times,.name-btn svg,.map-top,.map-time,.climate-link .tile-title svg'),
         pair: box('.charge-pool.entry').width === box('.control-entry').width &&
           box('.charge-pool.entry').height >= 44 && box('.charge-pool.entry').height <= 66
       };

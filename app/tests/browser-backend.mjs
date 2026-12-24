@@ -879,7 +879,8 @@ async function check(kind) {
   // Start with the old parked frame. An in-session time regression is
   // deliberately ignored by newestPermittedState.
   await b.reload();
-  await until(has('上报延迟'));
+  await until('!!document.querySelector(".hero-metrics .sub > span:last-child")?.textContent.match(/[0-9]{2}:[0-9]{2}/)');
+  assert.equal(await b.run(has('上报延迟')), false);
   await goto('/backend');
   await until(connectionIs('上报延迟'));
   await goto('/home');

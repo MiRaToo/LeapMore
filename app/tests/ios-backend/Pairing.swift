@@ -274,7 +274,7 @@ final class Pairing: XCTestCase {
         app.launch()
         _ = try label("模拟车 1")
         _ = try label("基础车况")
-        let delayed = try label("上报延迟")
+        XCTAssertFalse(app.staticTexts["上报延迟"].exists)
         XCTAssertFalse(app.staticTexts["车辆上报"].exists)
         XCTAssertFalse(app.staticTexts["后端接收"].exists)
         let find = try label("鸣笛寻车")
@@ -282,7 +282,7 @@ final class Pairing: XCTestCase {
         while !find.isEnabled && Date() < restored {
             try await Task.sleep(for: .milliseconds(180))
         }
-        XCTAssertTrue(delayed.exists, "The fixture should still show the delayed report")
+        XCTAssertFalse(app.staticTexts["上报延迟"].exists)
         saveScreen("Delayed vehicle report")
         let window = try label("车窗")
         XCTAssertTrue(window.isEnabled, "Backend preflight must be available for a delayed parked C10")

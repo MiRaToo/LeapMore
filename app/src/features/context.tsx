@@ -1064,7 +1064,7 @@ function useModel(widgetControl: boolean, setToast: (notice: Notice) => void) {
           backendClient && result.data?.freshness === 'offline' ? '后端未能读取最新车况，显示上次数据' :
           backendClient && !reported ? '已查询，车辆上报时间未知' :
           reported === vehicleReport ? (backendClient ? '后端已查询，车辆暂无新上报' : '已查询，车辆暂无新上报') :
-          backendClient && backendStateDelayed(result.data) ? '车辆上报延迟，显示上次车况' : '车况已更新');
+          backendClient && backendStateDelayed(result.data) ? '已读取车况' : '车况已更新');
       }
       return;
     }

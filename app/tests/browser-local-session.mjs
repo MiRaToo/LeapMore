@@ -1634,10 +1634,12 @@ sessionTests: try {
   assert.doesNotMatch(await tab.run('document.body.innerText'), /数据可能过期|上次车况/);
   collectedAt = reportedAt;
   await tab.click('.home [data-pull-refresh]');
-  await text(tab, /上次车况/);
+  const homeTime = '!!document.querySelector(".hero-metrics .sub > span:last-child")?.textContent.match(/[0-9]{2}:[0-9]{2}/)';
+  await until(tab, homeTime);
+  assert.doesNotMatch(await tab.run('document.querySelector(".hero-metrics .sub").innerText'), /上报延迟|上次车况/);
   collectedAt = null;
   await tab.click('.home [data-pull-refresh]');
-  await until(tab, 'document.querySelector(".hero-metrics .sub > span:last-child")?.textContent.startsWith("更新于 ")');
+  await until(tab, homeTime);
   const quickStates = () => tab.run(`Array.from(document.querySelectorAll('.hero-actions .circ'), button =>
     [button.parentElement.hasAttribute('data-open'), button.getAttribute('aria-description'), button.disabled])`);
   assert.deepEqual(await quickStates(), [
@@ -1944,7 +1946,7 @@ sessionTests: try {
     const card = document.querySelector('.map-card');
     return [card.querySelectorAll('.map-title').length, card.querySelectorAll('.map-pin,.amap-car').length,
       !!card.querySelector('.map-time'), card.querySelector('.amap-view').clientHeight === card.clientHeight];
-  })()`), [1, 1, true, true]);
+  })()`), [0, 1, false, true]);
   await tab.run('location.hash="/records?tab=charges"');
   // Page two contains yesterday's charge. A Monday-based week may contain only one or neither.
   await until(tab, '!!document.querySelector(".record-panel .record-day, .record-panel .record-period-empty")');
@@ -2360,8 +2362,8 @@ sessionTests: try {
   await fill(tab, '高德地图 Key', '0123456789abcdef0123456789abcdef');
   await until(tab, 'document.querySelector(".amap-key-form [role=status]")?.textContent === "已保存到本机。"');
   await tab.run('location.hash="/home"');
-  await until(tab, `document.querySelector('.map-title')?.textContent === '锦绣路100号验收车位'`);
-  assert.equal(await tab.run('document.querySelector(".map-top").title'), amapAddress);
+  await until(tab, '!!document.querySelector(".home-map-link .map-pin")');
+  assert.equal(await tab.run('!!document.querySelector(".map-top,.map-time")'), false);
   await tab.run('location.hash="/location"');
   await text(tab, new RegExp(amapAddress));
   await tab.run('window.open = url => { window.amapOpened = url; }');
