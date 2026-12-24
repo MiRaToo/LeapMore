@@ -130,7 +130,7 @@ function BackendBluetoothCard(props: KeyCardProps) {
   </Section>;
 }
 
-type KeyCardProps = { bluetooth: VehicleBluetooth; scope: string; compact?: boolean };
+type KeyCardProps = { bluetooth: VehicleBluetooth; scope: string };
 
 function deviceDetails(device: KeyCandidate) {
   return [device.id.slice(-6), device.signal != null && device.signal >= -127 && device.signal <= 0 && device.signal + ' dBm',
@@ -155,7 +155,7 @@ export function BluetoothKeyCard(props: KeyCardProps) {
   return props.bluetooth.backend ? <BackendBluetoothCard {...props} /> : <PhoneBluetoothCard {...props} />;
 }
 
-function PhoneBluetoothCard({ bluetooth, scope, compact, offer, purpose, recheck }: KeyCardProps & { offer?: KeyOffer; purpose?: KeyPurpose; recheck?: () => void }) {
+function PhoneBluetoothCard({ bluetooth, scope, offer, purpose, recheck }: KeyCardProps & { offer?: KeyOffer; purpose?: KeyPurpose; recheck?: () => void }) {
   const [sheet, show] = useState<'method' | 'zone' | 'pair' | 'disable' | 'remove'>();
   const [choice, choose] = useState<KeyMode>();
   const [busy, setBusy] = useState(false);
@@ -166,7 +166,7 @@ function PhoneBluetoothCard({ bluetooth, scope, compact, offer, purpose, recheck
   const platform = Capacitor.getPlatform();
   const android = platform === 'android';
   const ios = platform === 'ios';
-  const diagnosticAvailable = (android || platform === 'ios') && Capacitor.isPluginAvailable('LeapSettings');
+  const diagnosticAvailable = !bluetooth.demo && (android || ios) && Capacitor.isPluginAvailable('LeapSettings');
   const canConfigure = bluetooth.demo || bluetooth.keyLive;
   const model = useModelContext();
   const config = bluetooth.keyConfig;
@@ -190,7 +190,7 @@ function PhoneBluetoothCard({ bluetooth, scope, compact, offer, purpose, recheck
     ? { autoUnlock: config.autoUnlock === true, autoLock: config.autoLock === true, zone: config.zone ?? preference.settings.zone }
     : purpose === 'enroll' && offer?.paired ? { ...preference.settings, autoLock: false, autoUnlock: false }
     : preference.settings;
-  const selected = !bluetooth.demo && choice ? choice : settings;
+  const selected = choice ?? settings;
   const method = methods.find(option => option.autoUnlock === settings.autoUnlock && option.autoLock === settings.autoLock);
   const operation = settings.autoUnlock ? '自动解锁' : '自动闭锁';
   const automatic = settings.autoUnlock || settings.autoLock;
@@ -225,6 +225,13 @@ function PhoneBluetoothCard({ bluetooth, scope, compact, offer, purpose, recheck
     setBusy(true);
     setNotice('');
     try {
+      if (bluetooth.demo) {
+        setPreference(previous => ({ ...previous, enabled: true, settings: {
+          ...previous.settings, autoUnlock: mode.autoUnlock, autoLock: mode.autoLock,
+        } }));
+        show(undefined);
+        return;
+      }
       if (enroll) await bluetooth.enrollKey({ ...mode, zone: settings.zone }, offer);
       else await bluetooth.connectKey(mode, rescan);
       updateSettings({ autoUnlock: mode.autoUnlock, autoLock: mode.autoLock });
@@ -242,6 +249,11 @@ function PhoneBluetoothCard({ bluetooth, scope, compact, offer, purpose, recheck
 
   async function disable() {
     if (busy) return;
+    if (bluetooth.demo) {
+      setPreference(previous => ({ ...previous, enabled: false }));
+      show(undefined);
+      return;
+    }
     setBusy(true);
     let carConfirmed = !verifyDisable;
     try {
@@ -259,8 +271,7 @@ function PhoneBluetoothCard({ bluetooth, scope, compact, offer, purpose, recheck
   }
 
   function toggle() {
-    if (bluetooth.demo) setPreference(previous => ({ ...previous, enabled: !enabled }));
-    else if (enabled) { setNotice(''); show('disable'); }
+    if (enabled) { setNotice(''); show('disable'); }
     else editMethod();
   }
 
@@ -271,19 +282,6 @@ function PhoneBluetoothCard({ bluetooth, scope, compact, offer, purpose, recheck
   }
 
   const toggleKey = <Switch checked={enabled} disabled={!canConfigure || busy || loading} label="蓝牙钥匙" action={toggle} />;
-  if (compact && bluetooth.demo) return <div className="demo-key-options">
-    <div>蓝牙钥匙{toggleKey}</div>
-    <fieldset disabled={!enabled}><legend>解闭锁方式</legend>
-      <div className="seg" role="group" aria-label="解闭锁方式">
-        {methods.map(({ autoUnlock, autoLock, label }) =>
-          <button type="button" key={label} aria-pressed={method?.label === label}
-            onClick={() => updateSettings({ autoUnlock, autoLock })}>{label}</button>)}
-      </div>
-    </fieldset>
-    <fieldset><legend>感应区设置</legend>
-      <Seg label="感应区" options={zones} current={settings.zone} choose={zone => updateSettings({ zone })} />
-    </fieldset>
-  </div>;
   return <Section className="bluetooth-key-card" title={<>蓝牙钥匙{toggleKey}</>}>
     {recovery && !enabled && <Row icon="key" title={recovery.stage === 'transfer' ? '换机申请' : '重新同步钥匙'}
       disabled={busy || loading} onClick={editMethod} />}
@@ -299,15 +297,16 @@ function PhoneBluetoothCard({ bluetooth, scope, compact, offer, purpose, recheck
       <Row icon="key" title="移除已暂停的钥匙" disabled={busy} onClick={() => show('disable')} />
     </>}
     {enabled && diagnosticAvailable && <BluetoothKeyWarning android={android} operation={automatic ? operation : '蓝牙钥匙'}
-      waitingForRuntime={!bluetooth.demo && !needsSettings && config?.running === false} />}
+      waitingForRuntime={!needsSettings && config?.running === false} />}
     <Row icon="key" title="解闭锁方式" label="解闭锁方式" right={canConfigure ? method?.label : undefined}
-      sub={needsSettings ? '待车辆确认' : undefined} disabled={!canConfigure || busy || loading || (bluetooth.demo && !enabled)} onClick={editMethod} />
+      sub={needsSettings ? '待车辆确认' : undefined} disabled={!canConfigure || busy || loading} onClick={editMethod} />
     <Row icon="signal" title="感应区设置" label="感应区设置" right={zonePending ? zoneLabel + ' · 待生效' : zoneLabel}
       disabled={busy || paused} onClick={() => { setNotice(''); show('zone'); }} />
     {notice && !sheet && <Hint kind="warn" icon="alert"><span role="status">{notice}</span></Hint>}
     {!canConfigure && bluetooth.shared && bluetooth.keyIssue && <Hint kind="warn" icon="alert">{bluetooth.keyIssue}</Hint>}
     {sheet === 'disable' && <Sheet title={bluetooth.delegated ? '暂停本机蓝牙钥匙？' : '关闭蓝牙钥匙'} className={sheetClass} close={close} showClose>
-      <p className="control-help">{bluetooth.delegated ? '本机将停止连接并保留钥匙记录。以后可以用同一部手机续用。暂停不会撤销车端授权。' :
+      <p className="control-help">{bluetooth.demo ? '仅关闭演示车辆的蓝牙钥匙。' :
+        bluetooth.delegated ? '本机将停止连接并保留钥匙记录。以后可以用同一部手机续用。暂停不会撤销车端授权。' :
         pending ? '将移除本机已保存的钥匙，并停止等待车辆连接。' :
         bluetooth.keySession && verifyDisable ? '将尝试关闭自动解闭锁，并移除本机钥匙。' : '将移除本机的蓝牙钥匙。'}</p>
       {needsSettings && <Hint kind="warn" icon="alert">车辆还未确认自动解闭锁设置，请手动核对车门状态。</Hint>}
@@ -344,14 +343,10 @@ function PhoneBluetoothCard({ bluetooth, scope, compact, offer, purpose, recheck
           <strong>{option.label}</strong>
           <input type="radio" name={methodGroup} aria-label={option.label} disabled={busy}
             checked={option.autoUnlock === selected.autoUnlock && option.autoLock === selected.autoLock}
-            onChange={() => {
-              const { autoUnlock, autoLock } = option;
-              if (bluetooth.demo) updateSettings({ autoUnlock, autoLock });
-              else choose({ autoUnlock, autoLock });
-            }} />
+            onChange={() => choose({ autoUnlock: option.autoUnlock, autoLock: option.autoLock })} />
         </label>)}
       </div>
-      {!bluetooth.demo && choice && <>
+      {choice && <>
         {request && <Hint kind={purpose === 'enroll' ? 'warn' : undefined} icon={purpose === 'enroll' ? 'alert' : 'key'}>
           {request.confirm}{offer?.paired && ' 请保持应用在前台，直到手机保存授权。'}
         </Hint>}

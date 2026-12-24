@@ -98,7 +98,7 @@ function ControlPanel({ scope, bluetooth, close }: { scope: string; bluetooth: V
     const back = () => setPanel('menu');
     if (panel === 'key') return <Sheet key="key" title="蓝牙钥匙"
       showClose close={close} back={back} className="control-subpanel">
-      <BluetoothKeyCard key={String(bluetooth.keyLive)} bluetooth={bluetooth} scope={scope} compact />
+      <BluetoothKeyCard key={String(bluetooth.keyLive)} bluetooth={bluetooth} scope={scope} />
     </Sheet>;
     if (bluetooth.demo && (panel === 'handset' || panel === 'more')) {
       const compact = panel === 'handset';
