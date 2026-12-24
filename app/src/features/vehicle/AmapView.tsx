@@ -71,10 +71,32 @@ function tileClass(style: MapStyle, apple: boolean, illustrated: boolean, soft: 
 }
 
 export const RouteThumbnail = memo(function RouteThumbnail({ runs, mapStyle, illustrated }: { runs: RoutePoint[][]; mapStyle: MapStyle; illustrated?: boolean }) {
-  const w = 160, h = 90;
+  const box = useRef<HTMLDivElement>(null);
+  const [size, setSize] = useState<{ w: number; h: number }>();
+  useLayoutEffect(() => {
+    const node = box.current;
+    if (!node) return;
+    const resize = (w: number, h: number) => {
+      if (w > 0 && h > 0) setSize(old => old?.w === w && old.h === h ? old : { w, h });
+    };
+    const observer = new ResizeObserver(([entry]) => resize(entry.contentRect.width, entry.contentRect.height));
+    observer.observe(node);
+    resize(node.clientWidth, node.clientHeight);
+    return () => observer.disconnect();
+  }, []);
+  return <div ref={box} className={'trip-thumbnail-map' + (mapStyle === 'dark' ? ' is-dark' : '')} aria-hidden="true">
+    {size && <RoutePreview runs={runs} mapStyle={mapStyle} illustrated={illustrated} {...size} />}
+  </div>;
+});
+
+// Tiles, map snapshots and the route must use the same viewport at every card size.
+function RoutePreview({ runs, mapStyle, illustrated, w, h }: {
+  runs: RoutePoint[][]; mapStyle: MapStyle; illustrated?: boolean; w: number; h: number;
+}) {
   const { key, useKeyForMap, appleMaps, ready, revision, palette } = useAmapKey();
   const demo = !!illustrated && !key && mapStyle !== 'satellite';
-  const { center, zoom } = fitBounds(routeBounds(runs.flat()), w, h, { padX: 12, padY: 12 });
+  const pad = Math.max(5, Math.min(12, Math.min(w, h) * .12));
+  const { center, zoom } = fitBounds(routeBounds(runs.flat()), w, h, { padX: pad, padY: pad, zoomOffset: 1 });
   const p = project(...center, zoom);
   const x = p.x - w / 2, y = p.y - h / 2;
   const tileZoom = tileZoomFor(zoom, window.devicePixelRatio || 1);
@@ -89,19 +111,19 @@ export const RouteThumbnail = memo(function RouteThumbnail({ runs, mapStyle, ill
       left: 100 * tile.left * scale / w + '%', top: 100 * tile.top * scale / h + '%',
       width: 100 * TILE * scale / w + '%', height: 100 * TILE * scale / h + '%',
     }} />);
-  return <div className={'trip-thumbnail-map' + (mapStyle === 'dark' ? ' is-dark' : '')} aria-hidden="true">
+  return <>
     <div className={tileClass(mapStyle, appleMaps, demo, !useKeyForMap || palette === 'soft')}>
       {demo ? <DemoRoads /> : !ready ? null :
         appleMaps ? <AppleMap thumbnail view={view} dark={mapStyle === 'dark'} satellite={mapStyle === 'satellite'} /> :
         key && useKeyForMap && mapStyle !== 'satellite' ?
           <AmapWebMap key={revision} preview dragging={false} view={view} apiKey={key} fallback={tiles} /> : tiles()}
     </div>
-    <svg className="amap-route trip-thumbnail-route" preserveAspectRatio="none" viewBox={`0 0 ${w} ${h}`} fill="none" strokeLinecap="round" strokeLinejoin="round">
+    <svg className="amap-route trip-thumbnail-route" preserveAspectRatio="xMidYMid meet" viewBox={`0 0 ${w} ${h}`} fill="none" strokeLinecap="round" strokeLinejoin="round">
       <path d={paths} stroke="white" strokeWidth="5" />
       <path d={paths} stroke="#137cc5" strokeWidth="3" />
     </svg>
-  </div>;
-});
+  </>;
+}
 
 export const homeMapAnchor = { x: .65, y: .48 };
 export type FavoriteMarker = { place: Favorite; point: { lat: number; lon: number } };

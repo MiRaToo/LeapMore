@@ -49,6 +49,12 @@ try {
     };
     location.hash = '/records'`);
   await until('!!document.querySelector(".trip-row .trip-thumbnail-route")');
+  assert.ok(await b.run(`(() => {
+    const svg = document.querySelector('.trip-row .trip-thumbnail-route');
+    const { width, height } = svg.getBoundingClientRect();
+    const view = svg.viewBox.baseVal;
+    return Math.abs(view.width - width) < 1 && Math.abs(view.height - height) < 1;
+  })()`), 'Route and map must use the actual thumbnail size');
   await b.run(`window.firstMap = document.querySelector('.trip-row .trip-thumbnail-route');
     window.firstList = document.querySelector('.record-panel');
     window.firstSummary = document.querySelector('.period-summary'); void 0`);
