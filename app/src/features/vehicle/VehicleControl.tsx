@@ -1,8 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { CabinHandset } from './CabinHandset';
-import { useNavigate } from 'react-router-dom';
-import { proximityFeatures, useVehicleBluetooth } from './vehicleBluetooth';
+import { useVehicleBluetooth } from './vehicleBluetooth';
 import { BluetoothKeyCard } from './BluetoothKeyCard';
 import type { VehicleBluetooth } from './vehicleBluetooth';
 import { readSetting, saveSetting } from '../../data/localDatabase';
@@ -28,12 +26,10 @@ export function VehicleControl({ close }: { close?: () => void }) {
 }
 
 function ControlPanel({ scope, bluetooth, close }: { scope: string; bluetooth: VehicleBluetooth; close?: () => void }) {
-  const [panel, setPanel] = useState<'menu' | 'key' | 'prepare' | 'handset' | 'more'>('menu');
+  const [panel, setPanel] = useState<'menu' | 'key' | 'prepare'>('menu');
   const queries = useQueryClient();
   const m = useModelContext();
-  const navigate = useNavigate();
   const cmd = useVehicleControls();
-  const construction = () => m.setToast('正在施工');
   const [manager, showManager] = useState(false);
   const storageKey = 'preparation-presets:' + scope;
   const [saved, setSaved] = useState(() => loadPreparationPresets(readSetting(storageKey, null), m.vehicle));
@@ -100,19 +96,6 @@ function ControlPanel({ scope, bluetooth, close }: { scope: string; bluetooth: V
       showClose close={close} back={back} className="control-subpanel">
       <BluetoothKeyCard key={String(bluetooth.keyLive)} bluetooth={bluetooth} scope={scope} />
     </Sheet>;
-    if (bluetooth.demo && (panel === 'handset' || panel === 'more')) {
-      const compact = panel === 'handset';
-      return <Sheet key="handset" title="中控手机遥控器" showClose close={close} back={compact ? back : () => setPanel('handset')}
-        className="handset-sheet">
-        <div className={compact ? 'handset-summary' : 'cabin-remote-page'}>
-          <CabinHandset compact={compact} threeRows={m.vehicle?.seatLayout === 1} />
-          {compact && <div className="handset-more">
-            <span>模拟车机状态，不连接蓝牙或播放音乐。</span>
-            <button type="button" className="link" onClick={() => setPanel('more')}>更多控制</button>
-          </div>}
-        </div>
-      </Sheet>;
-    }
     if (panel === 'prepare') return <Sheet key="prepare" title="一键备车" showClose close={close} back={back} className="control-subpanel">
       {presets}
     </Sheet>;
@@ -125,8 +108,6 @@ function ControlPanel({ scope, bluetooth, close }: { scope: string; bluetooth: V
       <div className="control-menu-list">
         <button type="button" aria-label="蓝牙钥匙" onClick={() => setPanel('key')}>
           蓝牙钥匙<Icon name="chevron" size={16} /></button>
-        {bluetooth.demo && <button type="button" aria-label="中控手机遥控器" onClick={() => setPanel('handset')}>
-          中控手机遥控器<small>{bluetooth.label}</small><Icon name="chevron" size={16} /></button>}
         {canPrepare && <button type="button" aria-label="一键备车" onClick={() => setPanel('prepare')}>
           一键备车<small>{saved.presets.length} 个预设</small><Icon name="chevron" size={16} /></button>}
         {m.cabin.action(361) && <button type="button" aria-label="预约备车" disabled={!!scheduleBlock} onClick={() => showSchedules(true)}>
@@ -141,12 +122,6 @@ function ControlPanel({ scope, bluetooth, close }: { scope: string; bluetooth: V
     <ControlNotice />
     <BluetoothKeyCard key={String(bluetooth.keyLive)} bluetooth={bluetooth} scope={scope} />
     <SentryControl />
-    {m.demo && <Section>
-      <div className="proximity-controls" role="group" aria-label="蓝牙控制">{proximityFeatures.map(([id, title, icon]) =>
-      <button key={id} type="button" aria-disabled={id === 'remote' ? !bluetooth.allowed : true}
-        onClick={id === 'remote' ? () => { if (bluetooth.allowed) navigate('/control/remote'); } : construction}>
-        <Icon name={icon} size={23} /><span>{title}</span></button>)}</div>
-    </Section>}
     {canPrepare && presets}
     {m.cabin.action(361) && <Section className="schedule-entry"><Row icon="clock" title="预约备车" sub={scheduleBlock?.[0]} disabled={!!scheduleBlock} onClick={() => showSchedules(true)} /></Section>}
     {editors}

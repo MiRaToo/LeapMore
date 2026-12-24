@@ -689,11 +689,6 @@ html[data-theme="dark"] { color-scheme: dark; }
 .bluetooth-key-setting { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 60px; }
 .bluetooth-key-setting + .bluetooth-key-setting { border-top: 1px solid var(--line); }
 .bluetooth-key-setting input { flex: none; width: 19px; height: 19px; margin: 0; accent-color: var(--icon-outline); }
-.proximity-controls { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
-.proximity-controls button { display: grid; justify-items: center; gap: 8px; padding: 14px 2px; border: 0; border-radius: var(--r-sm); background: var(--card-2); color: var(--text2); font: inherit; font-size: 12px; }
-.vehicle-controls .proximity-controls [aria-disabled=true] { color: var(--text2); opacity: .7; }
-.vehicle-controls .proximity-controls [aria-disabled=true] svg { color: inherit; }
-.proximity-controls button[aria-disabled=false] { color: var(--icon-outline); cursor: pointer; }
 .prepare-card .more { gap: 3px; min-height: 32px; }
 .prepare-options { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 90px), 1fr)); gap: 8px; }
 .prepare-options button { display: flex; align-items: center; justify-content: center; gap: 5px; min-width: 0; min-height: 44px; padding: 8px 5px; border: 0; border-radius: var(--r-xs); background: rgba(var(--accent-rgb), .1); color: var(--icon-outline); font: inherit; font-size: 13px; font-weight: 600; overflow-wrap: anywhere; cursor: pointer; }

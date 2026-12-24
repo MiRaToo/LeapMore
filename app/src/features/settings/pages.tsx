@@ -8,6 +8,7 @@ import { aboutPath } from './AppUpdates';
 import { SettingsPage } from './SettingsPage';
 import { BackendUpdateNotice } from '../account/BackendUpdates';
 import { backendConnectionStatus } from '../account/connectionStatus';
+import { CabinHandset } from '../vehicle/CabinHandset';
 import { demoPlugLabels, useDemoPlug } from '../vehicle/controls';
 import { App } from '@capacitor/app';
 import { Capacitor } from '@capacitor/core';
@@ -459,7 +460,22 @@ function BackgroundRecorderGuide() {
 function DemoSettings({ close }: { close: () => void }) {
   const m = useModelContext();
   const plug = useDemoPlug();
-  return <Sheet title="演示情景" close={close} showClose className="demo-settings-sheet">
+  const [panel, setPanel] = useState<'settings' | 'handset' | 'more'>('settings');
+  const canUseRemote = m.simulated && !!m.vehicle?.vin && !m.expired && m.canSee('control');
+  if (canUseRemote && panel !== 'settings') {
+    const compact = panel === 'handset';
+    return <Sheet key="handset" title="中控手机遥控器" showClose close={close} back={() => setPanel(compact ? 'settings' : 'handset')}
+      className="handset-sheet">
+      <div className={compact ? 'handset-summary' : 'cabin-remote-page'}>
+        <CabinHandset compact={compact} threeRows={m.vehicle?.seatLayout === 1} />
+        {compact && <div className="handset-more">
+          <span>模拟车机状态，不连接蓝牙或播放音乐。</span>
+          <button type="button" className="link" onClick={() => setPanel('more')}>更多控制</button>
+        </div>}
+      </div>
+    </Sheet>;
+  }
+  return <Sheet key="settings" title="演示情景" close={close} showClose className="demo-settings-sheet">
       <label className="mapping-row"><span>数据状态</span>
       <Picker aria-label="数据状态" value={m.debug.scenario} onValue={v => { const scenario = v as typeof m.debug.scenario; m.setDebug(s => ({ ...s, scenario })); }}>
         <option value="normal">正常</option><option value="stale">过期</option><option value="offline">断网</option><option value="pending">待确认</option></Picker></label>
@@ -477,6 +493,7 @@ function DemoSettings({ close }: { close: () => void }) {
         {([['control', '车辆控制'], ['location', '车辆定位'], ['mileage', '里程能耗']] as const).map(([key, label]) => <label key={key}>
           <input type="checkbox" checked={m.debug.grants[key]} onChange={e => m.setDebug(state => ({ ...state, grants: { ...state.grants, [key]: e.target.checked } }))} />{label}
         </label>)}</fieldset>
+      {canUseRemote && <Row icon="phone" title="中控手机遥控器" label="中控手机遥控器" onClick={() => setPanel('handset')} />}
     <button type="button" className="btn secondary" onClick={close}>完成</button>
   </Sheet>;
 }

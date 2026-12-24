@@ -79,7 +79,7 @@ export function SentryControl({ compact = false }: { compact?: boolean }) {
       <p><b>保持哨兵</b> 拖至最右，{m.simulated ? '重新打开应用时保留演示状态。' :
         '每次打开 App 或回到前台时，若车辆已挂 P 挡且哨兵关闭，将按控车验证设置尝试开启。'}</p>
       <p>拖回中间只保留本次开启。驻车监测会消耗车辆电量。</p>
-      {!m.simulated && c.keepSentry && <button type="button" className="link" onClick={() => {
+      {c.keepSentry && <button type="button" className="link" onClick={() => {
         c.cancelKeepSentry();
         setInfo(undefined);
       }}>取消保持，不改变车端状态</button>}
