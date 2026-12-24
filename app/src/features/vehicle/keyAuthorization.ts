@@ -3,8 +3,9 @@ import { bluetoothKeyIssue } from '../../data/cloud/bluetoothAccess.ts';
 
 export type KeyPurpose = 'enroll' | 'continue';
 export type KeyLease = { grantId: string; validUntil: number };
-export type KeyOffer = KeyLease & { enroll: boolean; continue: boolean; paired?: true };
-export type ApprovalRequest = { purpose: KeyPurpose; request_id: string; grant_id: string };
+type Recovery = { stage: 'active' | 'submitted' | 'sealed' | 'continued' | 'transfer'; id: string };
+export type KeyOffer = KeyLease & { enroll: boolean; continue: boolean; paired?: true; recovery?: Recovery };
+export type ApprovalRequest = { purpose: KeyPurpose; request_id: string; grant_id: string; recovery_id?: string };
 type Receipt = ApprovalRequest & { receipt_id: string; expires_at: number; valid_until: number };
 type Target = { scope: string; vehicleId: string; vin: string; sessionId: string; purpose: KeyPurpose };
 type Settings = { autoUnlock: boolean; autoLock: boolean; zone: 'default' | 'near' | 'far' };
@@ -87,11 +88,20 @@ export async function waitForKeyStep<T>(signal: AbortSignal, deadline: number,
 }
 
 export function keyOffer(reply: unknown): KeyOffer | undefined {
-  if (!shape(reply, ['delegation', 'door_access', 'enrollment', 'continuation', 'grant_id', 'valid_until']) ||
+  if (!shape(reply, ['delegation', 'door_access', 'enrollment', 'continuation', 'grant_id', 'valid_until'], ['recovery', 'recovery_id']) ||
     !ref(reply.grant_id) || typeof reply.valid_until !== 'number' || !Number.isSafeInteger(reply.valid_until) ||
     reply.valid_until <= Date.now() ||
     (reply.delegation !== 'issuer-v1' && reply.delegation !== 'paired-android-v1') || reply.door_access !== 'allowed' ||
     ![reply.enrollment, reply.continuation].every(v => v === 'available' || v === 'unsupported')) return;
+  if ('recovery' in reply || 'recovery_id' in reply) {
+    const stage = reply.recovery;
+    if (reply.delegation !== 'paired-android-v1' || reply.enrollment !== 'unsupported' ||
+        typeof reply.recovery_id !== 'string' || !/^[a-f0-9]{64}$/.test(reply.recovery_id) ||
+        (stage !== 'active' && stage !== 'submitted' && stage !== 'sealed' && stage !== 'continued' && stage !== 'transfer') ||
+        (reply.continuation === 'available') !== (stage !== 'transfer')) return;
+    return { enroll: true, continue: stage !== 'transfer', paired: true, recovery: { stage, id: reply.recovery_id },
+      grantId: reply.grant_id, validUntil: reply.valid_until };
+  }
   if (reply.enrollment === 'available' || reply.continuation === 'available')
     return { enroll: reply.enrollment === 'available', continue: reply.continuation === 'available',
       grantId: reply.grant_id, validUntil: reply.valid_until,
@@ -166,7 +176,8 @@ export async function authorizePhoneKey(driver: KeyAuthorizationDriver, client: 
     check();
     if (!shape(local, ['requestId', 'sessionId', 'purpose']) || local.sessionId !== target.sessionId ||
         !ref(local.requestId) || local.requestId === offer.grantId || local.purpose !== target.purpose) throw new Error();
-    const request = { request_id: local.requestId, purpose: target.purpose, grant_id: offer.grantId };
+    const request: ApprovalRequest = { request_id: local.requestId, purpose: target.purpose, grant_id: offer.grantId,
+      ...(target.purpose === 'enroll' && offer.recovery && { recovery_id: offer.recovery.id }) };
     note?.('approval');
     const reply = await waitForKeyStep(signal, end, step => client.bluetoothAuthorization(target.vehicleId, request, step));
     check();
@@ -192,9 +203,9 @@ export async function authorizePhoneKey(driver: KeyAuthorizationDriver, client: 
     if (code === 'rate_limited') throw new Error('请求过于频繁，请稍后再试。');
     if (code === 'binding_mismatch') throw new Error('原钥匙和本次授权不匹配，已保留本机记录。请核对后端登录的子账号。');
     if (code === 'delivery_unknown' || code === 'activation_invalid')
-      throw new Error('暂时无法确认云端开通结果。请保留本机数据，不要重复申请。');
+      throw new Error('暂时无法确认云端结果。请重新检查本机记录，确认没有钥匙后再手动同步。');
     if (code === 'forbidden' && target.purpose === 'enroll') throw new Error('本机开通未获授权，请检查后端账号和配对权限。');
-    if (code === 'conflict') throw new Error('已有钥匙或正在办理授权，请重新检查本机记录。');
+    if (code === 'conflict') throw new Error('授权正在办理或记录已变化，请稍后重新检查。');
     throw new Error(target.purpose === 'continue' ? '未能核实原钥匙，未申请新钥匙。请重新检查本机授权。' :
       '未能确认本机开通结果，请先检查钥匙状态。');
   } finally {

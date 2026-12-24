@@ -198,16 +198,18 @@ export class BackendVehicleClient implements VehicleService {
     const { region } = await this.readIdentity(vehicle.id);
     return { result: region === 'default' ? '后端使用默认车况服务' : region === 'regional' ? '后端使用区域车况服务' : '后端未提供区域信息' };
   }
-  bluetoothStatus(id: string, signal?: AbortSignal) {
-    return this.call<{ enrollment: 'unsupported' | 'available'; reason?: string }>('bluetooth/status', id, {}, signal);
+  bluetoothStatus(id: string, signal?: AbortSignal, recovery = false) {
+    return this.call<{ enrollment: 'unsupported' | 'available'; reason?: string }>('bluetooth/status', id,
+      recovery && this.vehicle(id).backendAccess?.keyRecovery === 'manual-v1' ? { recovery: 'manual-v1' } : {}, signal);
   }
-  bluetoothAuthorization(id: string, request: { purpose: 'enroll' | 'continue'; request_id: string; grant_id: string }, signal: AbortSignal) {
+  bluetoothAuthorization(id: string, request: { purpose: 'enroll' | 'continue'; request_id: string; grant_id: string; recovery_id?: string }, signal: AbortSignal) {
     const vehicle = this.vehicle(id);
     if (vehicle.backendAccess?.historyOnly !== false ||
         vehicle.backendAccess.bluetoothStatus !== true || vehicle.grants?.control !== true ||
         !vehicle.commandRights?.includes('110')) throw new BackendError('forbidden');
     return this.call<unknown>('bluetooth/authorize', id, {
       request_id: request.request_id, purpose: request.purpose, grant_id: request.grant_id,
+      ...(request.recovery_id && { recovery_id: request.recovery_id }),
       ...keyDiscoveryHint(vehicle, Capacitor.getPlatform(), request.purpose),
     }, signal, 25_000);
   }

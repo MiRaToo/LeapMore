@@ -19,6 +19,11 @@ final class PhoneFixture {
 
     static JSONObject dispatch(JSONObject row) throws Exception {
         String method = row.getString("phone");
+        if (method.equals("simulateLostRecord")) {
+            check(saved != null);
+            saved = null;
+            return new JSONObject().put("empty", true);
+        }
         if (method.equals("registration")) {
             if (signing == null) {
                 var ec = KeyPairGenerator.getInstance("EC");

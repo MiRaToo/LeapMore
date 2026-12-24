@@ -9,6 +9,11 @@ enum PhoneFixture {
 
     static func handle(_ input: Object) throws -> Object {
         let method = input["phone"] as! String
+        if method == "simulateLostRecord" {
+            precondition(saved != nil)
+            saved = nil
+            return ["empty": true]
+        }
         if method == "registration" {
             let config: Object = [kSecAttrKeyType as String: kSecAttrKeyTypeECSECPrimeRandom, kSecAttrKeySizeInBits as String: 256]
             signing = try PairedVehicleSigner(SecKeyCreateRandomKey(config as CFDictionary, nil)!)

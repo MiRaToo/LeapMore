@@ -40,7 +40,7 @@ type VehicleDriver = {
   getKeyDiagnostics(identity: Identity): Promise<{ runs: KeyDiagnosticRun[] }>;
   connect(options: Identity & { feature: 'remote' }): Promise<void>;
   getPassiveKey(identity: Identity): Promise<KeyRuntime>;
-  disableKey(identity: Identity): Promise<KeyRuntime>;
+  disableKey(identity: Identity & { removeLocal?: true }): Promise<KeyRuntime & { removed?: boolean }>;
   setKeyZone(options: Identity & { zone: KeyZone }): Promise<KeyRuntime>;
   enrollKey(options: Identity & KeySettings & KeyTicket & { sessionId: string; modernCar: boolean }): Promise<Identity & KeyRuntime>;
   connectKey(options: Identity & KeyMode & { sessionId: string; usePairedKey: true; rescan?: boolean }): Promise<VehicleSession>;
@@ -111,6 +111,7 @@ export function useVehicleBluetooth() {
   const [pairing, setPairing] = useState<KeyPairing>({ candidates: [] });
   const mounted = useRef(false);
   const revision = useRef(0);
+  const refreshKey = useRef<() => void>();
   const connecting = useRef<KeyOperation>();
   const keyLink = useRef('');
   const binding = delegated ? JSON.stringify([m.vehicleId, m.vehicle?.shareExpiresAt]) : '';
@@ -153,11 +154,13 @@ export function useVehicleBluetooth() {
       }));
     }
     for (const listener of listeners) void listener.catch(() => {});
+    refreshKey.current = refresh;
     refresh();
     document.addEventListener('visibilitychange', refresh);
     return () => {
       ++revision.current;
       active = false;
+      refreshKey.current = undefined;
       document.removeEventListener('visibilitychange', refresh);
       for (const listener of listeners) void listener.then(handle => handle.remove()).catch(() => {});
       const operation = connecting.current;
@@ -180,6 +183,7 @@ export function useVehicleBluetooth() {
     const lease = { grantId: grant, validUntil: until ?? 0 };
     let timer: ReturnType<typeof setTimeout> | undefined;
     let inFlight = false;
+    let delay = 60_000;
     const suspend = () => {
       if (controller.signal.aborted) return;
       controller.abort();
@@ -193,18 +197,26 @@ export function useVehicleBluetooth() {
       if (controller.signal.aborted) return;
       if (!currentLease(lease, shareUntil)) { suspend(); return; }
       clearTimeout(timer);
-      timer = setTimeout(verify, Math.min(60_000, Math.max(1, lease.validUntil - Date.now())));
+      timer = setTimeout(verify, Math.min(delay, Math.max(1, lease.validUntil - Date.now())));
       if (document.hidden || inFlight) return;
       inFlight = true;
       void checkKeyLease(client!, m.vehicleId, lease, controller.signal).then(status => {
         if (status === 'revoked') suspend();
+        // Back off only after transport failures. Never extend the native deadline.
+        delay = status === 'offline' ? Math.min(300_000, delay * 2) : 60_000;
+        if (!controller.signal.aborted) {
+          clearTimeout(timer);
+          timer = setTimeout(verify, Math.min(delay, Math.max(1, lease.validUntil - Date.now())));
+        }
       }).catch(() => {}).finally(() => { inFlight = false; });
     }
     verify();
+    window.addEventListener('online', verify);
     document.addEventListener('visibilitychange', verify);
     return () => {
       controller.abort();
       clearTimeout(timer);
+      window.removeEventListener('online', verify);
       document.removeEventListener('visibilitychange', verify);
     };
   }, [delegated, grant, until, withdrawn, shareUntil, m.backendClient, m.vehicleId, accountId, vin]);
@@ -415,15 +427,19 @@ export function useVehicleBluetooth() {
     }
   }
 
-  async function disableKey() {
+  async function disableKey(removeLocal = false) {
     if (!current('key')) throw new Error('蓝牙钥匙不可用。');
-    const status = await writeKeySetting(id => driver.disableKey(id));
+    if (removeLocal && (!delegated || m.vehicle?.backendAccess?.keyRecovery !== 'manual-v1'))
+      throw new Error('请先升级个人后端，再管理本机钥匙。');
+    const status = await writeKeySetting(id => driver.disableKey(removeLocal ? { ...id, removeLocal: true } : id));
+    if (removeLocal && status.removed !== true) throw new Error('未确认删除，请重新检查本机钥匙。');
     if (delegated && status.enabled !== false) throw new Error('未能确认本机蓝牙钥匙已停用。');
     if (current('key')) {
       ++revision.current;
       setSession(null);
       setKey({ ...status, vin, accountId });
       if (delegated) {
+        if (removeLocal) setWithdrawn(undefined);
         void queries.invalidateQueries({ queryKey: ['backend', 'key-record', accountId, m.vehicleId] });
         void queries.invalidateQueries({ queryKey: ['backend', 'bluetooth', accountId, m.vehicleId] });
       }
@@ -462,7 +478,7 @@ export function useVehicleBluetooth() {
     return locked;
   }
   return { allowed, demo, live, shared, backend, delegated, leaseLost, keyIssue, keyLive, keySession, connected, supports, connect, openRemote,
-    enrollKey, connectKey, disableKey, setKeyZone, keyConfig, selectKeyDevice, cancelKeyConnection, pairing, setLock,
+    recheckKey: () => refreshKey.current?.(), enrollKey, connectKey, disableKey, setKeyZone, keyConfig, selectKeyDevice, cancelKeyConnection, pairing, setLock,
     configurationIssue: keySession ? verified?.passiveKey?.configurationIssue : undefined,
     locked: keySession ? verified?.locked ?? null : null,
     label: demo ? '演示模式' : leaseLost ? '蓝牙授权已失效' : backend && !delegated ? '蓝牙钥匙不可用' : keyConfig?.paused ? '蓝牙钥匙已暂停' : connected ? '蓝牙已连接' :

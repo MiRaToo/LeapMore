@@ -29,7 +29,7 @@ async function exercise(kind, initial) {
     '--origin', 'http://127.0.0.1:5297','--credentials',file,'--duration','90','--lan','--paired-phone']
     : [process.env.LEAPMORE_PYTHON, '-B', join(root,'tools/check_paired_phone.py')];
   const child = spawn(cmd[0],cmd.slice(1),{cwd:ha ? process.env.LEAPMORE_HA_ROOT ?? root : studioRoot,
-    env:{PATH:process.env.PATH, HOME:dir, TMPDIR:dir},stdio:['pipe','pipe','inherit']});
+    env:{PATH:process.env.PATH, HOME:dir, TMPDIR:dir, LEAPMORE_TEST_RECOVERY:initial === 'enroll' ? '1' : '0'},stdio:['pipe','pipe','inherit']});
   const end = once(child,'exit');
   const lines = createInterface({input:child.stdout});
   let activations = 0, discovery, paired, connection;
@@ -119,9 +119,16 @@ async function exercise(kind, initial) {
     };
     const approver = {bluetoothAuthorization: (id,r) => rpc('bluetooth/authorize',{vehicle_ref:id,...r,
       ...keyDiscoveryHint(car,apple ? 'ios' : 'android',r.purpose)})};
-    for (const [i,purpose] of [initial,'continue'].entries()) {
-      const offer = keyOffer(await rpc('bluetooth/status',base));
-      assert(offer?.paired && offer.continue && offer.enroll === (i===0));
+    // Simulate loss of the first response before the application saves it.
+    // A fresh, explicit recovery must use the same native protocol and current registration.
+    assert.equal(car.backendAccess.keyRecovery, 'manual-v1');
+    const attempts = initial === 'enroll' ? ['enroll','enroll','continue'] : ['continue','continue'];
+    for (const [i,purpose] of attempts.entries()) {
+      const recover = i === 1 && purpose === 'enroll';
+      if (recover) assert.equal((await native('simulateLostRecord')).empty, true);
+      const offer = keyOffer(await rpc('bluetooth/status', recover ? {...base,recovery:'manual-v1'} : base));
+      assert(offer?.paired && offer.continue && offer.enroll === (i===0 || recover));
+      if (recover) assert.equal(offer.recovery?.stage, 'sealed');
       const note = await authorizePhoneKey(driver,approver,car,{scope,vehicleId:car.id,vin:car.vin,
         sessionId:crypto.randomUUID(),purpose},settings,offer,new AbortController().signal,()=>true);
       assert(note.pending && note.enabled && note.grantId===offer.grantId);
@@ -146,7 +153,7 @@ async function exercise(kind, initial) {
     let denied;
     try { denied = !!(await request('bluetooth/status',base)).error; } catch { denied = ha; }
     assert(denied);
-    assert.equal(activations,initial==='enroll'?1:0);
+    assert.equal(activations,initial==='enroll'?2:0);
     console.log('PASS',kind,initial,apple ? 'iOS Security + CryptoKit' : 'Android JCA',
       'transport, continued, duplicate blocked, revoked. Mock enrollments',activations);
   } finally {

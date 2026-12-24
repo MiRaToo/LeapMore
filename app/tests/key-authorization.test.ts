@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { Vehicle } from '../src/data/types.ts';
 import { authorizePhoneKey, checkKeyLease, confirmedKeyLease, currentLease, waitForKeyStep, eligibleForDelegation, keyOffer } from '../src/features/vehicle/keyAuthorization.ts';
-import { backendBluetoothIssue } from '../src/features/vehicle/backendBluetooth.ts';
+import { backendBluetoothIssue, keyRequestPurpose } from '../src/features/vehicle/backendBluetooth.ts';
 
 const car: Vehicle = { id: 'second', vin: 'TEST0000000000000', nickname: '模拟车', carType: 'C10', model: 'C10', year: 2026,
   source: 'live', boundOwner: false, shared: true, shareExpiresAt: 0, commandRights: ['110'],
@@ -234,4 +234,46 @@ test('an earlier original key deadline cannot be extended by a native reply', as
   const kept = setup('continue');
   kept.approval.valid_until = kept.saved.validUntil = Date.now() + 91_000;
   assert.equal((await kept.execute()).validUntil, kept.approval.valid_until);
+});
+
+
+test('manual recovery requires the paired protocol and an empty handset, and leaves continuation unchanged', async () => {
+  const revision = 'd'.repeat(64);
+  const wire = { ...status, delegation: 'paired-android-v1', enrollment: 'unsupported', recovery_id: revision, recovery: 'submitted' };
+  const recover = keyOffer(wire)!;
+  assert.ok(recover && recover.paired);
+  assert.equal(keyRequestPurpose(recover, 'none', { enabled: false, paused: false }), 'enroll');
+  assert.equal(keyRequestPurpose(recover, 'none', { enabled: true }), undefined);
+  assert.equal(keyRequestPurpose(recover, 'unknown', { enabled: false }), undefined);
+  assert.equal(keyRequestPurpose(recover, 'paused', { enabled: false, paused: true }), 'continue');
+  assert.equal(keyRequestPurpose(recover, 'pending', { enabled: false, pending: true }), undefined);
+  for (const invalid of [{ recovery_id: '' }, { recovery: 'other' }, { recovery: 'transfer' },
+    { delegation: 'issuer-v1' }, { enrollment: 'available' }]) assert.equal(keyOffer({ ...wire, ...invalid }), undefined);
+  const move = keyOffer({ ...wire, recovery: 'transfer', continuation: 'unsupported' })!;
+  assert.equal(keyRequestPurpose(move, 'paused', { enabled: false, paused: true }), undefined);
+  for (const purpose of ['enroll', 'continue'] as const) {
+    const s = setup(purpose);
+    const client = { async bluetoothAuthorization(_id: string, body: { recovery_id?: string }) {
+      assert.equal(body.recovery_id, purpose === 'enroll' ? revision : undefined);
+      return s.approval;
+    }};
+    await authorizePhoneKey(s.driver, client, s.vehicle, s.target, s.settings, recover, s.controller.signal, () => true);
+    assert.deepEqual(s.calls, ['begin', 'finish']);
+  }
+});
+
+test('recovery is negotiated, old hosts stay read-only for past enrollments', async () => {
+  const seen: boolean[] = [];
+  const source = { async bluetoothStatus(_id: string, _signal?: AbortSignal, recovery?: boolean) {
+    seen.push(!!recovery);
+    return { ...status, delegation: 'paired-android-v1', enrollment: 'unsupported',
+      ...(recovery ? { recovery: 'active', recovery_id: 'd'.repeat(64) } : {}) };
+  }};
+  const signal = new AbortController().signal;
+  const prior = await backendBluetoothIssue(source, car, car.id, signal, true);
+  assert.ok(typeof prior === 'object' && !prior.enroll && prior.continue);
+  const next = await backendBluetoothIssue(source, { ...car, backendAccess: { ...car.backendAccess!, keyRecovery: 'manual-v1' } },
+    car.id, signal, true);
+  assert.ok(typeof next === 'object' && next.enroll && next.continue);
+  assert.deepEqual(seen, [false, true]);
 });

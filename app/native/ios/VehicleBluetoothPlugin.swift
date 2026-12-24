@@ -556,6 +556,18 @@ private final class IOSVehicleKeyConnection: NSObject, @preconcurrency CBCentral
     }
 
     func pauseKey(_ call: CAPPluginCall) {
+        if call.getBool("removeLocal") == true {
+            guard foreground, authorization == nil, finishing == nil, let saved = enrollment,
+                  saved.paused != true, saved.matches(call, paired: true, writing: true),
+                  saved.approval == validated, (try? VehicleKeyEnrollment.read()) == saved,
+                  VehicleKeyEnrollment.remove() else {
+                call.reject("未能确认删除本机钥匙，请重新检查。")
+                return
+            }
+            clearRuntime()
+            call.resolve(["enabled": false, "paused": false, "removed": true])
+            return
+        }
         guard let enrollment, enrollment.matches(call, paired: true, writing: true), pauseForBackend()
         else { call.reject("未能暂停本机蓝牙钥匙。"); return }
         call.resolve(["enabled": false, "paused": true])
@@ -754,6 +766,12 @@ private final class IOSVehicleKeyConnection: NSObject, @preconcurrency CBCentral
 
     @discardableResult func clearPassive() -> Bool {
         if enrollment?.approval != nil { return pauseForBackend() }
+        let removed = VehicleKeyEnrollment.remove()
+        clearRuntime()
+        return removed
+    }
+
+    private func clearRuntime() {
         cancelPending()
         stopReview()
         validated = nil
@@ -761,11 +779,9 @@ private final class IOSVehicleKeyConnection: NSObject, @preconcurrency CBCentral
         pauseWritePending = false
         shareExpiry?.invalidate()
         shareExpiry = nil
-        let removed = VehicleKeyEnrollment.remove()
         reconnect?.cancel()
         close("本机蓝牙钥匙已停用。", retry: false)
         notify("sessionChanged", [:])
-        return removed
     }
 
     func getSession(_ call: CAPPluginCall, paired: Bool = false) {

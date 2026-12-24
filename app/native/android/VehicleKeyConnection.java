@@ -573,10 +573,22 @@ final class VehicleKeyConnection {
                 if (configured == null || configured.lease() == null || !configured.matchesGrant(call)) {
                     call.reject("授权已变更，请重新核对本机钥匙。"); return;
                 }
+                if (Boolean.TRUE.equals(call.getBoolean("removeLocal"))) {
+                    if (!foreground || operation != null || configured.paused()
+                            || !configured.equals(Credential.read(context)) || !Credential.remove(context)) {
+                        call.reject("未能确认删除本机钥匙，请重新检查。"); return;
+                    }
+                    clearRuntime();
+                    call.resolve(new JSObject().put("enabled", false).put("paused", false).put("removed", true));
+                    return;
+                }
                 suspendPaired();
                 call.resolve(new JSObject().put("enabled",false).put("paused",true)
                     .put("resumePending",configured.pending()));
                 return;
+            }
+            if (Boolean.TRUE.equals(call.getBoolean("removeLocal"))) {
+                call.reject("授权已变更，请重新核对本机钥匙。"); return;
             }
             if (configured != null && configured.matches(call) && !clearPassive()) {
                 call.reject("无法从本机安全存储中移除蓝牙钥匙。");
@@ -587,6 +599,12 @@ final class VehicleKeyConnection {
     }
 
     private boolean clearPassive() {
+        boolean removed = Credential.remove(context);
+        clearRuntime();
+        return removed;
+    }
+
+    private void clearRuntime() {
         cancelPending();
         main.removeCallbacks(review);
         nextReview = 0;
@@ -594,11 +612,9 @@ final class VehicleKeyConnection {
         main.removeCallbacks(reconnect);
         serviceRequested = false;
         configured = null;
-        boolean removed = Credential.remove(context);
         if (active != null) active.close("本机蓝牙钥匙已停用。");
         VehicleKeyService.stop(context);
         publish("sessionChanged", new JSObject());
-        return removed;
     }
 
     private BluetoothAdapter adapter() {
