@@ -434,6 +434,7 @@ export function WidgetPreview() {
   const dual = !small && reev && !!electric && !!gas;
   const narrow = sizing.width < 260;
   const distance = (km: string) => <strong className="num">{km.replace(/ km$/, '')}<small> km</small></strong>;
+  const car = vehicleArt && <img alt="" className="widget-car" src={asset(vehicleArt === 'c10' ? 'c10-widget.png' : 'b10.png')} />;
   const soc = value(current.soc) + (current.soc === null ? '' : '%');
   const fuel = sample ? '38%' : value(current.fuel) + (current.fuel === null ? '' : '%');
   const available = !model.expired && model.scenario !== 'offline' && model.scenario !== 'stale';
@@ -453,28 +454,44 @@ export function WidgetPreview() {
                 <time aria-label={'车况上报时间 ' + reportTime}>{reportTime}{layout.tier !== 0 && ' 更新'}</time>}
             </div>
           </header>
-          <div className="widget-main">
+          {large ? <div className="widget-main">
             <div className="widget-range" data-dual={dual || undefined}>
               <div className="widget-stat">
                 <span className="sr-only">{caption}</span>
-                {!small && (!reev || dual) && <Icon name="bolt" size={17} />}
+                {(!reev || dual) && <Icon name="bolt" size={17} />}
                 {distance(dual ? electric : total)}
-                {!small && <b className="widget-energy" aria-label={'电量 ' + soc}>{soc}</b>}
+                <b className="widget-energy" aria-label={'电量 ' + soc}>{soc}</b>
                 {dual && <div className="widget-gas" aria-label={'燃油续航 ' + gas}>
                   <Icon name="drop" size={16} />{distance(gas)}
                 </div>}
               </div>
               <div className="widget-telemetry">
-                {small && <b className="widget-energy" aria-label={'电量 ' + soc}>{soc}</b>}
                 {dual && <span>{caption === '剩余续航' ? '总' : caption} {total}</span>}
-                {!dual && caption !== '剩余续航' && !small && <span>{caption}</span>}
-                {large && reev && <span className="widget-level fuel" aria-label={'油量 ' + fuel}>
+                {!dual && caption !== '剩余续航' && <span>{caption}</span>}
+                {reev && <span className="widget-level fuel" aria-label={'油量 ' + fuel}>
                   <Icon name="fuel" size={12} />{fuel}</span>}
                 <span className="widget-charge-state" data-status={current.charging}>{power || commands.chargeLabel}</span>
               </div>
             </div>
-            {vehicleArt && <img alt="" className="widget-car" src={asset(vehicleArt === 'c10' ? 'c10-widget.png' : 'b10.png')} />}
-          </div>
+            {car}
+          </div> : <div className="widget-main widget-summary">
+            <div className="widget-range">
+              <div className="widget-stat">
+                <span className={dual ? 'sr-only' : undefined}>{caption}</span>
+                {dual && <div className="widget-split">电 {electric.replace(/ km$/, '')} · 油 {gas}</div>}
+                {distance(total)}
+              </div>
+            </div>
+            {!small && sizing.width - layout.side * 2 >= 232 && car}
+            <div className="widget-telemetry">
+              <b className="widget-energy" aria-label={'电量 ' + soc}>
+                <Icon name="batterybar" size={small ? 16 : 22} />{soc}
+              </b>
+              <span className="widget-charge-state" data-status={current.charging}>
+                <Icon name="plug" size={small ? 11 : 13} />{power || commands.chargeLabel}
+              </span>
+            </div>
+          </div>}
           {large && <div className="widget-details">
             <div className="widget-readings">
               {tireBars && <div className="widget-pressures" data-alert={tireAlert}>
@@ -509,7 +526,7 @@ export function WidgetPreview() {
     </div>
     {phone === 'android' && size !== 'small' && <div className="widget-columns">桌面宽度
       <Seg current={width} options={[[4, '4 列'], [5, '5 列']]} choose={setWidth} label="桌面宽度" /></div>}
-    {widgetVehicleArt(model) && <Row list icon="car" title="显示车辆图片" sub="适用于本车所有尺寸的小组件"
+    {widgetVehicleArt(model) && <Row list icon="car" title="显示车辆图片" sub="中号和大号空间充足时显示"
       right={<Switch checked={model.showWidgetArt} label="显示车辆图片" action={() => model.setShowWidgetArt(!model.showWidgetArt)} />} />}
     {canPreviewSizes && <WidgetSizingPanel showMap={showMap} sizing={sizing} theme={model.colorScheme} reev={current.powertrain === 'reev'} />}
     {platform === 'android' && <button type="button" className="btn accent widget-pin" onClick={pin}>

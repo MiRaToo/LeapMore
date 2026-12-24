@@ -152,7 +152,13 @@ public class WidgetLayoutTest {
         assertTrue(map.height() > dp(400));
         Rect car = bounds(view, R.id.widget_vehicle);
         assertTrue(car.bottom < bounds(view, R.id.widget_map_pin).top);
-        assertEquals(bounds(render(4, 368, 168, "vehicle", true), R.id.widget_vehicle).left, car.left);
+        View medium = render(4, 368, 168, "vehicle", true);
+        Rect middle = bounds(medium, R.id.widget_vehicle);
+        assertTrue(middle.width() > 0 && middle.height() > 0);
+        assertTrue(bounds(medium, R.id.widget_range).right <= middle.left);
+        assertTrue(middle.right <= bounds(medium, R.id.widget_energy).left);
+        assertEquals("剩余续航", ((TextView) medium.findViewById(R.id.widget_caption)).getText().toString());
+        assertEquals("42%", ((TextView) medium.findViewById(R.id.widget_energy_soc)).getText().toString());
         assertTrue(car.height() <= dp(82));
     }
 

@@ -143,6 +143,13 @@ private struct CardContent: View {
         }
     }
 
+    @ViewBuilder private var timestamp: some View {
+        if !small, !layout.tight, !(compact && sentryActive), item.directFeedback == nil, let time = item.reportTime {
+            Text(compact ? time : time + " 更新").monospacedDigit().layoutPriority(-1).foregroundStyle(muted).minimumScaleFactor(0.8)
+                .accessibilityLabel("车况上报时间 " + time)
+        }
+    }
+
     private var header: some View {
         HStack(spacing: small ? 3 : 5) {
             Text(item.vehicleName ?? "LeapMore")
@@ -151,15 +158,13 @@ private struct CardContent: View {
             if sentryActive {
                 Text("• 哨兵模式").fontWeight(.medium).foregroundStyle(color("sentry")).layoutPriority(2)
             }
+            if !large { timestamp }
             if !small || !sentryActive || state != "已驻车" || item.directFeedback != nil {
                 Circle().fill(["已驻车", "行驶中"].contains(state) ? powerColor : muted)
                     .frame(width: 5, height: 5).accessibilityHidden(true)
                 Text(state).foregroundStyle(muted).minimumScaleFactor(0.8).layoutPriority(1)
             }
-            if !small, !layout.tight, !(compact && sentryActive), item.directFeedback == nil, let time = item.reportTime {
-                Text(compact ? time : time + " 更新").monospacedDigit().layoutPriority(-1).foregroundStyle(muted).minimumScaleFactor(0.8)
-                    .accessibilityLabel("车况上报时间 " + time)
-            }
+            if large { timestamp }
         }
         .font(.system(size: small ? 9 : min(11, labelSize))).lineLimit(1)
     }
@@ -172,15 +177,15 @@ private struct CardContent: View {
         let hasUnit = value.hasSuffix("km")
         return HStack(alignment: .firstTextBaseline, spacing: 2) {
             Text(hasUnit ? String(value.dropLast(2)).trimmingCharacters(in: .whitespaces) : value)
-                .font(.system(size: layout.range * (small ? 0.95 : splitRange ? 0.5 : 0.76), weight: .semibold))
+                .font(.system(size: large ? layout.range * (splitRange ? 0.5 : 0.76) : summarySize, weight: .semibold))
                 .monospacedDigit().tracking(-0.5)
-            if hasUnit { Text("km").font(.system(size: 10)).foregroundStyle(muted) }
+            if hasUnit { Text("km").font(.system(size: small ? 9 : large ? 10 : 12)).foregroundStyle(muted) }
         }
     }
 
     private var battery: some View {
         Text(item.soc ?? "—")
-            .font(.system(size: small ? (compact ? 12 : 15) : layout.range * 0.5, weight: .medium)).monospacedDigit()
+            .font(.system(size: small ? (compact ? 12 : 14) : large ? layout.range * 0.5 : compact ? 14 : 16, weight: .medium)).monospacedDigit()
             .accessibilityLabel("电量 " + (item.soc ?? "—"))
     }
 
@@ -334,14 +339,64 @@ private struct CardContent: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity).accessibilityHidden(true)
     }
 
+    private var summarySize: CGFloat {
+        // Keep room for the header, range caption and the existing action targets.
+        min(layout.range, max(16, (height - layout.actionHeight - (layout.tight ? 34 : 48)) / 1.18))
+    }
+
+    private var summaryCaption: String {
+        if splitRange, let electric = item.electricRange, let fuel = item.fuelRange {
+            return "电 " + electric.replacingOccurrences(of: " km", with: "") + " · 油 " + fuel
+        }
+        let label = item.rangeLabel ?? ""
+        return label.isEmpty || label == "续航" ? "剩余续航" : label
+    }
+
+    private var chargeReading: some View {
+        let charging = item.chargeStatus == "charging"
+        let power = charging ? item.power.flatMap { $0.isEmpty ? nil : $0 } : nil
+        return VStack(alignment: .trailing, spacing: compact ? 2 : 5) {
+            HStack(spacing: 3) {
+                if !small || width >= 144 {
+                    icon("battery", size: small ? 16 : 22)
+                        .foregroundStyle(WidgetSnapshot.missing(item.soc) ? muted : powerColor)
+                }
+                battery
+            }
+            HStack(spacing: 3) {
+                if !small || width >= 144 { icon("plug", size: small ? 10 : 12) }
+                Text(power ?? item.charging ?? "状态未知").font(.system(size: small ? 10 : detailLabel))
+            }
+            .foregroundStyle(charging || item.chargeStatus == "done" ? accent : muted)
+        }
+    }
+
+    private var compactOverview: some View {
+        HStack(spacing: small ? 2 : 6) {
+            VStack(alignment: .leading, spacing: layout.tight ? 0 : 2) {
+                Text(summaryCaption).font(.system(size: small ? 10 : detailLabel)).foregroundStyle(muted)
+                if WidgetSnapshot.missing(item.range) {
+                    Text("暂无续航").font(.system(size: small ? 11 : 14)).foregroundStyle(muted)
+                } else {
+                    distance(item.range ?? "—")
+                }
+            }.frame(maxWidth: .infinity, alignment: .leading)
+            if let art, !small, bodyWidth >= 232 {
+                carImage(art).frame(width: bodyWidth * 0.27)
+            }
+            chargeReading.frame(width: bodyWidth * (small ? 0.43 : 0.29), alignment: .trailing)
+        }
+        .lineLimit(1).minimumScaleFactor(0.65)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
     private var overview: some View {
         HStack(spacing: 4) {
             VStack(alignment: .leading, spacing: compact ? 2 : 4) {
                 rangeLine
-                if small { battery.foregroundStyle(ink) }
                 telemetry
             }.lineLimit(1).minimumScaleFactor(0.7).frame(maxWidth: .infinity, alignment: .leading)
-            if let art { carImage(art).frame(width: bodyWidth * (small ? 0.42 : 0.38)) }
+            if let art { carImage(art).frame(width: bodyWidth * 0.38) }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
@@ -379,7 +434,7 @@ private struct CardContent: View {
                     overview.frame(height: shortDetails ? 46 : 64)
                     details.padding(.top, shortDetails ? 2 : 6)
                 } else {
-                    overview
+                    compactOverview
                 }
             }
             .padding(.horizontal, layout.side)
@@ -418,10 +473,12 @@ private struct CardContent: View {
         }
         .foregroundStyle(ink)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        // Clip the entire rendered stack, including the map and the two background fills.
+        .clipShape(ContainerRelativeShape())
         .widgetURL(URL(string: "com.leapmore.app://widget/action?action=open"))
         if #available(iOSApplicationExtension 17.0, *) {
-            content.containerBackground(background, for: .widget)
-        } else { content.background(background) }
+            content.containerBackground(for: .widget) { ContainerRelativeShape().fill(background) }
+        } else { content.background(background, in: ContainerRelativeShape()) }
     }
 }
 

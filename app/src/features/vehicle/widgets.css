@@ -44,6 +44,7 @@ html[data-theme=dark] .widget-desktop { background: linear-gradient(145deg,#2434
   display: flex; flex-direction: column; min-width: 0;
   transform-origin: top left; overflow: hidden; isolation: isolate;
   background: var(--widget-surface); border-radius: 22px; box-shadow: var(--shadow-card);
+  clip-path: inset(0 round 22px);
   font-variant-numeric: tabular-nums; color: var(--widget-ink);
 }
 .widget-overview {
@@ -74,16 +75,25 @@ html[data-theme=dark] .widget-desktop { background: linear-gradient(145deg,#2434
 .widget-level { gap: 2px; }
 .widget-charge-state[data-status=charging], .widget-charge-state[data-status=done] { color: var(--widget-accent); }
 .widget-car { display: block; width: 38%; margin-left: auto; height: 100%; min-width: 0; object-fit: contain; object-position: right center; }
-.widget-small .widget-range { gap: 3px; }
-.widget-small .widget-stat strong { font-size: calc(var(--widget-range) * .95); }
-.widget-small:not([data-tier="0"]) .widget-telemetry { flex-direction: column; align-items: start; gap: 4px; font-size: 12px; }
-.widget-small:not([data-tier="0"]) .widget-energy { font-size: 15px; }
-.widget-small:not([data-tier="0"]) .widget-vehicle b { font-size: 12px; }
-.widget-small .widget-energy { margin: 0; color: var(--widget-ink); font-size: 11px; }
-.widget-small .widget-vehicle b { font-size: 11px; }
+.widget:not(.widget-large) .widget-state time { order: -1; }
+.widget-summary .widget-range { min-width: 0; flex: 1; }
+.widget-summary .widget-stat { flex-direction: column; align-items: flex-start; gap: 2px; color: var(--widget-muted); font-size: var(--widget-label); }
+.widget-summary .widget-stat strong { font-size: var(--widget-range); color: var(--widget-ink); }
+.widget-summary .widget-stat small { font-size: 12px; }
+.widget-summary .widget-car { width: 27%; object-position: center; }
+.widget-summary .widget-telemetry { flex-flow: column; align-items: flex-end; gap: 5px; width: 29%; font-size: var(--widget-label); }
+.widget-summary :is(.widget-energy, .widget-charge-state) { display: flex; align-items: center; white-space: nowrap; gap: 3px; margin: 0; }
+.widget-summary .widget-energy { font-size: 16px; color: var(--widget-ink); }
+.widget-summary .widget-energy svg { color: var(--widget-power); }
+.widget-small .widget-vehicle b { font-size: 12px; }
 .widget-small .widget-state { gap: 3px; font-size: 9px; }
-.widget-small .widget-telemetry { gap: 1px 4px; }
-.widget-small .widget-car { width: 42%; }
+.widget-small .widget-summary .widget-telemetry { width: 43%; font-size: 10px; }
+.widget-small .widget-summary .widget-stat { font-size: 10px; }
+.widget-small .widget-summary .widget-energy { font-size: 14px; }
+.widget-small .widget-summary .widget-stat small { font-size: 9px; }
+.widget-small[data-tier="0"] .widget-summary .widget-energy { font-size: 12px; }
+.widget-small[data-tier="0"] .widget-summary svg { display: none; }
+.widget[data-tight] .widget-summary .widget-stat { gap: 0; }
 .widget-large .widget-overview { padding-block: 12px; }
 .widget-large .widget-main { flex: 0 0 64px; }
 .widget-details { display: flex; flex: 1; gap: 3.5%; min-height: 0; padding-top: 6px; }
