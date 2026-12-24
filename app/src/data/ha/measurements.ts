@@ -1,3 +1,6 @@
+import { missing, numberOf } from '../numeric.ts';
+export { numberOf } from '../numeric.ts';
+import { endpointOptions, rangeBases, type RangeOptions } from '../tripRange.ts';
 import type { ChargeSession, EnergyDay, TripSummary } from '../types.ts';
 import { entityIdOf } from './schema.ts';
 import type { Field, Mapping, Sample } from './schema.ts';
@@ -8,10 +11,11 @@ import { estimateSocEnergy, socPercent } from '../vehicleEnergy.ts';
 export type Point = { at: number; lat: number; lon: number; coordinate: 'gcj02' | 'wgs84' | 'unknown'; gapBefore?: boolean };
 export type MetricSample = { at: number; value: number | null; soc?: number | null };
 export type TrackSample = MetricSample & { position?: Point; distanceKm?: number };
-export type Reading = Partial<Record<Field, number | string | null>> & { position?: Point | null; rangeBasis?: string };
+export type Reading = Partial<Record<Field, number | string | null>> & { position?: Point | null; rangeBasis?: string; rangeOptions?: RangeOptions };
 export type Frame = { at: number; data: Reading; changed: Field[]; tripBoundary?: 'interrupted' | 'ended' | 'parked' | 'manual'; tripStartedAt?: number; chargeBoundary?: true; chargeOnly?: true; pollIntervalMs?: number };
 export type Trip = TripSummary & { route: Point[]; speeds: { at: number; value: number }[]; gap: boolean; group?: 'archive';
   socStart?: number | null; socEnd?: number | null; socSamples?: MetricSample[]; batteryTemperatures?: MetricSample[];
+  rangeStartOptions?: RangeOptions; rangeEndOptions?: RangeOptions;
   rangeStartKm?: number | null; rangeEndKm?: number | null; rangeComparable?: boolean; reconstructed?: boolean;
   startOdometerKm?: number | null; endOdometerKm?: number | null; lastSampleAt?: number; formerIds?: string[];
   expiresAt?: number; manuallyEnded?: boolean;
@@ -19,7 +23,6 @@ export type Trip = TripSummary & { route: Point[]; speeds: { at: number; value: 
 export type Charge = ChargeSession & { position?: Point; powers: { at: number; value: number }[]; powerTimeline?: MetricSample[]; socSamples?: MetricSample[]; batteryTemperatures?: MetricSample[]; group?: 'archive'; active?: boolean;
   sampledId?: string; minRecordedBatteryTempC?: number };
 
-const haRangeBases = new Set(['live', 'CLTC:ev', 'WLTC:ev', 'CLTC:total', 'WLTC:total', 't03:expected']);
 function rangeKm(value: unknown) {
   return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : null;
 }
@@ -27,17 +30,11 @@ export function haTripRange(raw: Record<string, unknown>, ended: boolean) {
   const rangeStartKm = rangeKm(raw.start_range_km);
   const rangeEndKm = ended ? rangeKm(raw.end_range_km) : null;
   const basis = raw.start_range_basis;
-  return { rangeStartKm, rangeEndKm, rangeComparable: rangeStartKm !== null && rangeEndKm !== null &&
-    typeof basis === 'string' && haRangeBases.has(basis) && basis === raw.end_range_basis };
+  return { rangeStartOptions: endpointOptions(raw, 'start'), rangeEndOptions: ended ? endpointOptions(raw, 'end') : undefined,
+    rangeStartKm, rangeEndKm, rangeComparable: rangeStartKm !== null && rangeEndKm !== null &&
+    typeof basis === 'string' && rangeBases.has(basis) && basis === raw.end_range_basis };
 }
 
-const missing = new Set(['', 'unavailable', 'unknown', 'none', 'null', 'nan', '—']);
-export const numberOf = (value: unknown): number | null => {
-  if (typeof value !== 'string' && typeof value !== 'number') return null;
-  if (missing.has(String(value).trim().toLowerCase())) return null;
-  const parsed = Number(value);
-  return Number.isFinite(parsed) ? parsed : null;
-};
 const words = (value: unknown) => String(value ?? '').trim().toLowerCase();
 const numeric = new Set<Field>(['soc', 'range', 'odometer', 'speed', 'power', 'charged', 'used', 'latitude', 'longitude', 'inside', 'fuel', 'fuelRange', 'rankEfficiency', 'tireFL', 'tireFR', 'tireRL', 'tireRR']);
 export function stateOf(value: unknown) {
@@ -424,6 +421,7 @@ function tripFrom(segment: Segment, id: string, source: 'ha' | 'phone' | 'live',
     pointCount: route.length || null, route, speeds, complete: !partial && (fullOdometer || usableRoute),
     gap: partial || !route.length || !usableRoute,
     socStart, socEnd, socSamples, batteryTemperatures: batteryTemperatureSamples(frames, start, end ?? Infinity),
+    rangeStartOptions: first.rangeOptions, rangeEndOptions: last.rangeOptions,
     rangeStartKm: numberOf(first.range), rangeEndKm: numberOf(last.range),
     rangeComparable: (source !== 'live' || !!first.rangeBasis) && first.rangeBasis === last.rangeBasis,
   };

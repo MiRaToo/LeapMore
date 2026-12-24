@@ -26,6 +26,8 @@ export interface Vehicle {
   model: string;
   year: number;
   declaredPowertrain?: Powertrain;
+  powertrainPreference?: Powertrain | 'auto';
+  powertrainWritable?: boolean;
   source: DataSource;
   shared?: boolean;
   boundOwner?: boolean;

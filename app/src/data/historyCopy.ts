@@ -1,3 +1,4 @@
+import { copyRangeOptions } from './tripRange.ts';
 import { combineCharges, combineTrips } from './combinedRecords.ts';
 import type { Charge, Point, Trip, MetricSample } from './ha/measurements.ts';
 
@@ -21,6 +22,7 @@ export function copyHistory(rows: HistoryCopy, location: boolean, prices?: Price
     avgSpeedKmh: r.avgSpeedKmh, pointCount: location ? (r.route?.length ?? 0) : 0, complete: r.complete, gap: r.gap,
     route: location ? (r.route ?? []).map(point) : [], speeds: (r.speeds ?? []).map(({ at, value }) => ({ at, value })),
     socStart: r.socStart, socEnd: r.socEnd, socSamples: readings(r.socSamples), batteryTemperatures: readings(r.batteryTemperatures),
+    rangeStartOptions: copyRangeOptions(r.rangeStartOptions), rangeEndOptions: copyRangeOptions(r.rangeEndOptions),
     rangeStartKm: r.rangeStartKm, rangeEndKm: r.rangeEndKm, rangeComparable: r.rangeComparable,
     startOdometerKm: r.startOdometerKm, endOdometerKm: r.endOdometerKm, lastSampleAt: r.lastSampleAt,
     reconstructed: r.reconstructed, manuallyEnded: r.manuallyEnded, mileageRemainder: r.mileageRemainder,

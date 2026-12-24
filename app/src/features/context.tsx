@@ -61,7 +61,8 @@ import { defaultVehicleEnergy } from '../data/vehicleEnergy';
 import { vehicleBatteryPacks } from '../data/batteryPacks';
 import { usePowertrain } from './vehicle/usePowertrain';
 import { applyRecordEnergy } from '../data/recordEnergy';
-import { displayedRange } from '../data/powertrain';
+import { displayTripRange } from '../data/tripRange';
+import { displayedRange, isC10, usableRange } from '../data/powertrain';
 import type { VehicleEnergySettings } from '../data/vehicleEnergy';
 
 export type Mode = 'demo' | 'cloud' | 'ha' | 'backend';
@@ -630,7 +631,8 @@ function useModel(widgetControl: boolean, setToast: (notice: Notice) => void) {
     const result = await requestVehicleState();
     return result?.isSuccess ? result.data : undefined;
   }
-  const powertrainInfo = usePowertrain(live ? operationScope : '', vehicle, live ? cloudState.data : undefined);
+  const powertrainInfo = usePowertrain(live ? operationScope : '', vehicle, live ? cloudState.data : undefined,
+    !expired && !backendIssue ? backendClient : null, () => void qc.invalidateQueries({ queryKey: vehicleListKey }));
   const batteryType = live && powertrainInfo.reason !== 'no-fuel-range-evidence' ? powertrainInfo.type : undefined;
   const batteryPacks = useMemo(() => vehicleBatteryPacks(vehicle, batteryType), [vehicle, batteryType]);
   function vehicleEnergyScope(car: Vehicle | undefined) {
@@ -650,7 +652,7 @@ function useModel(widgetControl: boolean, setToast: (notice: Notice) => void) {
     dc: { ...baseTariff.dc, efficiency: energySettings.dcEfficiency },
   } : baseTariff, [mode, baseTariff, energySettings]);
   const cloudRecords = useCloudRecords(readCloudHistory ? cloudKey : '', currentId, client, recordCloud, grants.location, cloudState.data, energySettings,
-    cloudState.dataUpdatedAt, supportsManualTrips(), nativeSampling, vehiclePolling.delay(Date.now(), viewing), vehicle?.vin);
+    cloudState.dataUpdatedAt, supportsManualTrips(), nativeSampling, vehiclePolling.delay(Date.now(), viewing), vehicle?.vin, batteryType, isC10(vehicle));
   const historyIssue = useIOSTripHistory(readCloudHistory && booted && manualTrip.binding ? JSON.stringify(manualTrip.binding) : '',
     manualTrip.state?.lastSample, manualTrip.state?.phase, cloudRecords.importFrames);
   const stateExpired = cloudState.error instanceof CloudSessionExpired || cloudVehicles.error instanceof CloudSessionExpired;
@@ -739,8 +741,9 @@ function useModel(widgetControl: boolean, setToast: (notice: Notice) => void) {
   const soc = simulated ? demoSoc : liveState?.soc ?? null;
   const powertrain = simulated ? debug.powertrain : powertrainInfo.type;
   const ranges = liveState?.rangeReadings;
-  const range = displayedRange(powertrain, ranges);
-  const rangeKm = backend ? backendRangeKm(range.km, liveState) : range.km;
+  const range = displayedRange(powertrain, ranges, isC10(vehicle));
+  const reading = backend ? backendRangeKm(range.km, liveState) : range.km;
+  const rangeKm = usableRange(reading, isC10(vehicle) && powertrain === 'bev') ? reading : null;
   const rangeCycle = range.source === 'total' || range.source === 'combined' ? ranges?.cycles?.[range.source] : null;
   const haTemperature = usesHA || mode === 'ha' ? ha.batteryTemperature : null;
   const cloudTemperature = liveState?.batteryMinTempC == null ? null :
@@ -868,7 +871,7 @@ function useModel(widgetControl: boolean, setToast: (notice: Notice) => void) {
       (row.endedAt == null || row.endedAt > cutoff) &&
       !removed.has(row.id) && !removed.has(copyId('charge', row)) && !(row.sampledId && removed.has(row.sampledId)) && !aliases?.get(row.id)?.some(id => removed.has(id)));
   }, [removedCharges.data, removedCharges.isLoading, previous]);
-  const records = useMemo(() => {
+  const recorded = useMemo(() => {
     const trips = new Set([...(removedLocal.data ?? []), ...(previous?.legacyRemoved?.trips ?? [])]);
     const cutoff = previous?.cleared ?? 0;
     return {
@@ -885,8 +888,8 @@ function useModel(widgetControl: boolean, setToast: (notice: Notice) => void) {
     const controller = new AbortController();
     const known = archived.current?.base === previous ? archived.current.rows : previous;
     const delta = pendingVehicleRows({
-      trips: records.trips.filter(row => row.source !== 'replay'),
-      charges: records.charges.filter(row => row.source !== 'replay'),
+      trips: recorded.trips.filter(row => row.source !== 'replay'),
+      charges: recorded.charges.filter(row => row.source !== 'replay'),
     }, known);
     if (!delta.trips.length && !delta.charges.length) return;
     void storeVehicleRows(verifiedVin, delta, vinLocation, controller.signal).then(() => {
@@ -896,7 +899,11 @@ function useModel(widgetControl: boolean, setToast: (notice: Notice) => void) {
       setWriteIssue('');
     }).catch(() => { if (!controller.signal.aborted) setWriteIssue(verifiedVin); });
     return () => controller.abort();
-  }, [previous, verifiedVin, vinLocation, records]);
+  }, [previous, verifiedVin, vinLocation, recorded]);
+  const c10 = isC10(vehicle);
+  const records = useMemo(() => !batteryType ? recorded : {
+    ...recorded, trips: recorded.trips.map(row => displayTripRange(row, batteryType, c10)),
+  }, [recorded, batteryType, c10]);
   useEffect(() => () => { archived.current = undefined; }, [previous]);
   async function removeFromDevice(kind: 'deleted-trips' | 'deleted-charges', ids: string[]) {
     const queryKey = [kind, recordVehicleScope];

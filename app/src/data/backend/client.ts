@@ -110,6 +110,15 @@ export class BackendVehicleClient implements VehicleService {
     return this.vehicles;
   }
 
+  async setPowertrain(id: string, vin: string, preference: 'auto' | 'bev' | 'reev',
+    expected: 'auto' | 'bev' | 'reev') {
+    const car = this.vehicle(id, vin);
+    if (car.powertrainWritable !== true || !car.grants?.mileage || car.backendAccess?.historyOnly)
+      throw new BackendError('forbidden');
+    const reply = await this.call<{ preference?: unknown }>('settings/powertrain', id, { preference, expected }, undefined, 9_000);
+    if (reply?.preference !== preference) throw new BackendError('invalid_response');
+  }
+
   async getDeviceControl(id: string, vin: string, signal: AbortSignal) {
     const car = this.vehicle(id, vin);
     if (car.backendAccess?.historyOnly) throw new BackendError('forbidden');

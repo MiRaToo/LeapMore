@@ -70,6 +70,15 @@ final class RecordingSample {
                 if (validNumber(ranges.opt(key))) safe.put(key, ranges.opt(key));
             if (ranges.optString("mode").matches("CLTC|WLTC")) safe.put("mode", ranges.getString("mode"));
             if (ranges.optString("evidence").matches("fuel-range|combined-range")) safe.put("evidence", ranges.getString("evidence"));
+            if (ranges.optString("evCycle").matches("CLTC|WLTC")) safe.put("evCycle", ranges.getString("evCycle"));
+            JSONObject cycles = ranges.optJSONObject("cycles");
+            if (cycles != null) {
+                JSONObject selected = new JSONObject();
+                for (String key : new String[] {"total", "combined"})
+                    if (cycles.optString(key).matches("CLTC|WLTC")) selected.put(key, cycles.getString(key));
+                    else if (cycles.has(key) && cycles.isNull(key)) selected.put(key, JSONObject.NULL);
+                safe.put("cycles", selected);
+            }
             state.put("rangeReadings", safe);
         }
     }

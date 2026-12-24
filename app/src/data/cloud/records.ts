@@ -3,7 +3,9 @@ import { recordingTime } from './polling.ts';
 import type { Charge, Frame, Reading } from '../ha/measurements.ts';
 import type { CarState } from '../types.ts';
 import { socPercent } from '../vehicleEnergy.ts';
-import { displayedRange } from '../powertrain.ts';
+import { sampleRanges } from '../tripRange.ts';
+import { usableRange } from '../powertrain.ts';
+import type { Powertrain } from '../types.ts';
 
 const DAY = 86_400_000;
 const CHINA = 8 * 3_600_000;
@@ -49,18 +51,22 @@ export function frameWithoutLocation(frame: Frame): Frame {
     ? frame : { ...frame, data, changed };
 }
 
-export function cloudFrame(state: CarState, location: boolean, now = Date.now(), pollIntervalMs?: number): Frame | null {
+export function cloudFrame(state: CarState, location: boolean, now = Date.now(), pollIntervalMs?: number,
+  powertrain?: Powertrain, c10 = false): Frame | null {
   const at = recordingTime(state);
   if (!validFrameTime(at, now)) return null;
   const { latitude: lat, longitude: lon } = state;
   const position: Reading['position'] = location && typeof lat === 'number' && typeof lon === 'number' &&
     Math.abs(lat) <= 90 && Math.abs(lon) <= 180 && (lat !== 0 || lon !== 0) ? { at, lat, lon, coordinate: 'gcj02' } : null;
   const ranges = state.rangeReadings;
-  const range = displayedRange(ranges?.evidence ? 'reev' : 'bev', ranges);
+  const type = powertrain ?? (ranges?.evidence ? 'reev' : 'bev');
+  const rangeOptions = sampleRanges(ranges, c10);
+  const range = rangeOptions?.[type];
+  const km = range?.km ?? state.rangeKm;
   const data: Reading = { motion: state.isDriving === true ? 'driving' : state.gear === 0 && state.parked ? 'parked' : null,
     speed: state.isDriving === false && !state.parked ? null : state.speedKmh, odometer: state.odometer, position,
-    soc: socPercent(state.soc), range: state.rangeKm,
-    rangeBasis: range.source === 'missing' ? undefined : range.source === 'live' ? 'live' : ranges?.mode + ':' + range.source,
+    soc: socPercent(state.soc), range: usableRange(km, c10 && type === 'bev') ? km : null,
+    rangeBasis: range?.basis, rangeOptions,
     charge: state.charging, chargeType: state.chargeType, power: state.chargingPowerKw,
     batteryMinTemp: state.batteryMinTempC };
   return { at, data, ...(pollIntervalMs && { pollIntervalMs }), changed: ['motion', 'speed', 'odometer', 'tracker', 'soc', 'range', 'charge', 'chargeType', 'power', 'batteryMinTemp'] };

@@ -288,7 +288,8 @@ export function VehicleList({ manage = false }: { manage?: boolean }) {
               <span className="v">{model.powertrainInfo.type === 'reev' ? '增程' : '纯电'}</span></div>
             <Seg label="动力类型" options={[[ 'auto', '自动识别' ], [ 'bev', '纯电' ], [ 'reev', '增程' ]] as const}
               current={model.powertrainInfo.preference} choose={model.powertrainInfo.choose} />
-            <p>识别有误时可手动调整，仅影响本机续航、油量显示与电池规格推荐。</p>
+            <p>{model.powertrainInfo.syncMessage}</p>
+            {model.powertrainInfo.retrySync && <button type="button" className="link" onClick={model.powertrainInfo.retrySync}>同步本机选择到后端</button>}
           </div>}
           <Row list icon="edit" title="车辆昵称" to="/vehicle-manage/nickname" right={model.name} keepOrigin />
           {canEditEnergy && <Row list icon="battery" title="电池与充电" label="电池容量与充电效率"

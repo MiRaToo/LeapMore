@@ -4,7 +4,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { queryOptions, useQuery, useQueryClient } from '@tanstack/react-query';
 import { readDataset, updateDataset } from '../localDatabase';
 import { CloudFrameStore } from './frameStore';
-import type { CarState } from '../types';
+import type { CarState, Powertrain } from '../types';
 import type { Charge, Frame } from '../ha/measurements';
 import { liveTripReplay, numberOf, withChargePositions } from '../ha/measurements';
 import { mapState, type LiveVehicleClient } from './LiveClient';
@@ -20,7 +20,7 @@ const chargeCacheTime = 6 * 60 * 60_000;
 type ChargeCache = { at: number; rows: Charge[] };
 
 export function useCloudRecords(key: string, vehicle: string, client: Pick<LiveVehicleClient, 'getCharges'> | null,
-  recording: boolean, location: boolean, state: CarState | undefined, settings: VehicleEnergySettings, observedAt: number, manualTrips = false, nativeSampling = false, pollIntervalMs?: number, vin = '') {
+  recording: boolean, location: boolean, state: CarState | undefined, settings: VehicleEnergySettings, observedAt: number, manualTrips = false, nativeSampling = false, pollIntervalMs?: number, vin = '', powertrain?: Powertrain, c10 = false) {
   const readable = !!key;
   const queries = useQueryClient();
   const frameKey = 'cloud-frames:' + key;
@@ -56,6 +56,9 @@ export function useCloudRecords(key: string, vehicle: string, client: Pick<LiveV
     return commit;
   }, [owner, readable, location, frameKey, frameStore]);
 
+  // A settings change should not recreate the write queue while it has unflushed frames.
+  const rangePolicy = useRef({ powertrain, c10 });
+  useLayoutEffect(() => { rangePolicy.current = { powertrain, c10 }; }, [powertrain, c10]);
   const queue = useMemo(() => {
     const android = hasBackgroundRecorder() && !!key;
     const scope = recordingJournalScope(key, vin);
@@ -73,7 +76,7 @@ export function useCloudRecords(key: string, vehicle: string, client: Pick<LiveV
           const state = key.startsWith('backend:') ? backendRecordingState(row.state, vehicle, location) :
             mapState(vehicle, vin, row.payload, row.t03);
           if (state.vehicleId !== vehicle) return [];
-          const frame = cloudFrame(state, location, row.received, row.delay);
+          const frame = cloudFrame(state, location, row.received, row.delay, rangePolicy.current.powertrain, rangePolicy.current.c10);
           return frame ? [frame] : [];
         });
         return { cursor: batch.cursor, frames };
@@ -142,12 +145,12 @@ export function useCloudRecords(key: string, vehicle: string, client: Pick<LiveV
 
   useEffect(() => {
     if (!recording || nativeSampling || blocked.current || !state || state.vehicleId !== vehicle) return;
-    const report = cloudFrame(state, location && (!manualTrips || state.charging === 'charging'), Date.now(), pollIntervalMs);
+    const report = cloudFrame(state, location && (!manualTrips || state.charging === 'charging'), Date.now(), pollIntervalMs, powertrain, c10);
     if (!report) return;
     const frame = !manualTrips && parking.observe(report, observedAt) || report;
     if (manualTrips) frame.chargeOnly = true;
     if (queue.offer(frame)) flush.current?.();
-  }, [recording, frameKey, location, state, vehicle, manualTrips, nativeSampling, pollIntervalMs, observedAt, parking, queue]);
+  }, [recording, frameKey, location, state, vehicle, manualTrips, nativeSampling, pollIntervalMs, observedAt, parking, queue, powertrain, c10]);
 
   const chargeQuery = useMemo(() => queryOptions({ queryKey: ['cloud', 'charges', key, location], staleTime: chargeCacheTime, retry: false,
     queryFn: async ({ signal }) => {

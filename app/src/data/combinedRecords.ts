@@ -162,6 +162,11 @@ export function combineTrips(local: Trip[], remote: Trip[]) {
         efficiency: distanceKm !== null && distanceKm >= 0.5 ? 100 * sameBounds.energyKwh! / distanceKm : null }),
       ...(row.rangeStartKm == null && row.rangeEndKm == null && !row.reconstructed && !sameBounds.reconstructed && {
         rangeStartKm: sameBounds.rangeStartKm, rangeEndKm: sameBounds.rangeEndKm, rangeComparable: sameBounds.rangeComparable === true }),
+      // Only use alternative readings from exactly matching endpoint samples.
+      ...(row.startedAt === sameBounds.startedAt && row.endedAt === sameBounds.endedAt &&
+        !row.reconstructed && !sameBounds.reconstructed && !row.rangeStartOptions && !row.rangeEndOptions &&
+        sameBounds.rangeStartOptions && sameBounds.rangeEndOptions && {
+          rangeStartOptions: sameBounds.rangeStartOptions, rangeEndOptions: sameBounds.rangeEndOptions }),
       // Never calculate a delta from two different recorders' endpoints.
       ...(fromPhone && { energyBasis: 'soc' as const }),
       socStart: fromPhone ? sameBounds.socStart : row.energyBasis === 'soc' ? row.socStart : row.socStart ?? sameBounds.socStart,

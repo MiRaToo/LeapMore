@@ -1,5 +1,5 @@
-import { numberOf } from './ha/measurements.ts';
-import type { Powertrain } from './types.ts';
+import { numberOf } from './numeric.ts';
+import type { Powertrain, Vehicle } from './types.ts';
 
 export type PowertrainPreference = 'auto' | Powertrain;
 
@@ -36,16 +36,31 @@ export function powertrainRanges(raw: Record<string, unknown>) {
     total: primary.total !== null ? mode : fallback.total !== null ? fallbackMode : null,
     combined: primarySum !== null ? mode : fallbackSum !== null ? fallbackMode : null,
   };
-  return { live, ev, total: primary.total ?? fallback.total, fuel, combined, evidence, mode, cycles } as const;
+  const evCycle = primary.ev !== null ? mode : fallback.ev !== null ? fallbackMode : null;
+  return { evCycle, live, ev, total: primary.total ?? fallback.total, fuel, combined, evidence, mode, cycles } as const;
 }
 
-export type RangeReadings = ReturnType<typeof powertrainRanges>;
+export type RangeReadings = Omit<ReturnType<typeof powertrainRanges>, 'evCycle'> & { evCycle?: 'CLTC' | 'WLTC' | null };
 
-export function displayedRange(type: Powertrain, ranges?: RangeReadings) {
+export function preferenceKey(scope: string, vin?: string) {
+  const normalized = vin?.trim().toUpperCase() ?? '';
+  return 'powertrain.preference:' + (scope && /^[A-HJ-NPR-Z0-9]{17}$/.test(normalized) ? 'vin:' + normalized : scope);
+}
+
+export function isC10(vehicle?: Pick<Vehicle, 'carType' | 'model'>) {
+  return /(?:^|[^A-Z0-9])C10(?![A-Z0-9])/i.test([vehicle?.carType, vehicle?.model].join(' '));
+}
+
+// A four-digit C10 electric reading is unreliable. Do not cap other models or REEV totals.
+export function usableRange(value: unknown, c10Electric = false): value is number {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 && (!c10Electric || value < 1000);
+}
+
+export function displayedRange(type: Powertrain, ranges?: RangeReadings, c10 = false) {
   const order = type === 'bev' ? ['live', 'ev', 'total'] as const : ['total', 'combined', 'ev', 'live'] as const;
   for (const source of order) {
     const km = ranges?.[source];
-    if (km != null) return { km, source };
+    if (usableRange(km, c10 && type === 'bev')) return { km, source };
   }
   return { km: null, source: 'missing' } as const;
 }
