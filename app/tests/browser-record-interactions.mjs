@@ -452,10 +452,10 @@ try {
   await route('/records');
   assert.equal(await b.run("document.querySelector('[aria-label=行程显示] .record-view-toggle').textContent"),'列表');
   await b.click('.record-view-toggle');
-  assert.deepEqual(await b.run("[...document.querySelectorAll('.record-view [aria-pressed]')].map(el=>el.ariaLabel)"), ['列表','缩略图','卡片']);
+  assert.deepEqual(await b.run("[...document.querySelectorAll('.record-view [aria-pressed]')].map(el=>el.ariaLabel)"), ['列表','缩略图','卡片','默认展开','默认收起']);
   assert.equal(await b.run("document.querySelector('[aria-label=行程显示] [aria-pressed=true]').ariaLabel"),'列表');
   await b.run('document.querySelector(".record-view-toggle").focus()');
-  for (const [key, code, label] of [['ArrowDown',40,'列表'], ['End',35,'卡片'], ['ArrowUp',38,'缩略图'], ['Escape',27,'行程显示，列表']]) {
+  for (const [key, code, label] of [['ArrowDown',40,'列表'], ['End',35,'卡片'], ['ArrowUp',38,'缩略图'], ['ArrowRight',39,'默认展开'], ['ArrowDown',40,'默认收起'], ['ArrowLeft',37,'列表'], ['Escape',27,'行程显示，列表']]) {
     for (const type of ['keyDown','keyUp']) await b.send('Input.dispatchKeyEvent', { type, key, code:key, windowsVirtualKeyCode:code });
     assert.equal(await b.run('document.activeElement.ariaLabel'),label);
   }

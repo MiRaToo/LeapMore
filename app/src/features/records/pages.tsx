@@ -14,6 +14,7 @@ import { ChildPageLink, useOpenChildPage, useSavedPageView } from '../../ui/page
 import { PullToRefresh } from '../../ui/PullToRefresh';
 import { SettingsPage } from '../settings/SettingsPage';
 import { backendConnectionStatus } from '../account/connectionStatus';
+import { useSetting } from '../../data/preferences';
 import { useModelContext } from '../context';
 import { AppBar, Hint, Row, Section, Seg, Sheet, SheetButtons, Switch, clock, stamp, value } from '../../ui/components';
 import { SlidingSelector } from '../../ui/SlidingSelector';
@@ -59,12 +60,16 @@ const periods = recordPeriods.map(key => [key, periodTitles[key]] as const);
 
 function RecordSelector<T extends string>({ label, options, current, select, active, view }: {
   label: string; options: readonly (readonly [T, string, IconName?])[]; current: T;
-  select: (key: T) => void; active: boolean; view?: boolean;
+  select: (key: T) => void; active: boolean; view?: { expanded: boolean; apply: (expanded: boolean) => void };
 }) {
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const id = useId();
+  function closeMenu() {
+    setOpen(false);
+    trigger.current?.focus({ preventScroll: true });
+  }
   const [, name, icon] = options.find(([key]) => current === key) ?? options[0];
   useEffect(() => { if (!active) setOpen(false); }, [active]);
   useEffect(() => {
@@ -78,11 +83,19 @@ function RecordSelector<T extends string>({ label, options, current, select, act
   return <div ref={root} className={view ? 'record-view' : 'record-range'} role="group" aria-label={label} onBlur={event => {
     if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) setOpen(false);
   }} onKeyDown={event => {
-    if (open && event.key === 'Escape') { setOpen(false); trigger.current?.focus(); }
+    if (open && event.key === 'Escape') { closeMenu(); return; }
+    if (open && view && (event.key === 'ArrowLeft' || event.key === 'ArrowRight')) {
+      event.preventDefault();
+      const side = event.key === 'ArrowRight' ? 'last-child' : 'first-child';
+      root.current?.querySelector<HTMLButtonElement>(`.range-menu > :${side} [aria-pressed=true]`)?.focus({ preventScroll: true });
+      return;
+    }
     if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
     event.preventDefault();
     if (!open) flushSync(() => setOpen(true));
-    const buttons = Array.from(root.current?.querySelectorAll<HTMLButtonElement>('[aria-pressed]') ?? []);
+    const menu = root.current?.querySelector('.range-menu');
+    const column = document.activeElement?.closest('.range-menu > [role="group"]') ?? menu?.firstElementChild;
+    const buttons = Array.from(column?.querySelectorAll<HTMLButtonElement>('[aria-pressed]') ?? []);
     const focused = buttons.indexOf(document.activeElement as HTMLButtonElement);
     const target = event.key === 'Home' ? buttons[0] : event.key === 'End' ? buttons.at(-1) :
       focused < 0 ? buttons.find(button => button.getAttribute('aria-pressed') === 'true') :
@@ -95,9 +108,20 @@ function RecordSelector<T extends string>({ label, options, current, select, act
         : <>{name}<Icon name="chevrond" size={14} /></>}
     </button>
     {open && <div className="range-menu" id={id}>
-      {options.map(([key, text, symbol]) => <button type="button" key={key} aria-pressed={current === key} aria-label={text} onClick={() => {
-        select(key); setOpen(false); trigger.current?.focus({ preventScroll: true });
-      }}>{symbol && <Icon name={symbol} size={17} />}{text}{current === key && <Icon name="check" size={15} />}</button>)}
+      <div role="group" aria-label={view ? '视图样式' : '时间范围'}>
+        {options.map(([key, text, symbol]) => <button type="button" key={key} aria-pressed={current === key} aria-label={text} onClick={() => {
+          select(key); closeMenu();
+        }}>{symbol && <Icon name={symbol} size={17} />}{text}{current === key && <Icon name="check" size={15} />}</button>)}
+      </div>
+      {view && <div role="group" aria-label="记录分组" className="record-fold-options">
+        {[true, false].map(expanded => {
+          const text = expanded ? '默认展开' : '默认收起';
+          return <button type="button" key={text} aria-label={text} aria-pressed={view.expanded === expanded}
+            onClick={() => { view.apply(expanded); closeMenu(); }}>
+            {text}{view.expanded === expanded && <Icon name="check" size={15} />}
+          </button>;
+        })}
+      </div>}
     </div>}
   </div>;
 }
@@ -176,7 +200,22 @@ export function RecordsPage({ tab, active, view, changeView, readings }: {
   const m = useModelContext();
   const [, update] = useSearchParams();
   const savedView = useSavedPageView();
-  const folds = active ? savedView?.folds : undefined;
+  const kind = tab ? 'charges' : 'trips';
+  const [preference, setPreference] = useSetting<boolean | null>('recordDefaultExpanded.' + kind, null);
+  const expanded = preference ?? (m.recordPeriod !== 'all');
+  // Tabs stay mounted. Reset their groups on a fresh visit, but keep the scroll
+  // anchor and manual folds when navigating back from a record detail.
+  const [groups, setGroups] = useState({ active, revision: 0, restore: true });
+  if (groups.active !== active) {
+    const reset = active && !savedView && preference !== null;
+    setGroups({ active, revision: groups.revision + Number(reset), restore: true });
+  }
+  function applyExpansion(value: boolean) {
+    setPreference(value);
+    setGroups({ active, revision: groups.revision + 1, restore: false });
+  }
+  const groupKey = JSON.stringify([m.tripScope, kind, m.recordPeriod, groups.revision]);
+  const folds = active && groups.restore ? savedView?.folds : undefined;
   const { style: mapStyle } = useMapStyle();
   const [pendingDelete, setPendingDelete] = useState<{ scope: string; row: Trip | Charge }>();
   const [deleteIssue, setDeleteIssue] = useState('');
@@ -185,7 +224,6 @@ export function RecordsPage({ tab, active, view, changeView, readings }: {
   useEffect(() => {
     if (!active) { setExportId(undefined); setPendingDelete(undefined); }
   }, [active]);
-  const kind = tab ? 'charges' : 'trips';
   const tripView = recordViews.some(([key]) => key === view) ? view : 'simple';
   const client = useQueryClient();
   const cachedAddress = useCachedAddressLookup(!m.simulated && m.canSee('location') && !tab &&
@@ -298,7 +336,7 @@ export function RecordsPage({ tab, active, view, changeView, readings }: {
       {permitted && <RecordSelector label={label + '时间范围'} options={periods} current={period}
         select={m.setRecordPeriod} active={active} />}
       {permitted && !recent && <RecordSelector label={label + '显示'} options={recordViews} current={tripView}
-        active={active} select={selectView} view />}
+        active={active} select={selectView} view={{ expanded, apply: applyExpansion }} />}
       <ChildPageLink className="appbar-action icon-action" to="/records-source" aria-label="记录设置" title="记录设置"><Icon name="gear" size={21} /></ChildPageLink>
     </div>} />
     {exporting && m.canSeeTripLocation(exporting) && <ExportTrack key={exporting.id} trip={exporting} close={() => setExportId(undefined)} />}
@@ -350,7 +388,7 @@ export function RecordsPage({ tab, active, view, changeView, readings }: {
             {m.ha.rangeLoading && <p className="tiny muted record-summary-note" role="status">正在读取行程历史…</p>}
             {!trips.length && !!m.records.trips.length && <p className="muted record-period-empty">该时段暂无行程记录。</p>}
             {!m.records.trips.length && <EmptyRecords kind="行程" />}
-            <RecordDays active={active} key={JSON.stringify([m.tripScope, kind, period])} rows={trips} unit="段" byMonth={period === 'all'} view={tripView} folds={folds}
+            <RecordDays active={active} key={groupKey} expanded={expanded} rows={trips} unit="段" byMonth={period === 'all'} view={tripView} folds={folds}
               render={row => <RecordRow key={row.id} row={row} view={tripView} mapStyle={mapStyle} places={tripPlaces(row)}
                 onExport={canExport && m.canSeeTripLocation(row) ? () => setExportId(row.id) : undefined}
                 onDelete={m.canDeleteTrip(row.id) ? () => requestDelete(row) : undefined} />} />
@@ -363,7 +401,7 @@ export function RecordsPage({ tab, active, view, changeView, readings }: {
             {!m.records.charges.length && (!cloudRecords ? <EmptyRecords kind="充电" /> : <div className="card empty"><div className="confirm-ic"><Icon name="plug" /></div>
               <b>{m.cloudRecords.loading ? '正在读取充电记录…' : m.cloudRecords.error && cloudRecords ? '无法读取充电记录' : '暂无充电记录'}</b>
               {cloudRecords && m.cloudRecords.error && <button className="btn secondary sm" onClick={() => void m.cloudRecords.refreshCharges()}>重试</button>}</div>)}
-            <RecordDays active={active} key={JSON.stringify([m.tripScope, kind, period])} rows={charges} unit="次" byMonth={period === 'all'} view={tripView} folds={folds}
+            <RecordDays active={active} key={groupKey} expanded={expanded} rows={charges} unit="次" byMonth={period === 'all'} view={tripView} folds={folds}
               render={row => <RecordRow key={row.id} row={row} view={tripView} mapStyle={mapStyle}
                 onExport={active && !row.active ? () => setExportId(row.id) : undefined}
                 onDelete={m.canDeleteCharge(row) ? () => requestDelete(row) : undefined} />} />
@@ -402,8 +440,8 @@ function RecordMonth({ month, count, unit, fold, initiallyOpen, children }: {
   </section>;
 }
 
-function RecordDay({ summary, renderItems, lazy, fold, initiallyOpen }: {
-  summary: ReactNode; renderItems: () => ReactNode; lazy: boolean; fold: string; initiallyOpen: boolean;
+function RecordDay({ summary, renderItems, fold, initiallyOpen }: {
+  summary: ReactNode; renderItems: () => ReactNode; fold: string; initiallyOpen: boolean;
 }) {
   const details = useRef<HTMLDetailsElement>(null);
   const body = useRef<HTMLDivElement>(null);
@@ -414,7 +452,7 @@ function RecordDay({ summary, renderItems, lazy, fold, initiallyOpen }: {
     if (!el || !content) return;
     event.preventDefault();
     const open = el.open && el.dataset.closing !== 'true';
-    if (!open && lazy && !visited) flushSync(() => setVisited(true));
+    if (!open && !visited) flushSync(() => setVisited(true));
     const from = el.open ? content.getBoundingClientRect().height : 0;
     motion.current?.cancel();
     delete content.dataset.folding;
@@ -439,15 +477,15 @@ function RecordDay({ summary, renderItems, lazy, fold, initiallyOpen }: {
   }
   return <details className="record-fold record-day" data-page-fold={fold} ref={details} open={initiallyOpen} onToggle={event => { if (event.currentTarget.open) setVisited(true); }}>
     <summary className="trip-day record-fold-toggle" onClick={toggle}>{summary}</summary>
-    <div className="record-day-items" ref={body}>{(!lazy || visited) && renderItems()}</div>
+    <div className="record-day-items" ref={body}>{visited && renderItems()}</div>
   </details>;
 }
 
 const shortDate = new Intl.DateTimeFormat('zh-CN', { month: 'long', day: 'numeric' });
 const longDate = new Intl.DateTimeFormat('zh-CN', { year: 'numeric', month: 'long', day: 'numeric' });
 
-function RecordDays<T extends Trip | Charge>({ rows, unit, render, byMonth, view, folds, active }: {
-  active: boolean;
+function RecordDays<T extends Trip | Charge>({ rows, unit, render, byMonth, view, folds, active, expanded }: {
+  active: boolean; expanded: boolean;
   rows: T[]; unit: string; render: (row: T) => ReactNode; byMonth: boolean; view: RecordView; folds?: Record<string, boolean>;
 }) {
   const orderedDays = useMemo(() => {
@@ -463,12 +501,11 @@ function RecordDays<T extends Trip | Charge>({ rows, unit, render, byMonth, view
   const now = new Date();
   const today = localDay(+now);
   const yesterday = localDay(now.setDate(now.getDate() - 1));
-  function renderDay([day, group]: [string, T[]], index: number) {
+  function renderDay([day, group]: [string, T[]]) {
     const relative = day === today ? '今天' : day === yesterday ? '昨天' : '';
     const dateLabel = (day.slice(0, 4) === today.slice(0, 4) ? shortDate : longDate).format(group[0].startedAt);
     const fold = 'record-' + unit + '-' + day;
-    return <RecordDay key={day} fold={fold} lazy={byMonth || index >= 7}
-      initiallyOpen={folds?.[fold] ?? (!byMonth && index < 7)} summary={<>
+    return <RecordDay key={day} fold={fold} initiallyOpen={folds?.[fold] ?? expanded} summary={<>
         <time dateTime={day}><b>{relative || dateLabel}</b>{relative && <span>{dateLabel}</span>}</time>
         <span className="day-count">{group.length} {unit}</span><DayTotals rows={group} />
         <Icon name="chevron" size={14} />
@@ -486,7 +523,7 @@ function RecordDays<T extends Trip | Charge>({ rows, unit, render, byMonth, view
   }
   return [...months].map(([month, monthDays]) => {
     const fold = 'record-' + unit + '-' + month;
-    return <RecordMonth key={month} month={month} unit={unit} fold={fold} initiallyOpen={folds?.[fold] ?? false}
+    return <RecordMonth key={month} month={month} unit={unit} fold={fold} initiallyOpen={folds?.[fold] ?? expanded}
       count={monthDays.reduce((sum, [, group]) => sum + group.length, 0)}>{() => monthDays.map(renderDay)}</RecordMonth>;
   });
 }
