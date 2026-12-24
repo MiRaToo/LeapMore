@@ -9,7 +9,7 @@ import { cloudTripTimeout, deriveTrips, framesOf, vehicleCoordinates, withCharge
 import type { Frame, Reading } from '../src/data/ha/measurements.ts';
 import type { CarState } from '../src/data/types.ts';
 import { reconcileCharges, sampledCharges } from '../src/data/cloud/charges.ts';
-import { defaultVehicleEnergy } from '../src/data/vehicleEnergy.ts';
+import { defaultVehicleEnergy, tripSocUsed } from '../src/data/vehicleEnergy.ts';
 import { vehicleBatteryPacks } from '../src/data/batteryPacks.ts';
 import { chargeCostTotals, displayedChargeFee, estimateChargeRecord } from '../src/data/tariff.ts';
 import { tripSampleMetrics } from '../src/data/tripSampleMetrics.ts';
@@ -559,4 +559,14 @@ test('continuously received unknown motion and advancing mileage stay on the sam
   assert.equal(trips[0].distanceKm, 4);
   assert.equal(trips[0].endedAt, null);
   assert.equal(trips[0].reconstructed, undefined);
+});
+
+test('trip SOC use preserves zero, net gains and missing endpoints without assuming capacity', () => {
+  assert.equal(tripSocUsed(81.3, 70.2), 11.1);
+  assert.equal(tripSocUsed(100, 0), 100);
+  assert.equal(tripSocUsed(40, 40), 0);
+  assert.equal(tripSocUsed(40, 41), -1);
+  assert.equal(tripSocUsed(null, 20), null);
+  assert.equal(tripSocUsed(70, undefined), null);
+  assert.equal(tripSocUsed(101, 90), null);
 });

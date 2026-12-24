@@ -27,6 +27,12 @@ export function socPercent(value: number | string | null | undefined) {
   return percent >= 0 && percent <= 100 ? percent : null;
 }
 
+// Net percentage points, independent of the kWh estimate and battery capacity.
+export function tripSocUsed(start?: number | null, end?: number | null) {
+  const before = socPercent(start), after = socPercent(end);
+  return before === null || after === null ? null : Math.round((before - after) * 10) / 10 || 0;
+}
+
 export function estimateSocEnergy(low: number | null, high: number | null, capacity: number | null) {
   return capacity !== null && low !== null && high !== null && high > low ? (high - low) * capacity / 100 : null;
 }

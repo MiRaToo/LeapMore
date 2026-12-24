@@ -46,8 +46,8 @@ export function RecordFaces({ title, chart, children, face, compact = false }: {
   </div>;
 }
 
-export function MoreTripMetrics({ trip, samples, footer, topHandle }: {
-  trip: Trip; samples: TrackSample[]; footer: ReactNode; topHandle?: HTMLDivElement | null;
+export function MoreTripMetrics({ trip, samples, points, footer, topHandle }: {
+  trip: Trip; samples: TrackSample[]; points?: number | null; footer: ReactNode; topHandle?: HTMLDivElement | null;
 }) {
   const { highestSpeed, stoppedMs, rangeStart, rangeEnd, achievement } = useMemo(() => tripSampleMetrics(trip, samples), [trip, samples]);
   const groups: DetailMetric[][] = [
@@ -59,7 +59,11 @@ export function MoreTripMetrics({ trip, samples, footer, topHandle }: {
     [
       { label: '最高速度', icon: 'gauge', reading: value(highestSpeed), unit: 'km/h' },
       { label: '零速时长', icon: 'pause', reading: value(stoppedMs == null ? null : stoppedMs / 60_000, 1), unit: '分钟' },
+    ],
+    [
+      { label: '起始电量', icon: 'batterybar', reading: value(trip.socStart, 1), unit: '%' },
       { label: '结束电量', icon: 'battery', reading: value(trip.socEnd, 1), unit: '%' },
+      { label: '轨迹点', icon: 'locate', reading: value(points), unit: '个' },
     ],
   ];
   return <ExpandableMetrics topHandle={topHandle} blocks={groups.map((items, i) => <DetailMetrics key={i} items={items} />)} footer={footer} />;

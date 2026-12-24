@@ -39,6 +39,7 @@ import { isReviewC10, reviewChargingStation } from '../appearance/c10Review';
 import { mapPoint } from '../vehicle/Location';
 import { useAmapAddress, useCachedAddressLookup } from '../vehicle/amapServices';
 import { Timeline, chargeTimeline, tripTimeline } from './Timeline';
+import { tripSocUsed } from '../../data/vehicleEnergy';
 import { DetailMetrics, MoreTripMetrics, ExpandableMetrics, RecordFaces, useRecordFace } from './DetailMetrics';
 import { useRecordTemperatures } from './useRecordTemperature';
 import { VirtualRecordRows } from './VirtualRecordRows';
@@ -680,9 +681,10 @@ function TripDetailContent({ trip, loading = false, restoringSession = false, ac
         { icon: 'battery', label: liveTrip || trip?.energyBasis === 'soc' ? '估算耗电' : '耗电', reading: value(trip?.energyKwh, 1), unit: 'kWh' },
         { icon: 'bolt', label: '百公里电耗', reading: value(trip?.efficiency, 1), unit: 'kWh/100km' },
         { icon: 'gauge', label: active ? '实时车速' : '平均速度', reading: value(active ? speed : trip?.avgSpeedKmh), unit: 'km/h' },
-        { icon: 'locate', label: '轨迹点', reading: value(showRoute ? route.length || trip?.pointCount : null), unit: '个' },
+        { icon: 'batterybar', label: '消耗电量', reading: value(tripSocUsed(trip?.socStart, trip?.socEnd), 1), unit: '%' },
       ]} />
       {trip && <MoreTripMetrics trip={trip} samples={samples} topHandle={topHandle}
+        points={showRoute ? route.length || trip.pointCount : null}
         footer={trip.gap && <div className="detail-source">采样存在缺口</div>} />}
       </div>
       </RecordFaces>
