@@ -18,7 +18,10 @@ public class VehicleKeyMigrationTest {
                 var legacy = original.encode();
                 legacy.remove("paused");
                 var direct = Credential.decode(legacy);
-                assertEquals(pending || unlock || lock, direct.waitForVehicle());
+                // Manual-only users still wait for the vehicle. Automatic locking is a separate setting.
+                assertTrue(direct.waitForVehicle());
+                assertEquals(unlock, direct.autoUnlock());
+                assertEquals(lock, direct.autoLock());
                 var restored = Credential.decode(direct.pause().encode());
                 assertEquals(original.pause(), restored);
                 assertFalse(restored.waitForVehicle());

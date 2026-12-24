@@ -58,6 +58,25 @@ public class PairedKeyGrantTest {
         }
     }
 
+    @Test public void reconnectCredentialRequiresIdenticalAuthorizationEvenWhenTheVinIsTheSame() throws Exception {
+        var lease = grant(NOW + 30_000);
+        var approved = new Credential(VIN,"original-account","original-installation","mock-address","mock-public",
+            "mock-card","mock-text","mock-proof",true,9,false,false,0L,true,0,Zone.FAR,Zone.DEFAULT,false,lease);
+        var active = approved.advertised(9).authenticated(Zone.FAR, true, "abcd");
+        assertEquals("abcd", active.withLease(grant(NOW+60_000)).reconnectToken());
+        var different = new PairedKeyGrant.Lease(SCOPE,REF,pair().binding(),lease.installation(),
+            UUID.randomUUID().toString(),NOW,NOW + 60_000);
+        assertNull(active.withLease(different).reconnectToken());
+        assertNull(active.withLease(null).reconnectToken());
+        var retry = Credential.decode(active.authenticated(Zone.FAR, false, "abcd").encode());
+        assertEquals(lease, retry.lease());
+        assertTrue(retry.status().getBoolean("configurationPending"));
+        assertTrue(retry.status().getBoolean("enabled"));
+        assertFalse(retry.waitForVehicle());
+        assertNull(retry.reconnectToken());
+        assertEquals(active.withoutReconnect(), retry.confirmed(Zone.FAR));
+    }
+
     @Test public void allModelsUseTheSameGrantChecksAndDirectCalibration() throws Exception {
         for (String name : new String[]{"C01", "C10", "C11", "C16", "T03", "A10", "B01", "S01", "future", ""}) {
             var data = session();
@@ -97,7 +116,8 @@ public class PairedKeyGrantTest {
     }
 
     @Test public void statusAloneNeverRenewsOrRevivesALease() throws Exception {
-        var grant = grant(NOW+PairedKeyGrant.MAX_LEASE);
+        // A pre-upgrade, finite 24-hour lease is still subject to its original expiry.
+        var grant = grant(NOW + 24L * 60 * 60 * 1000);
         long deadline = grant.validUntil();
         var status = new JSONObject().put("delegation",PairedKeyGrant.PROTOCOL).put("door_access","allowed")
             .put("grant_id",ID).put("continuation","available").put("valid_until",deadline+5_000);
@@ -107,7 +127,8 @@ public class PairedKeyGrantTest {
         assertFalse(grant.active(pair(),grant.installation(),deadline));
         assertFalse(grant.active(pair(),"other-install",NOW));
         assertTrue(grant.active(pair(),grant.installation(),NOW));
-        assertFalse(grant(NOW+PairedKeyGrant.MAX_LEASE+31_000).active(pair(),grant.installation(),NOW));
+        assertTrue(grant(PairedKeyGrant.NO_EXPIRY).active(pair(),grant.installation(),NOW));
+        assertFalse(grant(PairedKeyGrant.NO_EXPIRY + 1).active(pair(),grant.installation(),NOW));
         assertFalse(grant.due(status.put("valid_until",deadline),deadline-1));
         assertTrue(grant.revoked(status.put("valid_until",deadline-1)));
         status.put("valid_until",deadline+1);

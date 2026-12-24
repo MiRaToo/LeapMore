@@ -17,6 +17,7 @@ import java.security.spec.ECParameterSpec;
 import java.security.spec.ECPoint;
 import java.security.spec.ECPublicKeySpec;
 import java.util.Arrays;
+import java.util.Locale;
 import javax.crypto.Cipher;
 import javax.crypto.KeyAgreement;
 import javax.crypto.spec.IvParameterSpec;
@@ -153,16 +154,25 @@ final class VehicleKeyProtocol implements AutoCloseable {
 
     byte[] authenticate(String template, String signature, String account, String device, boolean modernCar,
                         boolean passiveUnlock, boolean passiveLock, Zone zone, long seconds) throws GeneralSecurityException {
+        return authenticate(template, signature, account, device, modernCar, passiveUnlock, passiveLock, zone, seconds, Profile.DEFAULT);
+    }
+
+    byte[] authenticate(String template, String signature, String account, String device, boolean modernCar,
+                        boolean passiveUnlock, boolean passiveLock, Zone zone, long seconds, Profile profile)
+            throws GeneralSecurityException {
         if (template.length() > 4096 || signature.length() > 4096) throw new GeneralSecurityException("Certificate too large");
         String[] fields = template.split(";", -1);
-        if (fields.length < 6 || account.contains(";") || device.contains(";")) {
+        if (fields.length < 6 || account.isEmpty() || device.isEmpty() || account.contains(";") || device.contains(";")) {
             throw new GeneralSecurityException("Invalid certificate identity");
         }
-        String calibration = (modernCar ? "69;1.00;0" : "56;2.00;0")
-            + zone.distance(modernCar) + (modernCar ? ";21" : ";16");
-        String text = seconds + ";" + fields[0] + ";" + account + ";" + device + ";"
-            + fields[3] + ";" + fields[4] + ";" + fields[5] + ";" + calibration
-            + ";1;" + flag(passiveLock) + ";" + flag(passiveUnlock) + ";0;";
+        fields[1] = account;
+        fields[2] = device;
+        // Keep the original wire format for previously issued credentials.
+        String identity = String.join(";", profile.minor() == null ? Arrays.copyOf(fields, 6) : fields);
+        String settings = Integer.valueOf(8).equals(profile.minor())
+            ? flag(passiveUnlock) + ";" + flag(passiveLock)
+            : "1;" + flag(passiveLock) + ";" + flag(passiveUnlock) + ";" + flag(profile.button());
+        String text = seconds + ";" + identity + ";" + profile.resolve(modernCar, zone).text() + ";" + settings + ";";
         byte[] body = text.getBytes(StandardCharsets.UTF_8);
         byte[] proof = Base64.decode(signature, Base64.DEFAULT);
         if (proof.length == 0) throw new GeneralSecurityException("Missing certificate proof");
@@ -181,6 +191,48 @@ final class VehicleKeyProtocol implements AutoCloseable {
         return businessFrame(body);
     }
 
+    record Profile(Integer minor, String calibration, boolean legacy) {
+        static final Profile DEFAULT = new Profile(null, null);
+
+        Profile(Integer minor, String calibration) { this(minor, calibration, false); }
+        Profile {
+            if (minor != null && minor != 8 && minor != 9) minor = null;
+            if (Calibration.parse(calibration) == null) calibration = null;
+        }
+        Profile preservingFormat() { return minor == null ? new Profile(null, calibration, true) : this; }
+        boolean button() { return Integer.valueOf(9).equals(minor); }
+
+        Calibration resolve(boolean modern, Zone zone) {
+            Calibration source = Calibration.parse(calibration);
+            int distance = zone.distance(modern);
+            if (source != null) {
+                if (zone == Zone.DEFAULT) return source;
+                if (source.lock() - distance >= 4) return new Calibration(source.power(), source.scale(), distance, source.lock());
+            }
+            return modern ? new Calibration(69, 100, distance, 21) : new Calibration(56, 200, distance, 16);
+        }
+    }
+
+    record Calibration(int power, int scale, int distance, int lock) {
+        static Calibration parse(String value) {
+            if (value == null || !value.matches("[0-9]{1,3};[0-9]{1,3}\\.[0-9]{2};[0-9]{1,3};[0-9]{1,3}")) return null;
+            String[] fields = value.split(";");
+            int power = Integer.parseInt(fields[0]), scale = Integer.parseInt(fields[1].replace(".", ""));
+            int distance = Integer.parseInt(fields[2]), lock = Integer.parseInt(fields[3]);
+            if (power < 1 || power > 255 || scale < 1 || scale > 65535 || distance < 1 ||
+                    distance > 255 || lock > 255 || lock - distance < 4) return null;
+            return new Calibration(power, scale, distance, lock);
+        }
+
+        String text() {
+            return String.format(Locale.ROOT, "%d;%d.%02d;%02d;%d", power, scale / 100, scale % 100, distance, lock);
+        }
+
+        void put(ByteBuffer target) {
+            target.put((byte) power).putShort((short) scale).put((byte) distance).put((byte) lock);
+        }
+    }
+
     byte[] configuration(boolean unlock, boolean lock, boolean modernCar, int minor, long seconds)
             throws GeneralSecurityException {
         return configuration(unlock, lock, modernCar, minor, Zone.DEFAULT, seconds);
@@ -188,7 +240,12 @@ final class VehicleKeyProtocol implements AutoCloseable {
 
     byte[] configuration(boolean unlock, boolean lock, boolean modernCar, int minor, Zone zone, long seconds)
             throws GeneralSecurityException {
-        return businessFrame(configurationBody(unlock, lock, modernCar, minor, zone, seconds));
+        return configuration(unlock, lock, modernCar, minor, zone, seconds, Profile.DEFAULT);
+    }
+
+    byte[] configuration(boolean unlock, boolean lock, boolean modernCar, int minor, Zone zone, long seconds, Profile profile)
+            throws GeneralSecurityException {
+        return businessFrame(configurationBody(unlock, lock, modernCar, minor, zone, seconds, profile));
     }
 
     static byte[] configurationBody(boolean unlock, boolean lock, boolean modernCar, int minor, long seconds) {
@@ -196,18 +253,96 @@ final class VehicleKeyProtocol implements AutoCloseable {
     }
 
     static byte[] configurationBody(boolean unlock, boolean lock, boolean modernCar, int minor, Zone zone, long seconds) {
+        return configurationBody(unlock, lock, modernCar, minor, zone, seconds, Profile.DEFAULT);
+    }
+
+    static byte[] configurationBody(boolean unlock, boolean lock, boolean modernCar, int minor, Zone zone, long seconds, Profile profile) {
         ByteBuffer body = buffer(minor < 9 ? 16 : 18).putLong(seconds).put((byte) 3);
-        body.put((byte) (modernCar ? 69 : 56)).putShort((short) (modernCar ? 100 : 200))
-            .put((byte) zone.distance(modernCar)).put((byte) (modernCar ? 21 : 16));
+        profile.resolve(modernCar, zone).put(body);
         if (minor < 9) body.put(flag(unlock)).put(flag(lock));
-        else body.put(flag(unlock || lock)).put(flag(lock)).put(flag(unlock)).put((byte) 0);
+        else body.put(flag(profile.button() || unlock || lock)).put(flag(lock)).put(flag(unlock)).put(flag(profile.button()));
         return body.array();
     }
 
     private static byte flag(boolean value) { return (byte) (value ? 1 : 0); }
 
+    static boolean acceptsAuthentication(String response) {
+        // Pre-version replies had an opaque nonempty lock status. A third field
+        // is accepted only for a known status followed by a numeric version.
+        return response.getBytes(StandardCharsets.UTF_8).length <= 1027 &&
+            (response.matches("0;[^;\\x00-\\x1f\\x7f]+;?") ||
+                response.matches("0;[012];[0-9]{1,3}(?:\\.[0-9]{1,3}){2};?"));
+    }
+
+    static Boolean lockState(String response) {
+        if (response.startsWith("0;1;") || response.equals("0;1")) return false;
+        if (response.startsWith("0;2;") || response.equals("0;2")) return true;
+        return null;
+    }
+
     static boolean acceptsConfiguration(String response) {
-        return "2;3;0".equals(response) || "2;3;00".equals(response);
+        return response.matches("2;(?:3;00?|00?;3);?");
+    }
+
+    static boolean isConfigurationReply(String response) {
+        return response.matches("2;(?:3;[0-9]{1,3}|[0-9]{1,3};3);?");
+    }
+
+    static String reconnectToken(String value) {
+        return value != null && value.length() <= 1024 && (value.length() & 1) == 0 &&
+            value.matches("[a-fA-F0-9]+") ? value : null;
+    }
+
+    static String receivedToken(String response) {
+        if (!response.startsWith("1;") || response.length() < 4) return null;
+        return reconnectToken(response.substring(2, response.endsWith(";") ? response.length() - 1 : response.length()));
+    }
+
+    // A reconnect credential is only a shorter, vehicle-issued proof. Every
+    // connection still negotiates a fresh session and requires the normal ACK.
+    byte[] reconnect(String token, String account, boolean modern, boolean unlock, boolean lock,
+                     Zone zone, long seconds, Profile profile) throws GeneralSecurityException {
+        if (reconnectToken(token) == null || account.isEmpty() || account.contains(";") || account.length() > 4096)
+            throw new GeneralSecurityException("Invalid reconnect material");
+        byte[] identity = account.getBytes(StandardCharsets.UTF_8);
+        ByteBuffer body = buffer(8 + token.length() / 2 + 9 + 2 + identity.length);
+        try {
+            body.putLong(seconds);
+            for (int i = 0; i < token.length(); i += 2) {
+                body.put((byte) ((Character.digit(token.charAt(i), 16) << 4) | Character.digit(token.charAt(i + 1), 16)));
+            }
+            profile.resolve(modern, zone).put(body);
+            body.put((byte) 1).put(flag(lock)).put(flag(unlock)).put(flag(profile.button()));
+            body.putShort((short) identity.length).put(identity);
+            byte[] encrypted = encrypt(body.array());
+            int size = 4 + publicKey.length + encrypted.length + 2 + 16;
+            byte[] header = buffer(4 + size - 16).put(START).put((byte) 0xee).putShort((short) size)
+                .putInt(identifier).put(publicKey).put(encrypted).put((byte) 1).put((byte) 9).array();
+            byte[] checksum = digest(header);
+            try { return buffer(4 + size).put(header).put(checksum, 0, 16).array(); }
+            finally { Arrays.fill(checksum, (byte) 0); }
+        } finally {
+            Arrays.fill(identity, (byte) 0);
+            Arrays.fill(body.array(), (byte) 0);
+        }
+    }
+
+    enum Recovery { NONE, FULL, RETRY }
+
+    /** Only authentication is retryable. No command, configuration or user action is reissued. */
+    static final class RecoveryPolicy {
+        private boolean fallbackUsed, retryUsed;
+        Recovery rejected(boolean reconnect, int code) {
+            if (reconnect && !fallbackUsed && (code == 3 || code == 4 || code == 7)) {
+                fallbackUsed = true;
+                return Recovery.FULL;
+            }
+            if (code == 17 && !retryUsed) {
+                retryUsed = true;
+                return Recovery.RETRY;
+            }
+            return Recovery.NONE;
+        }
     }
 
     private byte[] businessFrame(byte[] body) throws GeneralSecurityException {
@@ -255,9 +390,12 @@ final class VehicleKeyProtocol implements AutoCloseable {
         return (byte) result;
     }
 
-    record Frame(int event, byte[] payload) {
+    record Frame(int event, byte[] payload, boolean startedBeforeRequest) {
+        int rejectionCode() {
+            return !startedBeforeRequest && event == 1 && payload.length > 0 ? payload[payload.length - 1] & 255 : -1;
+        }
         boolean confirms(boolean lock) {
-            return event == 2 && payload.length >= 3 && payload[1] == 1 && payload[2] == (lock ? 2 : 1);
+            return !startedBeforeRequest && event == 2 && payload.length >= 3 && payload[1] == 1 && payload[2] == (lock ? 2 : 1);
         }
     }
 
@@ -265,6 +403,12 @@ final class VehicleKeyProtocol implements AutoCloseable {
 
     static final class Decoder {
         private final ByteBuffer pending = buffer(MAX_FRAME + 512);
+        private int preexisting;
+
+        // A reply may span multiple notifications. Preserve the partial frame
+        // but do not let its tail acknowledge a later request.
+        void beginRequest() { preexisting = pending.position(); }
+
         void append(byte[] bytes, Receiver receiver) throws GeneralSecurityException {
             if (bytes.length > 512 || bytes.length > pending.remaining()) throw new GeneralSecurityException("Invalid frame length");
             pending.put(bytes).flip();
@@ -287,8 +431,9 @@ final class VehicleKeyProtocol implements AutoCloseable {
                 byte[] payload = new byte[size];
                 pending.position(start + header);
                 pending.get(payload);
-                receiver.receive(new Frame(event, payload));
+                receiver.receive(new Frame(event, payload, start < preexisting));
             }
+            preexisting = Math.max(0, preexisting - pending.position());
             pending.compact();
         }
     }

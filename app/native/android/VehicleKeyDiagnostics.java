@@ -11,7 +11,8 @@ final class VehicleKeyDiagnostics {
     enum Step {
         BEGIN, SCAN, FOUND, CONNECT, CONNECTED, SERVICES, SUBSCRIBE, AUTH, AUTHENTICATED,
         CONFIG, CONFIGURED, READY, SCAN_FAILED, LINK_LOST, SERVICE_FAILED, SUBSCRIBE_FAILED,
-        WRITE_FAILED, EXPIRED, REJECTED, RADIO_OFF, CLOSED, INVALID_RESPONSE, SAVE_FAILED, STOPPED
+        WRITE_FAILED, EXPIRED, REJECTED, RADIO_OFF, CLOSED, INVALID_RESPONSE, SAVE_FAILED, STOPPED,
+        AUTH_RETRY, RECONNECT_AUTH, RECONNECT_FALLBACK, CONFIG_PENDING, AREA_EVENT
     }
     private static final String STORE = "leapmore.ble.trace.v1";
     private final Context context;
@@ -95,7 +96,7 @@ final class VehicleKeyDiagnostics {
         // Preserve a precise GATT failure as the final event.
         JSONObject last = events.optJSONObject(events.length() - 1);
         String previous = last == null ? "" : last.optString("step");
-        if (!previous.endsWith("_FAILED") && !previous.equals("LINK_LOST")) note(step);
+        if (!previous.endsWith("_FAILED") && !previous.equals("LINK_LOST") && !previous.equals(step.name())) note(step);
         save();
     }
 }

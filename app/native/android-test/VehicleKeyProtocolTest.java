@@ -145,6 +145,25 @@ public class VehicleKeyProtocolTest {
             byte[] text = "77;a;owner;phone;b;c;d;69;1.00;04;21;1;0;0;0;".getBytes(StandardCharsets.UTF_8);
             assertArrayEquals(ByteBuffer.allocate(4 + text.length + 3).order(ByteOrder.LITTLE_ENDIAN)
                 .putInt(text.length).put(text).put(new byte[]{1, 2, 3}).array(), plain);
+            for (int minor : new int[]{8, 9}) {
+                var profile = new VehicleKeyProtocol.Profile(minor, "68;1.23;06;18");
+                byte[] packet = protocol.authenticate("a;old;old;b;c;d;extra", "AQID", "owner", "phone", true,
+                    false, false, Zone.DEFAULT, 78, profile);
+                byte[] opened = cipher.doFinal(Base64.decode(Arrays.copyOfRange(packet, 73, packet.length - 2), Base64.DEFAULT));
+                String expected = "78;a;owner;phone;b;c;d;extra;68;1.23;06;18;" + (minor == 9 ? "1;0;0;1;" : "0;0;");
+                assertEquals(expected, new String(opened, 4, opened.length - 7, StandardCharsets.UTF_8));
+                assertArrayEquals(new byte[]{1,2,3}, Arrays.copyOfRange(opened, opened.length - 3, opened.length));
+            }
+            var profile = new VehicleKeyProtocol.Profile(9, "68;1.23;06;18");
+            byte[] reconnect = protocol.reconnect("abcd", "owner", true, false, false, Zone.DEFAULT, 79, profile);
+            assertEquals((byte) 0xee, reconnect[1]);
+            assertEquals(reconnect.length - 4, ByteBuffer.wrap(reconnect, 2, 2).order(ByteOrder.LITTLE_ENDIAN).getShort());
+            byte[] digest = sha.digest(Arrays.copyOf(reconnect, reconnect.length - 16));
+            assertArrayEquals(Arrays.copyOf(digest, 16), Arrays.copyOfRange(reconnect, reconnect.length - 16, reconnect.length));
+            byte[] reconnectBody = cipher.doFinal(Base64.decode(Arrays.copyOfRange(reconnect, 73, reconnect.length - 18), Base64.DEFAULT));
+            assertArrayEquals(ByteBuffer.allocate(26).order(ByteOrder.LITTLE_ENDIAN).putLong(79)
+                .put(new byte[]{(byte) 0xab, (byte) 0xcd, 68,123,0,6,18,1,0,0,1})
+                .putShort((short) 5).put("owner".getBytes(StandardCharsets.UTF_8)).array(), reconnectBody);
             for (boolean lock : new boolean[]{false, true}) {
                 byte[] command = protocol.command(lock, 0);
                 assertEquals(command.length - 6, ByteBuffer.wrap(command, 2, 4).order(ByteOrder.LITTLE_ENDIAN).getInt());

@@ -30,6 +30,7 @@ import com.getcapacitor.JSObject;
 import com.getcapacitor.JSArray;
 import com.getcapacitor.PluginCall;
 import com.leapmore.app.VehicleKeyProtocol.Zone;
+import com.leapmore.app.VehicleKeyProtocol.Profile;
 import java.lang.ref.WeakReference;
 import java.security.GeneralSecurityException;
 import java.util.Arrays;
@@ -419,17 +420,19 @@ final class VehicleKeyConnection {
                             // login-device identity and material from the original local record.
                             approved = new Credential(old.vin(),old.account(),old.device(),old.address(),old.publicKey(),
                                 old.card(),old.template(),old.proof(),old.modernCar(),old.minor(),unlock,lock,old.sharedUntil(),
-                                true,old.keyType(),zone,old.appliedZone(),false,lease);
+                                true,old.keyType(),zone,old.appliedZone(),false,lease,
+                                old.pending() ? old.profile() : old.profile().preservingFormat(),false,null);
                         } else {
                             String address = issued.getString("address");
                             int type = issued.getInt("keyType");
                             PairedKeyGrant.check(installation.equals(issued.opt("installation"))
                                 && BluetoothAdapter.checkBluetoothAddress(address) && VehicleKeyProtocol.supports(type));
+                            Profile profile = Credential.profile(issued);
                             approved = new Credential(pair.vin(),account,installation,address,issued.getString("ecdhPublicKey"),
                                 issued.getString("passwordCard"),issued.getString("plainText"),issued.getString("signResult"),
-                                pair.modernCar(),pair.modernCar() ? 9 : 8,unlock,lock,
+                                pair.modernCar(),profile.minor() != null ? profile.minor() : pair.modernCar() ? 9 : 8,unlock,lock,
                                 pair.shared() ? Long.valueOf(pair.shareUntil()) : null,true,type,
-                                zone,Zone.DEFAULT,false,lease);
+                                zone,Zone.DEFAULT,false,lease,profile,false,null);
                         }
                         approved.validate();
                         main.post(() -> saveApproval(request,old,approved,reply.optLong("expires_at"),call));
@@ -544,7 +547,7 @@ final class VehicleKeyConnection {
                 return;
             }
             call.resolve(key != null && key.matches(call) && (!key.paused() || accessUntil(key) >= 0)
-                ? key.status().put("running", !key.paused() && serviceRunning).put("connectionIssue", connectionIssue)
+                ? key.status().put("running", key.waitForVehicle() && serviceRunning).put("connectionIssue", connectionIssue)
                 : new JSObject().put("enabled", false));
         });
     }
@@ -567,7 +570,7 @@ final class VehicleKeyConnection {
                 catch (Exception e) { call.reject("无法保存感应区设置。"); return; }
                 configured = updated;
             }
-            call.resolve(configured.status().put("running", serviceRunning));
+            call.resolve(configured.status().put("running", configured.waitForVehicle() && serviceRunning));
         });
     }
 
@@ -755,6 +758,13 @@ final class VehicleKeyConnection {
         private final boolean restoring;
         private final VehicleKeyDiagnostics trace;
         private boolean configurationSent, configurationConfirmed;
+        private String configurationIssue;
+        private long configurationDeadline, authenticationDeadline;
+        private final VehicleKeyProtocol.RecoveryPolicy recovery = new VehicleKeyProtocol.RecoveryPolicy();
+        private boolean reconnectAuth, retryPending, stopRetry;
+        private long authRetryDelay;
+        private String issuedToken;
+        private Runnable retryAuth;
         private final VehicleKeyProtocol protocol;
         private final VehicleKeyProtocol.Decoder decoder = new VehicleKeyProtocol.Decoder();
         private PluginCall connecting;
@@ -792,7 +802,7 @@ final class VehicleKeyConnection {
             trace = new VehicleKeyDiagnostics(context, key.visibleAccount(), vin, restoring);
         }
 
-        boolean background() { return restoring || ready; }
+        boolean background() { return configurationIssue == null && (restoring || ready); }
 
         void scan() {
             trace.note(Step.SCAN);
@@ -809,11 +819,11 @@ final class VehicleKeyConnection {
             checkAuthorization();
             if (active != this) return;
             var record = result.getScanRecord();
-            if (record != null && record.getServiceUuids() != null) {
+            if (key.profile().minor() == null && record != null && record.getServiceUuids() != null) {
                 for (ParcelUuid uuid : record.getServiceUuids()) {
                     String value = uuid.toString();
                     if (value.matches("000001[0-9a-f]{2}-0000-1000-8000-00805f9b34fb")) {
-                        key = key.withMinor(Integer.parseInt(value.substring(6, 8), 16));
+                        key = key.advertised(Integer.parseInt(value.substring(6, 8), 16));
                         break;
                     }
                 }
@@ -900,15 +910,87 @@ final class VehicleKeyConnection {
                 }
                 checkAuthorization();
                 if (active != this) return;
-                try {
-                    trace.note(Step.AUTH);
-                    byte[] packet = protocol.authenticate(key.template(), key.proof(), account, device, key.modernCar(),
-                        restoring && key.autoUnlock(), restoring && key.autoLock(), configured.zone(), System.currentTimeMillis() / 1000);
-                    authStarted = true;
-                    after(12_000, () -> close("车端未确认蓝牙钥匙认证。"));
-                    write(packet);
-                } catch (GeneralSecurityException | IllegalArgumentException e) { close("蓝牙钥匙证书无效。"); }
+                authStarted = true;
+                authenticationDeadline = SystemClock.elapsedRealtime() + 12_000;
+                after(12_000, () -> close("车端未确认蓝牙钥匙认证。"));
+                reconnectAuth = key.reconnectToken() != null;
+                sendAuthentication();
             });
+        }
+
+        private boolean currentBinding() {
+            return active == this && configured != null && !configured.paused() && configured.lease() == key.lease()
+                && configured.vin().equals(vin) && configured.account().equals(account) && configured.device().equals(device)
+                && configured.address().equals(key.address()) && configured.proof().equals(key.proof());
+        }
+
+        private void sendAuthentication() {
+            if (active != this || authenticated || outgoing != null) return;
+            checkAuthorization();
+            if (!currentBinding()) { close("蓝牙钥匙授权已失效。"); return; }
+            if (SystemClock.elapsedRealtime() >= authenticationDeadline) { close("车端未确认蓝牙钥匙认证。"); return; }
+            key = key.forAuthentication();
+            boolean unlock = restoring && key.autoUnlock(), lock = restoring && key.autoLock();
+            long seconds = System.currentTimeMillis() / 1000;
+            try {
+                if (reconnectAuth) {
+                    trace.note(Step.RECONNECT_AUTH);
+                    write(protocol.reconnect(key.reconnectToken(), account, key.modernCar(), unlock, lock,
+                        configured.zone(), seconds, key.profile()));
+                } else {
+                    trace.note(Step.AUTH);
+                    write(protocol.authenticate(key.template(), key.proof(), account, device, key.modernCar(),
+                        unlock, lock, configured.zone(), seconds, key.profile()));
+                }
+            } catch (GeneralSecurityException | IllegalArgumentException e) { close("蓝牙钥匙证书无效。"); }
+        }
+
+        private void handleRejection(int code) {
+            trace.note(Step.REJECTED, code);
+            if (authenticated || retryPending) { authenticationFailed(code); return; }
+            var next = recovery.rejected(reconnectAuth, code);
+            if (next == VehicleKeyProtocol.Recovery.NONE) { authenticationFailed(code); return; }
+            issuedToken = null;
+            if (next == VehicleKeyProtocol.Recovery.FULL) {
+                trace.note(Step.RECONNECT_FALLBACK, code);
+                reconnectAuth = false;
+                if (!currentBinding()) { close("蓝牙钥匙授权已失效。"); return; }
+                // Discard only this invalid short-lived proof, never the regular certificate.
+                try {
+                    Credential saved = configured.withoutReconnect();
+                    if (!configured.equals(Credential.read(context))) { close("本机钥匙记录已更新。"); return; }
+                    Credential.save(context, saved);
+                    configured = saved;
+                    key = key.withoutReconnect();
+                } catch (Exception e) { close("无法安全保存蓝牙钥匙。"); return; }
+            } else trace.note(Step.AUTH_RETRY, code);
+            retryPending = true;
+            authRetryDelay = next == VehicleKeyProtocol.Recovery.FULL ? 0 : 1200;
+            retryAuth = () -> {
+                if (active != this || !retryPending || authenticated) return;
+                retryPending = false;
+                retryAuth = null;
+                try { sendAuthentication(); }
+                catch (RuntimeException e) { close("蓝牙钥匙认证重试失败。"); }
+            };
+            if (outgoing == null) scheduleAuthentication();
+        }
+
+        private void scheduleAuthentication() {
+            // Never start a second frame before all GATT write callbacks of the first.
+            main.postDelayed(retryAuth, authRetryDelay);
+        }
+
+        private void authenticationFailed(int code) {
+            connectionIssue = stopRetry = true;
+            String hint = switch (code) {
+                case 3 -> "请核对钥匙授权";
+                case 4 -> "请核对手机系统时间";
+                case 8, 9 -> "请核对钥匙授权及协议版本";
+                case 17 -> "车辆未及时响应，请稍后重试";
+                default -> "请查看连接诊断";
+            };
+            close("车辆拒绝了蓝牙钥匙认证（" + code + "），" + hint + "。");
         }
 
         @Override public void onCharacteristicChanged(BluetoothGatt source, BluetoothGattCharacteristic value) {
@@ -921,7 +1003,14 @@ final class VehicleKeyConnection {
             byte[] snapshot = bytes.clone();
             onGatt(source, () -> {
                 if (!authStarted) return;
-                try { decoder.append(snapshot, this::receive); }
+                try {
+                    // A notification can carry several frames. Defer the transition
+                    // to configuration until all replies already in flight are
+                    // processed. None can acknowledge a command not yet written.
+                    boolean awaitingAuth = !authenticated;
+                    decoder.append(snapshot, this::receive);
+                    if (active == this && awaitingAuth && authenticated) finish();
+                }
                 catch (GeneralSecurityException | IllegalArgumentException e) { close("车端蓝牙回执无法验证。"); }
             });
         }
@@ -930,25 +1019,38 @@ final class VehicleKeyConnection {
             if (active != this) return;
             if (frame.event() == -1) {
                 String reply = protocol.response(frame.payload());
-                if (!authenticated && reply.matches("0;[^;\\r\\n]+;?")) {
+                if (frame.startedBeforeRequest() && !reply.startsWith("1;")) return;
+                if (!authenticated && !retryPending && VehicleKeyProtocol.acceptsAuthentication(reply)) {
+                    if (SystemClock.elapsedRealtime() >= authenticationDeadline) { close("车端未确认蓝牙钥匙认证。"); return; }
                     trace.note(Step.AUTHENTICATED);
+                    locked = VehicleKeyProtocol.lockState(reply);
                     authenticated = true;
-                    finish();
+                } else if (authenticated && !ready && configurationIssue == null && reply.startsWith("1;")) {
+                    String token = VehicleKeyProtocol.receivedToken(reply);
+                    if (token != null) issuedToken = token;
                 } else if (configurationSent && !ready && VehicleKeyProtocol.acceptsConfiguration(reply)) {
+                    if (configurationIssue != null || SystemClock.elapsedRealtime() >= configurationDeadline) return;
                     trace.note(Step.CONFIGURED);
                     configurationConfirmed = true;
                     finish();
-                } else if (configurationSent && !ready && reply.startsWith("2;3;")) {
-                    rejectKey();
+                } else if (configurationSent && !ready && VehicleKeyProtocol.isConfigurationReply(reply)) {
+                    configurationFailed("rejected");
                 }
-            } else if (frame.event() == 1 && frame.payload().length != 0 && (!ready || sending != null)) {
-                if (!ready) rejectKey();
+            } else if (frame.rejectionCode() >= 0 && (!ready || sending != null)) {
+                if (configurationSent && !ready) {
+                    trace.note(Step.REJECTED, frame.rejectionCode());
+                    configurationFailed("rejected");
+                } else if (!ready) handleRejection(frame.rejectionCode());
                 else {
+                    trace.note(Step.REJECTED, frame.rejectionCode());
                     PluginCall rejected = sending;
                     sending = null;
                     rejected.reject("车辆拒绝了蓝牙指令。");
                     close("车辆拒绝了蓝牙指令。");
                 }
+            } else if (frame.event() == 3 && frame.payload().length >= 2) {
+                // A proximity event is neither proof of authentication nor a lock/config acknowledgement.
+                trace.note(Step.AREA_EVENT);
             } else if (ready && frame.event() == 2 && frame.payload().length >= 3) {
                 int action = frame.payload()[2];
                 if (action != 1 && action != 2) return;
@@ -960,9 +1062,19 @@ final class VehicleKeyConnection {
             }
         }
 
-        private void rejectKey() {
-            close(configurationSent ? "车辆拒绝了自动解闭锁设置。" : "车辆拒绝了蓝牙钥匙认证。");
-            if (configured != null) clearPassive();
+        private void configurationFailed(String reason) {
+            if (active != this || ready || !configurationSent) return;
+            configurationConfirmed = false;
+            if (configurationIssue == null) {
+                configurationIssue = reason;
+                trace.note(Step.CONFIG_PENDING);
+            }
+            if (outgoing != null) {
+                if ("timeout".equals(reason)) close("车辆未确认自动解闭锁设置，请重新连接。");
+                return;
+            }
+            try { finish(); }
+            catch (GeneralSecurityException e) { close("无法确认自动解闭锁设置。"); }
         }
 
         void command(PluginCall call, boolean lock) {
@@ -986,6 +1098,7 @@ final class VehicleKeyConnection {
         }
 
         private void write(byte[] frame) {
+            decoder.beginRequest();
             outgoing = frame;
             written = 0;
             writeChunk();
@@ -1025,32 +1138,41 @@ final class VehicleKeyConnection {
 
         private void finish() throws GeneralSecurityException {
             if (outgoing != null) return;
+            if (retryPending) { scheduleAuthentication(); return; }
             if (!ready && authenticated) {
                 checkAuthorization();
-                if (active != this) return;
+                if (!currentBinding()) { close("蓝牙钥匙授权已失效。"); return; }
                 if (!configurationSent) {
                     trace.note(Step.CONFIG);
                     configurationSent = true;
                     key = key.withZone(configured.zone());
                     byte[] frame = protocol.configuration(key.autoUnlock(), key.autoLock(), key.modernCar(), key.minor(), key.zone(),
-                        System.currentTimeMillis() / 1000);
-                    after(8000, () -> close("车辆未确认自动解闭锁设置，请靠近车辆重试。"));
+                        System.currentTimeMillis() / 1000, key.profile());
+                    configurationDeadline = SystemClock.elapsedRealtime() + 8000;
+                    after(8000, () -> configurationFailed("timeout"));
                     write(frame);
                     return;
                 }
-                if (!configurationConfirmed) return;
+                if (configurationIssue == null && SystemClock.elapsedRealtime() >= configurationDeadline) {
+                    configurationFailed("timeout");
+                    return;
+                }
+                if (!configurationConfirmed && configurationIssue == null) return;
                 cancelTimeout();
-                if (!restoring || key.pending() || key.zone() != configured.appliedZone()) {
-                    try {
-                        key = key.confirmed(configured.zone());
-                        Credential.save(context, key);
-                        configured = key;
-                        ensureService();
-                    } catch (Exception e) { close("无法安全保存蓝牙钥匙。"); return; }
+                if (!saveBinding(configurationConfirmed)) {
+                    stopRetry = true;
+                    close("无法安全保存蓝牙钥匙。");
+                    return;
+                }
+                if (configurationConfirmed) {
+                    ensureService();
+                    trace.note(Step.READY);
+                } else {
+                    // Manual commands remain available only in the foreground.
+                    if (!foreground) { close("车辆未确认自动解闭锁设置，请在前台重试。"); return; }
                 }
                 ready = true;
                 connectionIssue = false;
-                trace.note(Step.READY);
                 trace.save();
                 reconnectDelay = 5_000;
                 if (connecting != null) {
@@ -1065,9 +1187,30 @@ final class VehicleKeyConnection {
             }
         }
 
+        private boolean saveBinding(boolean confirmed) {
+            if (!currentBinding() || accessUntil(key) < 0) return false;
+            String token = issuedToken == null ? key.reconnectToken() : issuedToken;
+            Credential updated = key.authenticated(configured.zone(), confirmed, token);
+            if (!updated.equals(configured)) {
+                if (!configured.equals(Credential.read(context))) return false;
+                try { Credential.save(context, updated); }
+                catch (Exception e) { return false; }
+                configured = updated;
+            }
+            key = updated;
+            issuedToken = null;
+            if (!confirmed && (serviceRunning || serviceRequested)) {
+                serviceRequested = false;
+                VehicleKeyService.stop(context);
+            }
+            return true;
+        }
+
         JSObject status() {
+            JSObject state = key.status();
+            if (configurationIssue != null) state.put("configurationIssue", configurationIssue);
             return readback().put("connected", true).put("authenticated", true)
-                .put("features", new JSArray(Collections.singletonList("key"))).put("passiveKey", key.status());
+                .put("features", new JSArray(Collections.singletonList("key"))).put("passiveKey", state);
         }
 
         JSObject readback() {
@@ -1101,10 +1244,21 @@ final class VehicleKeyConnection {
 
         void close(String detail) {
             if (active != this) return;
+            if (configurationSent && !ready && !stopRetry && currentBinding()) {
+                // A write failure cannot tell us which settings reached the vehicle.
+                // Keep the authorized key and require explicit resynchronization.
+                if (!saveBinding(false)) {
+                    stopRetry = true;
+                    connectionIssue = true;
+                }
+            }
             trace.end(detail);
             active = null;
             if (configured == null) watchExpiry(0);
             cancelTimeout();
+            if (retryAuth != null) main.removeCallbacks(retryAuth);
+            retryAuth = null;
+            issuedToken = null;
             stopScan();
             if (gatt != null) try { gatt.close(); } catch (RuntimeException ignored) {}
             protocol.close();
@@ -1113,11 +1267,7 @@ final class VehicleKeyConnection {
             if (sending != null) sending.reject("蓝牙指令结果未确认，请先核对车辆锁状态。");
             connecting = null;
             sending = null;
-            if (!restoring && configurationSent && !ready && configured != null && !configured.paused() && !configured.pending()) {
-                if (configured.lease() != null) suspendPaired();
-                else clearPassive();
-            }
-            else retry();
+            if (!stopRetry) retry();
             publish("sessionChanged", new JSObject());
         }
     }
@@ -1125,7 +1275,28 @@ final class VehicleKeyConnection {
     record Credential(String vin, String account, String device, String address, String publicKey,
                               String card, String template, String proof, boolean modernCar, int minor,
                               boolean autoUnlock, boolean autoLock, Long sharedUntil, boolean pending, int keyType,
-                              Zone zone, Zone appliedZone, boolean paused, PairedKeyGrant.Lease lease) {
+                              Zone zone, Zone appliedZone, boolean paused, PairedKeyGrant.Lease lease,
+                              Profile profile, boolean configurationPending, String reconnectToken) {
+        Credential(String vin, String account, String device, String address, String publicKey, String card,
+                   String template, String proof, boolean modernCar, int minor, boolean autoUnlock, boolean autoLock,
+                   Long sharedUntil, boolean pending, int keyType, Zone zone, Zone appliedZone, boolean paused, PairedKeyGrant.Lease lease) {
+            this(vin, account, device, address, publicKey, card, template, proof, modernCar, minor, autoUnlock,
+                autoLock, sharedUntil, pending, keyType, zone, appliedZone, paused, lease, Profile.DEFAULT, false, null);
+        }
+
+        Credential {
+            if (profile.minor() != null) minor = profile.minor();
+            reconnectToken = pending || configurationPending || paused || !profile.button()
+                ? null : VehicleKeyProtocol.reconnectToken(reconnectToken);
+        }
+
+        @Override public String toString() { return "Credential(redacted)"; }
+
+        static Profile profile(JSONObject issued) {
+            Object minor = issued.opt("protocolMinor");
+            Integer value = minor instanceof Number n && n.doubleValue() == n.intValue() ? n.intValue() : null;
+            return new Profile(value, issued.optString("calibration", null), Boolean.TRUE.equals(issued.opt("legacyBleFormat")));
+        }
         Credential(String vin, String account, String device, String address, String publicKey, String card,
                    String template, String proof, boolean modernCar, int minor, boolean autoUnlock, boolean autoLock,
                    Long sharedUntil, boolean pending, int keyType, Zone zone, Zone appliedZone, boolean paused) {
@@ -1148,10 +1319,12 @@ final class VehicleKeyConnection {
             Long sharedUntil = Boolean.TRUE.equals(call.getBoolean("sharedKey", false))
                 ? currentGrant(context, account, device, vin, true) : null;
             if (sharedUntil != null && sharedUntil < 0) return null;
+            Profile profile = profile(call.getData());
             return new Credential(vin, account, device, address, call.getString("ecdhPublicKey", ""),
                 call.getString("passwordCard", ""), call.getString("plainText", ""), call.getString("signResult", ""),
                 modern, modern ? 9 : 8, Boolean.TRUE.equals(call.getBoolean("autoUnlock", false)),
-                Boolean.TRUE.equals(call.getBoolean("autoLock", false)), sharedUntil, true, type, zone, Zone.DEFAULT, false);
+                Boolean.TRUE.equals(call.getBoolean("autoLock", false)), sharedUntil, true, type, zone, Zone.DEFAULT, false,
+                null, profile, false, null);
         }
 
         void validate() throws GeneralSecurityException {
@@ -1171,35 +1344,63 @@ final class VehicleKeyConnection {
             return matches(call) && (lease == null || lease.grantId().equals(call.getString("grantId")));
         }
         // Connection lifetime is independent of the vehicle's automatic lock settings.
-        boolean waitForVehicle() { return !paused; }
+        boolean waitForVehicle() { return !paused && !configurationPending; }
         Credential pause() {
             return new Credential(vin, account, device, address, publicKey, card, template, proof, modernCar, minor,
-                autoUnlock, autoLock, sharedUntil, pending, keyType, zone, appliedZone, true, lease);
+                autoUnlock, autoLock, sharedUntil, pending, keyType, zone, appliedZone, true, lease, profile, configurationPending, null);
         }
         Credential withLease(PairedKeyGrant.Lease renewed) {
             return new Credential(vin, account, device, address, publicKey, card, template, proof, modernCar, minor,
-                autoUnlock, autoLock, sharedUntil, pending, keyType, zone, appliedZone, paused, renewed);
+                autoUnlock, autoLock, sharedUntil, pending, keyType, zone, appliedZone, paused, renewed, profile, configurationPending,
+                lease != null && renewed != null && lease.grantId().equals(renewed.grantId())
+                    && lease.scope().equals(renewed.scope()) && lease.ref().equals(renewed.ref())
+                    && lease.binding().equals(renewed.binding()) && lease.installation().equals(renewed.installation())
+                    ? reconnectToken : null);
         }
         Credential withMode(PluginCall call) {
             return new Credential(vin, account, device, address, publicKey, card, template, proof, modernCar, minor,
                 Boolean.TRUE.equals(call.getBoolean("autoUnlock", false)), Boolean.TRUE.equals(call.getBoolean("autoLock", false)),
-                sharedUntil, pending, keyType, zone, appliedZone, paused, lease);
+                sharedUntil, pending, keyType, zone, appliedZone, paused, lease, profile, configurationPending, reconnectToken);
         }
         Credential withMinor(int value) {
             return new Credential(vin, account, device, address, publicKey, card, template, proof, modernCar,
-                value, autoUnlock, autoLock, sharedUntil, pending, keyType, zone, appliedZone, paused, lease);
+                value, autoUnlock, autoLock, sharedUntil, pending, keyType, zone, appliedZone, paused, lease,
+                profile, configurationPending, value == minor ? reconnectToken : null);
+        }
+        Credential advertised(int value) {
+            // Never reinterpret a working legacy binding on a later scan. The
+            // only negotiated formats for new keys are the supported 1.8/1.9.
+            if (profile.minor() != null || profile.legacy() || !pending || (value != 8 && value != 9)) return this;
+            return new Credential(vin, account, device, address, publicKey, card, template, proof, modernCar,
+                value, autoUnlock, autoLock, sharedUntil, pending, keyType, zone, appliedZone, paused, lease,
+                new Profile(value, profile.calibration()), configurationPending, null);
+        }
+        Credential forAuthentication() {
+            // Only a new key without a known cloud or advertised version needs a model fallback.
+            return advertised(modernCar ? 9 : 8);
         }
         Credential withZone(Zone value) {
             return new Credential(vin, account, device, address, publicKey, card, template, proof, modernCar,
-                minor, autoUnlock, autoLock, sharedUntil, pending, keyType, value, appliedZone, paused, lease);
+                minor, autoUnlock, autoLock, sharedUntil, pending, keyType, value, appliedZone, paused, lease,
+                profile, configurationPending, reconnectToken);
         }
         Credential confirmed(Zone desiredZone) {
+            return authenticated(desiredZone, true, reconnectToken);
+        }
+        Credential withoutReconnect() {
             return new Credential(vin, account, device, address, publicKey, card, template, proof, modernCar,
-                minor, autoUnlock, autoLock, sharedUntil, false, keyType, desiredZone, zone, paused, lease);
+                minor, autoUnlock, autoLock, sharedUntil, pending, keyType, zone, appliedZone, paused, lease,
+                profile, configurationPending, null);
+        }
+        Credential authenticated(Zone desiredZone, boolean confirmed, String token) {
+            return new Credential(vin, account, device, address, publicKey, card, template, proof, modernCar,
+                minor, autoUnlock, autoLock, sharedUntil, false, keyType, desiredZone, confirmed ? zone : appliedZone,
+                paused, lease, profile, !confirmed, token);
         }
         JSObject status() {
             var result = new JSObject().put("vin", vin).put("accountId", visibleAccount()).put("enabled", !paused).put("paused", paused)
                 .put("pending", !paused && pending)
+                .put("configurationPending", !paused && configurationPending)
                 .put("autoUnlock", autoUnlock).put("autoLock", autoLock)
                 .put("zone", zone.value).put("zonePending", !paused && zone != appliedZone);
             if (lease != null && !paused) result.put("grantId",lease.grantId()).put("validUntil",lease.validUntil());
@@ -1218,6 +1419,8 @@ final class VehicleKeyConnection {
             Zone applied = Zone.parse(json.optString("appliedZone", "default"));
             if (zone == null || applied == null) throw new org.json.JSONException("Unsupported sensing zone");
             if (json.has("paused") && !(json.opt("paused") instanceof Boolean)) throw new org.json.JSONException("Invalid paused state");
+            if (json.has("configurationPending") && !(json.opt("configurationPending") instanceof Boolean))
+                throw new org.json.JSONException("Invalid configuration state");
             PairedKeyGrant.Lease lease = null;
             if (json.has("approval")) {
                 try { lease = PairedKeyGrant.Lease.decode(json.getJSONObject("approval")); }
@@ -1227,7 +1430,8 @@ final class VehicleKeyConnection {
                 json.getString("address"), json.getString("publicKey"), json.getString("card"), json.getString("template"),
                 json.getString("proof"), json.getBoolean("modernCar"), json.getInt("minor"), json.getBoolean("autoUnlock"),
                 json.getBoolean("autoLock"), json.has("sharedUntil") ? json.getLong("sharedUntil") : null,
-                json.optBoolean("pending", false), type, zone, applied, json.optBoolean("paused", false), lease);
+                json.optBoolean("pending", false), type, zone, applied, json.optBoolean("paused", false), lease, profile(json),
+                json.optBoolean("configurationPending", false), json.optString("reconnectToken", null));
         }
         JSONObject encode() throws org.json.JSONException {
             return new JSONObject().put("vin", vin).put("account", account).put("device", device)
@@ -1235,6 +1439,9 @@ final class VehicleKeyConnection {
                 .put("proof", proof).put("modernCar", modernCar).put("minor", minor).put("pending", pending).put("keyType", keyType)
                 .put("autoUnlock", autoUnlock).put("autoLock", autoLock).put("sharedUntil", sharedUntil)
                 .put("zone", zone.value).put("appliedZone", appliedZone.value).put("paused", paused)
+                .put("configurationPending", configurationPending).put("reconnectToken", reconnectToken)
+                .put("protocolMinor", profile.minor()).put("calibration", profile.calibration())
+                .put("legacyBleFormat", profile.legacy() ? Boolean.TRUE : null)
                 .put("approval", lease == null ? null : lease.encode());
         }
         static void save(Context context, Credential key) throws Exception {
