@@ -253,8 +253,8 @@ html[data-theme=dark] .home-map-link::after { background: linear-gradient(#26333
   border-radius: 16px; padding: 0 6px; border: 0; font: inherit; cursor: pointer;
 }
 .home-entries .entry-title { font-size: 16px; font-weight: 600; letter-spacing: -.22px; }
-/* Keep the water level proportional within the lower third of the home tile. */
-.home-entries .uc-pool { z-index: -1; top: 66%; opacity: .19; }
+/* The wave centre is measured from the bottom of the entire tile. */
+.home-entries .uc-pool { z-index: -1; inset: 0; opacity: .19; }
 .home-entries .uc-wave { top: -5px; height: 10px; }
 .home-entries .uc-wave-back { top: -7px; height: 12px; }
 .home-entries .uc-pool-body { top: 4px; }
