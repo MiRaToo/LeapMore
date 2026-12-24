@@ -5,6 +5,9 @@ const androidSteps = {
   BEGIN: '开始连接蓝牙钥匙', SCAN: '开始扫描', FOUND: '已发现匹配车辆', CONNECT: '已向系统发起蓝牙连接',
   CONNECTED: '系统已确认蓝牙连接', SERVICES: '开始发现钥匙服务', SUBSCRIBE: '已发现数据通道，订阅回执',
   AUTH: '已订阅回执，准备认证', AUTHENTICATED: '已验证车辆认证回执', CONFIG: '准备发送配置',
+  AUTH_RETRY: '车端暂未响应，准备重试认证', RECONNECT_AUTH: '使用已绑定设备快速重连',
+  RECONNECT_FALLBACK: '快速重连不可用，改用完整认证', CONFIG_PENDING: '钥匙已认证，自动解闭锁设置待确认',
+  AREA_EVENT: '收到车辆区域事件',
   CONFIGURED: '车辆已确认解闭锁配置', READY: '蓝牙钥匙已就绪', SCAN_FAILED: '扫描失败',
   LINK_LOST: '蓝牙连接中断', SERVICE_FAILED: '未发现可用的钥匙服务', SUBSCRIBE_FAILED: '订阅车辆回执失败',
   WRITE_FAILED: '蓝牙写入失败', EXPIRED: '等待超时', REJECTED: '车辆拒绝', RADIO_OFF: '手机蓝牙已关闭',
@@ -13,6 +16,8 @@ const androidSteps = {
 // The iOS bridge stores StaticString labels. Reject any text outside its vocabulary
 // even if older persisted preferences contain unexpected data.
 const iosSteps = new Set([
+  '车端拒绝码', '车端暂未响应，准备重试认证', '车辆拒绝了认证参数，请核对车辆协议版本。', '车端安全模块未响应，请稍后重试。',
+  '使用已绑定设备快速重连', '快速重连不可用，改用完整认证', '收到车辆区域事件',
   '尝试连接已记住的设备', '原设备未连接，重新扫描', '等待上次连接释放', '无法确认当前蓝牙钥匙状态。',
   '钥匙已认证，自动解闭锁设置待确认', '钥匙已认证，设置写入未完成，请重新连接。', '请在前台重新确认自动解闭锁设置。',
   '开始连接蓝牙钥匙', '请保持 App 在前台完成车端设置。', '本机蓝牙钥匙已暂停。',
@@ -52,8 +57,9 @@ export function nativeKeyRuns(input: unknown): KeyRun[] {
       const label = iosSteps.has(e.step) ? e.step : Object.prototype.hasOwnProperty.call(androidSteps, e.step)
         ? androidSteps[e.step as keyof typeof androidSteps] : undefined;
       if (!label) continue;
+      const source = ['REJECTED', 'AUTH_RETRY', 'RECONNECT_FALLBACK', '车端拒绝码'].includes(e.step) ? '车端' : '系统';
       events.push({ ms: e.ms, label: label + (number(e.value, 0, 4096) ? ' ' + e.value : '') +
-        (number(e.code, -65535, 65535) ? '（系统错误码 ' + e.code + '）' : '') });
+        (number(e.code, -65535, 65535) ? '（' + source + '错误码 ' + e.code + '）' : '') });
     }
     if (events.length) runs.push({ at: entry.at, source: entry.automatic ? '自动连接' : '手动连接', events });
   }

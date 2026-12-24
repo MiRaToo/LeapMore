@@ -184,7 +184,7 @@ function PhoneBluetoothCard({ bluetooth, scope, compact, offer, purpose, recheck
   const progressLabel = request?.wait ?? (needsAuthorization ? '正在同步钥匙…' : '正在等待车辆确认…');
   const firstDiscovery = pending && config?.firstDiscovery === true;
   const { candidates, stage } = bluetooth.pairing;
-  const needsSettings = ios && enabled && config?.configurationPending === true;
+  const needsSettings = enabled && config?.configurationPending === true;
   const retryConnection = enabled && !bluetooth.keySession && !needsSettings && config?.connectionIssue === true;
   const settings = config?.enabled || config?.paused
     ? { autoUnlock: config.autoUnlock === true, autoLock: config.autoLock === true, zone: config.zone ?? preference.settings.zone }

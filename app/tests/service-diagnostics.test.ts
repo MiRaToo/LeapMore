@@ -87,3 +87,12 @@ test('local App attempts are isolated by current account and vehicle with bounde
   assert.deepEqual(appKeyRuns('backend:test:' + secret, secret), []);
   assert.ok(!JSON.stringify(appKeyRuns('other', secret)).includes(secret));
 });
+
+test('Bluetooth recovery logs distinguish vehicle codes and discard arbitrary payloads', () => {
+  const events = ['AUTH_RETRY', 'RECONNECT_AUTH', 'RECONNECT_FALLBACK', 'CONFIG_PENDING', 'AREA_EVENT',
+    '车端拒绝码', '车端暂未响应，准备重试认证', '收到车辆区域事件', secret].map((step, ms) => ({ step, ms, code: 17, token: secret }));
+  const runs = nativeKeyRuns([{ at, automatic: false, events }]);
+  assert.equal(runs[0].events.length, 8);
+  assert.match(runs[0].events[0].label, /车端错误码 17/);
+  assert.ok(!JSON.stringify(runs).includes(secret));
+});

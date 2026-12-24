@@ -24,6 +24,7 @@ import { requestBinary, requestJson, vehicleServiceOrigin } from './liveHttp';
 import { canAdjustTemperature, chargePlanState, chargeRepeatDays, encodeRemote, encryptOperationPin, needsParkingSentry, OperationPinRejected, RemoteCommandError } from './remote';
 import type { ChargePlanPatch, RemoteCommand } from './remote';
 import { chargeControlId, chargeControlReady, permitsChargeControl } from './chargeControl';
+import { bluetoothProfile, type BluetoothProfile } from './bluetoothProfile';
 import { bluetoothKeyIssue, shareExpiry } from './bluetoothAccess';
 import { sentryAccessIssue } from './sentryControl';
 import { supportsWindowModes, windowCommandId } from './windowControl';
@@ -956,19 +957,82 @@ export class LiveVehicleClient implements VehicleClient {
     }
   }
 
-  private async bluetoothAddress(vehicle: Vehicle) {
+  private async bluetoothController(vehicle: Vehicle, platform: 'android' | 'ios') {
     const { vin } = vehicle;
     const metadata = await this.carGet('v3/api/vehicleinfo/commonConfig', { appVersion: APP_VERSION, osType: 'Android', vin },
       vin, false, 12000, vehicle.carType);
     const data = record(metadata.data);
-    if (data.vin != null && data.vin !== vin) throw new BluetoothAddressMismatch('蓝牙设备与当前车辆不匹配。');
-    const mac = record(record(data.config)['4']).mac;
+    const controller = record(record(data.config)['4']);
+    if ([metadata, data, controller].some(row => row.vin != null && row.vin !== vin)) {
+      throw new BluetoothAddressMismatch('蓝牙设备与当前车辆不匹配。');
+    }
+    const mac = controller.mac;
     if (typeof mac !== 'string' || !/^(?:[\da-f]{12}|(?:[\da-f]{2}:){5}[\da-f]{2})$/i.test(mac.trim())) {
+      if (platform === 'ios') return { address: undefined, controller };
       throw new RemoteCommandError('零跑云暂未提供本车的蓝牙地址。');
     }
     const address = mac.trim().replaceAll(':', '').toUpperCase();
     if (/^(?:0{12}|F{12})$/.test(address)) throw new RemoteCommandError('零跑云暂未提供本车的蓝牙地址。');
-    return address.match(/../g)!.join(':');
+    return { address: address.match(/../g)!.join(':'), controller };
+  }
+
+  // Reuse the assigned app center and the account form used for certificate sync.
+  private bluetoothNonce() {
+    return String(1_000_000 + crypto.getRandomValues(new Uint32Array(1))[0]! % 9_000_000);
+  }
+
+  private bluetoothForm(fields: Record<string, string>) {
+    const params = { ...fields, timespan: String(Date.now()), deviceID: this.deviceId,
+      nonce: this.bluetoothNonce() };
+    const signStr = md5(sortAndConcat({ ...params, token: this.account.token })).slice(8, 24);
+    const headers = { ...accountHeaders(this.deviceId), 'Content-Type': 'application/x-www-form-urlencoded',
+      'XFX-CDN-VRS': 'v4', 'XFX-CDN-CROSS-NODE': this.account.token };
+    return { form: { ...params, signStr }, headers };
+  }
+
+  // Read-only hints are requested only during explicit enrollment, never during
+  // connection or background retries. Missing hints must not trigger reissuance.
+  private async completeBluetoothProfile(vehicle: Vehicle, platform: 'android' | 'ios',
+    profile: BluetoothProfile, signal: AbortSignal) {
+    const { vin, carType } = vehicle;
+    const read = async (path: string, params: Record<string, string>, headers: Record<string, string>): Promise<Record<string, unknown>> => {
+      signal.throwIfAborted();
+      const reply = await requestJson('POST', path, { headers, body: new URLSearchParams(params).toString(),
+        timeoutMs: 3000, probe: true });
+      signal.throwIfAborted();
+      requireCloudResponse(reply);
+      const data = record(reply.data);
+      if (reply.success === false || (reply.result != null && !['0', '200'].includes(String(reply.result))) ||
+          [reply, data].some(row => row.vin != null && row.vin !== vin)) return {};
+      return { ...data, anchorPointParams: data.anchorPointParams ?? reply.anchorPointParams };
+    };
+    try {
+      if (!profile.protocolMinor) {
+        const center = await this.appointmentOrigin(vehicle, 3000);
+        const { form, headers } = this.bluetoothForm({ vin, type: 'bluetoothMac' });
+        const data = await read(center + '/carownerservice/v3/api/commoninfo/sync', form, headers).catch(error => {
+          if (error instanceof ServiceFailure && error.httpStatus === 404) return record(null);
+          throw error;
+        });
+        if (Array.isArray(data.list) && data.list.length === 1) {
+          const { protocolMinor } = bluetoothProfile(vin, {}, record(data.list[0]));
+          if (protocolMinor) profile.protocolMinor = protocolMinor;
+        }
+      }
+      if (!profile.calibration && !bluetoothKeyIssue(vehicle)) {
+        const manufacture = platform === 'ios' ? 'iphone' : 'android';
+        const params = { vin, manufacture, model: manufacture };
+        const headers = await signedHeaders(this.car, this.account.userId, this.deviceId, params, vin, carType);
+        const data = await read(GLOBAL_BASE + 'v3/api/bluetoothkey/getAnchorPoint/calibrateParams', params, headers);
+        const { calibration } = bluetoothProfile(vin, {}, data);
+        if (calibration) profile.calibration = calibration;
+      }
+    } catch {
+      // An optional endpoint may not exist for an older car. Do not retry or
+      // replace the already validated certificate. Cancellation still wins.
+      signal.throwIfAborted();
+    }
+    return profile;
   }
 
   private async syncBluetoothCertificate(vehicle: Vehicle, signal: AbortSignal) {
@@ -982,16 +1046,11 @@ export class LiveVehicleClient implements VehicleClient {
       signal.throwIfAborted();
       const issue = bluetoothKeyIssue(vehicle);
       if (issue) throw new RemoteCommandError(issue);
-      const nonce = () => String(1_000_000 + crypto.getRandomValues(new Uint32Array(1))[0]! % 9_000_000);
-      const fields = { vin, timespan: String(Date.now()), deviceID: this.deviceId, nonce: nonce() };
-      const signStr = md5(sortAndConcat({ ...fields, token: this.account.token })).slice(8, 24);
-      const form = { ...fields, signStr };
-      const headers = { ...accountHeaders(this.deviceId), 'Content-Type': 'application/x-www-form-urlencoded',
-        'XFX-CDN-VRS': 'v4', 'XFX-CDN-CROSS-NODE': this.account.token };
+      const { form, headers } = this.bluetoothForm({ vin });
       if (gateway) {
         // The form nonce takes precedence in the signature. The header nonce is independent.
         Object.assign(headers, await signedHeaders(this.car, this.vehicleUserId, this.deviceId, form, vin, carType),
-          { nonce: nonce(), digest: '' });
+          { nonce: this.bluetoothNonce(), digest: '' });
       }
       signal.throwIfAborted();
       const origin = gateway ? CAR_BASE : center;
@@ -1053,15 +1112,19 @@ export class LiveVehicleClient implements VehicleClient {
     // CoreBluetooth doesn't expose the peripheral's MAC. On iOS this is
     // an optional hint only when the vehicle advertises its full address.
     let address: string | undefined;
-    try { address = await this.bluetoothAddress(vehicle); }
+    let controller: Record<string, unknown> | undefined;
+    try { ({ address, controller } = await this.bluetoothController(vehicle, platform)); }
     catch (error) {
       if (platform !== 'ios' || error instanceof BluetoothAddressMismatch || error instanceof CloudSessionExpired ||
         vehicleCredentialsRejected(error) || error instanceof ServiceFailure && error.kind === 'forbidden') throw error;
     }
     signal.throwIfAborted();
+    const profile = bluetoothProfile(vin, controller ?? {}, key);
+    if (controller && !bluetoothKeyIssue(vehicle)) await this.completeBluetoothProfile(vehicle, platform, profile, signal);
+    signal.throwIfAborted();
     const expired = bluetoothKeyIssue(vehicle);
     if (expired) throw new RemoteCommandError(expired);
-    return { deviceId: this.deviceId, sharedKey: vehicle.shared === true, address, keyType, ecdhPublicKey, passwordCard, plainText, signResult };
+    return { ...profile, deviceId: this.deviceId, sharedKey: vehicle.shared === true, address, keyType, ecdhPublicKey, passwordCard, plainText, signResult };
   }
 
   private requireRemoteApproval(response: Record<string, unknown>, verifying: boolean) {

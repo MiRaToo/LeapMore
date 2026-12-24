@@ -204,6 +204,8 @@ test('Bluetooth key sync uses the signed-in account and requires a matching key 
     } else if (url.pathname.endsWith('/vehicleinfo/commonConfig')) {
       metadataReads++;
       data = { vin: deviceVin, config: { 4: { mac } } };
+    } else if (url.pathname.endsWith('/commoninfo/sync') || url.pathname.endsWith('/calibrateParams')) {
+      return new Response('unsupported', { status: 404 });
     } else if (url.pathname.endsWith('/vehicle/getCarRoute')) {
       data = { vin, appCenter: route };
     } else if (url.pathname.endsWith('/syncBluetoothKeys')) {
@@ -293,4 +295,65 @@ test('Bluetooth key sync uses the signed-in account and requires a matching key 
   await assert.rejects(fetchKey, /蓝牙钥匙与当前车辆不匹配/);
   certVin = vin;
   assert.equal((await fetchKey()).sharedKey, false);
+});
+
+test('Bluetooth controller hints are optional, scoped to the same VIN and never reissue a key', async t => {
+  const vin = 'TEST0000000000000';
+  const route = 'https://fixture.leapmotor.com';
+  let config: Record<string, unknown> = {};
+  let source = vin, outcome = 200;
+  let signal = new AbortController();
+  const calls: { path: string; vin: string | null; model: string | null }[] = [];
+  let issued = 0;
+  t.mock.method(globalThis, 'fetch', async (input: string, options: RequestInit) => {
+    const url = new URL(input);
+    const path = url.pathname;
+    const body = new URLSearchParams(String(options.body));
+    let data: object;
+    if (path.endsWith('/vehicle/list')) data = { bindcars: [{ carId: 'car', vin, carType: 'C10' }] };
+    else if (path.endsWith('/getCarRoute')) data = { vin, appCenter: route };
+    else if (path.endsWith('/syncBluetoothKeys')) {
+      issued++;
+      data = { bluetoothKey: { vin, ecdhPublicKey: 'point', passwordCard: 'card', plainText: 'template', signResult: 'proof' } };
+    } else if (path.endsWith('/commonConfig')) data = { vin, config: { 4: { mac: '123456789abc', ...config } } };
+    else {
+      calls.push({ path, vin: body.get('vin'), model: body.get('model') });
+      if (path.endsWith('/commoninfo/sync')) {
+        if (outcome === 429) return new Response('limited', { status: 429 });
+        if (outcome === 499) signal.abort();
+        data = { vin, list: [{ vin: source, bluetoothInfo: 'fixture,2.0.0' }] };
+      } else if (path.endsWith('/calibrateParams')) data = { vin: source, anchorPointParams: '69;1.00;05;21' };
+      else throw new Error('unexpected request');
+    }
+    return Response.json({ code: 0, data });
+  });
+  const live = new client.LiveVehicleClient({ accessToken: 'fixture-car-token'.repeat(5), hkdfKeyHex: '00'.repeat(32),
+    expiresAt: Date.now() + 60000 }, { token: 'fixture-token', userId: 'fixture-owner', expiresAt: Date.now() + 60000 }, 'fixture-device');
+  const read = (os: 'ios' | 'android') => live.getBluetoothKey('car', vin, signal.signal, os);
+  const phone = await read('ios');
+  assert.equal(phone.protocolMinor, 9);
+  assert.equal(phone.calibration, '69;1.00;05;21');
+  assert.deepEqual(calls.splice(0).map(call => [call.vin, call.model]), [[vin, null], [vin, 'iphone']]);
+  config = { version: '1.8.0', anchorPointParams: '56;2.00;08;16' };
+  const cached = await read('android');
+  assert.equal(cached.protocolMinor, 8);
+  assert.equal(cached.calibration, '56;2.00;08;16');
+  assert.equal(calls.length, 0);
+  config = {};
+  source = 'OTHER000000000000';
+  const foreign = await read('android');
+  assert.equal(foreign.protocolMinor, undefined);
+  assert.equal(foreign.calibration, undefined);
+  assert.equal(calls.splice(0).at(-1)?.model, 'android');
+  config = { vin: source };
+  await assert.rejects(read('ios'), /设备与当前车辆不匹配/);
+  assert.equal(calls.length, 0);
+  config = {};
+  outcome = 429;
+  assert.equal((await read('ios')).signResult, 'proof');
+  assert.equal(calls.splice(0).length, 1);
+  outcome = 499;
+  await assert.rejects(read('android'), { name: 'AbortError' });
+  assert.equal(calls.length, 1);
+  assert.equal(issued, 6);
 });

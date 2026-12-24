@@ -69,7 +69,7 @@ test('Bluetooth enrollment falls back to a signed vehicle request, renews once a
       if (reject || !refreshes) return Response.json({ code: 0, result: 39, message: 'private response text' });
       data = { bluetoothKey: certificate };
     } else if (url.pathname.endsWith('/commonConfig')) {
-      data = { vin, config: { 4: { mac: '123456789abc' } } };
+      data = { vin, config: { 4: { mac: '123456789abc', version: '2.0.0', anchorPointParams: '69;1.00;04;21' } } };
     } else assert.fail('Unexpected fixture request');
     return Response.json({ code: 0, data });
   });
