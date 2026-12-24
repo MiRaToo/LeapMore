@@ -145,6 +145,10 @@ export function installFixture(platform, kind, diagnostics = false) {
       }
       if (plugin === 'CapacitorHttp') {
         const endpoint = new URL(options.url);
+        if (endpoint.origin === 'https://leapmore.mirato66.cloud' && options.method === 'GET' &&
+            ['/downloads/latest.json', '/downloads/backend/latest.json'].includes(endpoint.pathname)) {
+          return { status: 404, data: {} };
+        }
         if (['api.github.com', 'api.gitcode.com'].includes(endpoint.hostname) && endpoint.pathname.endsWith('/releases')) {
           return { status: 200, data: [] };
         }

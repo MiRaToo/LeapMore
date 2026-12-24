@@ -64,7 +64,7 @@ const phases = {
   start: '开始核验本机状态', radio: '检查蓝牙及附近设备权限', permission: '蓝牙不可用或权限未开启',
   cloud: '核实零跑授权', ticket: '申请本机钥匙', binding: '核对本机与配对车辆',
   approval: '请求后端授权', delivery: '接收授权并保存至本机', save: '保存本机钥匙',
-  pending: '已保存，等待连接车辆确认', link: '开始本机蓝牙连接', confirm: '核验车端确认结果',
+  pending: '钥匙已保存到本机', link: '开始本机蓝牙连接', confirm: '核验车端确认结果',
   ready: '已完成连接和设置确认', settingsPending: '钥匙已认证，自动解闭锁设置待确认',
   cancel: '已取消或切换车辆', timeout: '等待超时', failed: '未完成',
 };

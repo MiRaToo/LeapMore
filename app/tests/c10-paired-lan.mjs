@@ -110,12 +110,13 @@ export async function installPairedPhone(tab,url,directory) {
           assert.equal(await tab.run('document.querySelector(\'input[aria-label="关闭自动解闭锁"]\').checked'), true);
           await capture(tab,label === '开通蓝牙钥匙'?'android-apply':'android-continue');
           await pressButton(tab,label);
-          await shows(tab,'待近车认证');
+          await shows(tab,'本机已保存钥匙');
+          assert.equal(await tab.run('document.querySelector('+JSON.stringify(toggle)+').getAttribute("aria-checked")'),'true');
           assert.equal(await tab.run('document.body.innerText.includes("已通过车辆蓝牙认证")'),false);
         }
         await approve('开通蓝牙钥匙');
         await capture(tab,'android-awaiting-vehicle');
-        await pressButton(tab,'暂停等待近车认证');
+        await tab.click(toggle);
         await pressButton(tab,'暂停本机钥匙');
         await approve('续用本机钥匙');
         await pressButton(tab,'连接本车蓝牙');

@@ -59,7 +59,7 @@ function PhoneRadioReport({ record, detail, close }: { record: SavedKeyStatus; d
         phoneRadioMessage(radio.isError ? undefined : radio.data)}</span>} />
       <Row icon="key" title={record === 'paused' ? '原钥匙续用前' : record === 'none' ? '首次开通前' : '本机钥匙'} sub={localKeyMessage[record]} />
       <Row icon="alert" title="后端授权" sub={detail} />
-      <p className="control-help">这里只检查手机状态，不申请权限、签发钥匙或扫描车辆。使用钥匙仍需靠近车辆完成认证。</p>
+      <p className="control-help">这里只检查手机状态，不申请权限、签发钥匙或扫描车辆。获取钥匙无需靠近车辆。</p>
       <button type="button" className="btn secondary sm" disabled={radio.isFetching}
         onClick={() => void radio.refetch()}>重新检查手机蓝牙</button>
     </div>
@@ -109,7 +109,7 @@ function BackendBluetoothCard(props: KeyCardProps) {
     : m.expired ? '本机的后端授权已失效，请重新配对。'
     : status.isFetching || (offer && local.isFetching) ? '正在检查本机授权…'
     : typeof status.data === 'string' ? status.data
-    : local.data === 'pending' ? '请先核实原开通记录，暂不申请新钥匙。'
+    : local.data === 'pending' ? '已保留原钥匙，请先核对原账号和授权。'
     : !offer || !bluetooth.keyConfig || !matchesRecord ? '暂时无法核实本机授权。'
     : offer.paired && !paused && !offer.enroll ? '本机未找到钥匙。请升级个人后端后重新检查，即可申请恢复。'
     : paused ? '当前授权不允许续用这把钥匙，原记录将继续保留。' : '当前授权不允许为本机开通新钥匙。';
@@ -174,13 +174,13 @@ function PhoneBluetoothCard({ bluetooth, scope, compact, offer, purpose, recheck
   const enabled = canConfigure && (bluetooth.demo ? preference.enabled ?? true : config?.enabled === true);
   const pending = enabled && config?.pending === true && !bluetooth.keySession;
   const paused = config?.paused === true;
-  const waiting = bluetooth.delegated && pending;
   const recovery = purpose === 'enroll' && offer?.recovery;
   const request = recovery ? recoveryHelp(recovery.stage) : purpose ? requestHelp[purpose] : undefined;
   const sheetClass = bluetooth.delegated ? 'key-authorization' : undefined;
-  const needsAuthorization = !enabled || (pending && !bluetooth.delegated);
+  // A saved key can connect and configure the car without another cloud enrollment.
+  const needsAuthorization = !enabled;
   const methodLabel = request?.action ?? (!needsAuthorization ? '应用到车辆' :
-    pending ? '保存设置' : paused ? '重新开通蓝牙钥匙' : '开通蓝牙钥匙');
+    paused ? '重新开通蓝牙钥匙' : '开通蓝牙钥匙');
   const progressLabel = request?.wait ?? (needsAuthorization ? '正在同步钥匙…' : '正在等待车辆确认…');
   const firstDiscovery = pending && config?.firstDiscovery === true;
   const { candidates, stage } = bluetooth.pairing;
@@ -269,8 +269,7 @@ function PhoneBluetoothCard({ bluetooth, scope, compact, offer, purpose, recheck
     show(undefined);
   }
 
-  const toggleKey = waiting ? <span className="pill pending">待近车认证</span> :
-    <Switch checked={enabled} disabled={!canConfigure || busy || loading} label="蓝牙钥匙" action={toggle} />;
+  const toggleKey = <Switch checked={enabled} disabled={!canConfigure || busy || loading} label="蓝牙钥匙" action={toggle} />;
   if (compact && bluetooth.demo) return <div className="demo-key-options">
     <div>蓝牙钥匙{toggleKey}</div>
     <fieldset disabled={!enabled}><legend>解闭锁方式</legend>
@@ -285,9 +284,11 @@ function PhoneBluetoothCard({ bluetooth, scope, compact, offer, purpose, recheck
     </fieldset>
   </div>;
   return <Section className="bluetooth-key-card" title={<>蓝牙钥匙{toggleKey}</>}>
-    {bluetooth.delegated && <p className="backend-key-record" role="status">{request?.status ??
-      (waiting ? '本机已保存授权，车辆尚未确认。请带手机靠近车辆，完成蓝牙认证。'
-        : bluetooth.keySession ? '本机已通过车辆蓝牙认证。' : '已保留本机钥匙，等待连接车辆。')}</p>}
+    {pending ? <p className="backend-key-record" role="status">
+      本机已保存钥匙，车辆蓝牙未连接。{firstDiscovery ? '首次使用时，请在车旁选择本车蓝牙。' :
+        '使用时靠近车辆即可，无需进入车内。'}
+    </p> : bluetooth.delegated && <p className="backend-key-record" role="status">{request?.status ??
+      (bluetooth.keySession ? '本机已通过车辆蓝牙认证。' : '已保留本机钥匙，等待连接车辆。')}</p>}
     {recovery && !enabled && <Row icon="key" title={recovery.stage === 'transfer' ? '换机申请' : '重新同步钥匙'}
       disabled={busy || loading} onClick={editMethod} />}
     {bluetooth.delegated && enabled && config?.validUntil &&
@@ -300,10 +301,10 @@ function PhoneBluetoothCard({ bluetooth, scope, compact, offer, purpose, recheck
       请核实车门状态，重新同步前不要依赖自动解闭锁。
     </span></Hint>}
     {needsSettings && <Row icon="bluetooth" title="重新同步设置" disabled={busy} onClick={() => startConnection()} />}
-    {(bluetooth.delegated || ios) && enabled && !firstDiscovery && !bluetooth.keySession && !needsSettings &&
+    {(bluetooth.delegated || ios || pending) && enabled && !firstDiscovery && !bluetooth.keySession && !needsSettings &&
       <Row icon="bluetooth" title="连接本车蓝牙" disabled={busy} onClick={() => startConnection()} />}
     {paused && !bluetooth.delegated && <>
-      <Hint>已暂停本机直连钥匙。请重新开通并等待车辆确认。</Hint>
+      <Hint>已暂停本机直连钥匙。可联网重新开通。</Hint>
       <Row icon="key" title="移除已暂停的钥匙" disabled={busy} onClick={() => show('disable')} />
     </>}
     {firstDiscovery && <Row icon="bluetooth" title="手动选择本车蓝牙" disabled={busy} onClick={() => startConnection(ios)} />}
@@ -315,7 +316,6 @@ function PhoneBluetoothCard({ bluetooth, scope, compact, offer, purpose, recheck
       sub={needsSettings ? '待车辆确认' : undefined} disabled={!canConfigure || busy || loading || (bluetooth.demo && !enabled)} onClick={editMethod} />
     <Row icon="signal" title="感应区设置" label="感应区设置" right={zonePending ? zoneLabel + ' · 待生效' : zoneLabel}
       disabled={busy || paused} onClick={() => { setNotice(''); show('zone'); }} />
-    {waiting && <Row icon="key" title="暂停等待近车认证" disabled={busy} onClick={toggle} />}
     {notice && !sheet && <Hint kind="warn" icon="alert"><span role="status">{notice}</span></Hint>}
     {!canConfigure && bluetooth.shared && bluetooth.keyIssue && <Hint kind="warn" icon="alert">{bluetooth.keyIssue}</Hint>}
     {sheet === 'disable' && <Sheet title={bluetooth.delegated ? '暂停本机蓝牙钥匙？' : '关闭蓝牙钥匙'} className={sheetClass} close={close} showClose>
@@ -324,7 +324,7 @@ function PhoneBluetoothCard({ bluetooth, scope, compact, offer, purpose, recheck
         bluetooth.keySession && verifyDisable ? '将尝试关闭自动解闭锁，并移除本机钥匙。' : '将移除本机的蓝牙钥匙。'}</p>
       {needsSettings && <Hint kind="warn" icon="alert">车辆还未确认自动解闭锁设置，请手动核对车门状态。</Hint>}
       {busy && ios && stage && <ConnectionProgress bluetooth={bluetooth} />}
-      <button type="button" className={waiting ? 'btn danger' : 'btn accent'} disabled={busy} onClick={() => void disable()}>
+      <button type="button" className="btn accent" disabled={busy} onClick={() => void disable()}>
         {bluetooth.delegated ? busy ? '正在暂停…' : '暂停本机钥匙' : busy ? '正在关闭…' : '关闭蓝牙钥匙'}
       </button>
       {bluetooth.delegated && enabled && model.vehicle?.backendAccess?.keyRecovery === 'manual-v1' &&
@@ -332,7 +332,7 @@ function PhoneBluetoothCard({ bluetooth, scope, compact, offer, purpose, recheck
       {notice && <p className="control-help" role="status">{notice}</p>}
     </Sheet>}
     {sheet === 'remove' && <Sheet title="删除这部手机上的钥匙？" close={close} showClose={!busy}>
-      <p className="control-help">删除后本机将无法使用这把钥匙。下次使用需联网重新同步并靠近车辆认证。配对和行程记录将保留。</p>
+      <p className="control-help">删除后本机将无法使用这把钥匙。重新获取钥匙需要联网。配对和行程记录将保留。</p>
       <Hint kind="warn" icon="alert">删除不会撤销其他设备的权限。请先备好其他解锁方式，并核实车辆自动解闭锁设置。</Hint>
       <button type="button" className="btn danger" disabled={busy} onClick={() => void disable()}>
         {busy ? '正在删除…' : '确认删除本机钥匙'}
@@ -364,6 +364,7 @@ function PhoneBluetoothCard({ bluetooth, scope, compact, offer, purpose, recheck
         </label>)}
       </div>
       {!bluetooth.demo && choice && <>
+        {!bluetooth.delegated && needsAuthorization && <p className="control-help">联网即可获取钥匙，无需靠近车辆。</p>}
         {request && <Hint kind={purpose === 'enroll' ? 'warn' : undefined} icon={purpose === 'enroll' ? 'alert' : 'key'}>
           {request.confirm}{offer?.paired && ' 请保持应用在前台，直到手机保存授权。'}
         </Hint>}
@@ -375,7 +376,7 @@ function PhoneBluetoothCard({ bluetooth, scope, compact, offer, purpose, recheck
         {notice && <p className="control-help" role="status">{notice}</p>}
         {notice && needsAuthorization && !busy && recheck &&
           <button type="button" className="btn secondary" onClick={() => { show(undefined); recheck(); }}>重新检查本机钥匙</button>}
-        {enabled && !bluetooth.delegated && notice && !busy && <button type="button" className="btn secondary" onClick={() => void apply(choice, true)}>重新同步钥匙</button>}
+        {enabled && !pending && !bluetooth.delegated && notice && !busy && <button type="button" className="btn secondary" onClick={() => void apply(choice, true)}>重新同步钥匙</button>}
       </>}
     </Sheet>}
     {sheet === 'zone' && <Sheet title="感应区设置" close={close} showClose>

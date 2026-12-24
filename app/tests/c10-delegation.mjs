@@ -220,7 +220,7 @@ async function caseFor(installFixture, platform, kind, purpose, scenario) {
         assert.equal(await tab.run('c10Fixture.state.paused && !c10Fixture.state.enabled'), true);
         assert.deepEqual(await tab.run('keyEvents'),['bluetooth/status','beginAuthorization','bluetooth/authorize','cancelAuthorization']);
       } else {
-        await shows(tab, '本机已保存授权');
+        await shows(tab, '本机已保存钥匙');
         const state = await tab.run('c10Fixture.state');
         assert.equal(state.pending, true);
         assert.equal(state.zone, purpose === 'continue' ? 'far' : 'default');

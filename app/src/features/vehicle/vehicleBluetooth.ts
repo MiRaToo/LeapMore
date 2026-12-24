@@ -482,7 +482,7 @@ export function useVehicleBluetooth() {
     configurationIssue: keySession ? verified?.passiveKey?.configurationIssue : undefined,
     locked: keySession ? verified?.locked ?? null : null,
     label: demo ? '演示模式' : leaseLost ? '蓝牙授权已失效' : backend && !delegated ? '蓝牙钥匙不可用' : keyConfig?.paused ? '蓝牙钥匙已暂停' : connected ? '蓝牙已连接' :
-      keyConfig?.pending ? keyConfig.running === false ? '等待蓝牙就绪' : '等待靠近车辆' : '蓝牙未连接',
+      keyConfig?.pending && keyConfig.running === false ? '等待蓝牙就绪' : '蓝牙未连接',
   };
 }
 

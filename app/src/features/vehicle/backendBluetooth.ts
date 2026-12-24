@@ -17,7 +17,7 @@ export interface BluetoothStatusProvider {
 export const localKeyMessage: Record<SavedKeyStatus, string> = {
   none: '本机未找到这辆车的 LeapMore 钥匙。官方 App 的钥匙由它单独保管。',
   paused: '已保留本车钥匙，切换后端后已暂停。请保留本机数据，避免丢失原钥匙。',
-  pending: '本机保留了未完成的开通记录。尚未收到车端确认，钥匙已暂停。',
+  pending: '本机已保存钥匙，首次连接前已暂停。',
   unknown: '暂时无法确认本机记录。请解锁手机后重试，保留原有 App 数据。',
 };
 
@@ -40,7 +40,7 @@ export function recoveryHelp(stage: NonNullable<KeyOffer['recovery']>['stage']) 
       stage === 'submitted' ? '上次同步结果未确认，本机未找到钥匙。可以重新同步。' :
       '本机未找到钥匙。后端保留了上次记录，可以重新同步。',
     confirm: (transfer ? '将重新绑定到这部手机。' : '将再次向零跑云同步本车钥匙。') +
-      '这可能影响其他手机上的钥匙。请备好其他解锁方式，完成近车认证后再使用。',
+      '同步时无需靠近车辆。可能影响其他手机上的钥匙，请备好其他解锁方式。',
     action: transfer ? '确认换机并申请钥匙' : '重新同步钥匙',
     wait: '正在同步本机钥匙…',
   };
@@ -48,7 +48,7 @@ export function recoveryHelp(stage: NonNullable<KeyOffer['recovery']>['stage']) 
 
 export const requestHelp = {
   enroll: {
-    status: '已配对后端，可以为本机申请钥匙。确认申请后，还需靠近车辆完成蓝牙认证。',
+    status: '已配对后端，可联网获取钥匙，无需靠近车辆。',
     confirm: '首次开通会申请新钥匙。尚不确定是否会影响其他设备上的钥匙，请备好其他解锁方式。',
     action: '开通蓝牙钥匙',
     wait: '正在申请本机钥匙…',

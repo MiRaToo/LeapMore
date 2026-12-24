@@ -135,7 +135,7 @@ test('a key offer only shows the matching explicit action, never a replacement f
     assert.equal(keyRequestPurpose(offer, 'none', { ...empty, ...conflict }), undefined);
     assert.equal(keyRequestPurpose(offer, 'paused', { ...paused, ...conflict }), undefined);
   }
-  assert.match(requestHelp.enroll.status, /已配对后端.*靠近车辆.*认证/);
+  assert.match(requestHelp.enroll.status, /已配对后端.*联网获取钥匙.*无需靠近车辆/);
   assert.match(requestHelp.enroll.confirm, /不确定.*其他设备.*其他解锁方式/);
   assert.match(requestHelp.continue.confirm, /原手机.*不重新签发.*保留原记录/);
   for (const message of Object.values(requestHelp).flatMap(item => Object.values(item))) {

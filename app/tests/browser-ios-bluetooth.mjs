@@ -253,7 +253,12 @@ export async function checkIOSBluetooth(b, records) {
       await b.click(sheet + ' .btn.accent');
       await until(`!document.querySelector('${sheet}') && document.body.innerText.includes('等待蓝牙就绪')`);
       assert.deepEqual(await b.run('window.migration'), ['remove', 'sync', 'save']);
-      assert.doesNotMatch(await b.run('document.body.innerText'), /蓝牙已连接/);
+      assert.match(await b.run('document.body.innerText'), /本机已保存钥匙/);
+      assert.doesNotMatch(await b.run('document.body.innerText'), /蓝牙已连接|待近车认证/);
+      assert.equal(await b.run(`document.querySelector('.bluetooth-key-card [role=switch]').getAttribute('aria-checked')`), 'true');
+      await b.click('.bluetooth-key-card [aria-label="解闭锁方式"]');
+      await until(`document.querySelector('${sheet} .btn.accent')?.innerText.includes('应用到车辆')`);
+      assert.deepEqual(await b.run('window.migration'), ['remove', 'sync', 'save']);
     }
   }
   assert.deepEqual(b.errors, []);
