@@ -8,15 +8,19 @@ import android.app.NotificationManager;
 import android.bluetooth.BluetoothAdapter;
 import android.bluetooth.BluetoothManager;
 import android.content.ComponentName;
+import android.content.ContentResolver;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.res.Configuration;
+import android.database.Cursor;
 import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
 import android.location.LocationManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.PowerManager;
+import android.provider.DocumentsContract;
+import android.provider.OpenableColumns;
 import android.provider.Settings;
 import android.view.View;
 import android.view.Window;
@@ -39,6 +43,7 @@ import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.net.URI;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
@@ -305,6 +310,110 @@ public class LeapSettingsPlugin extends Plugin {
         });
     }
 
+    // This file is app-private until the user chooses a new document. Neither
+    // the cache path nor the final destination is supplied by the web layer.
+    private File pendingApk;
+    private boolean destroyed;
+
+    @PluginMethod
+    public void downloadPackage(PluginCall call) {
+        final URI url;
+        final String name;
+        try {
+            url = URI.create(call.getString("url", ""));
+            name = ApkDownload.filename(url);
+        } catch (IOException | IllegalArgumentException invalid) {
+            call.reject("安装包地址无效");
+            return;
+        }
+        if (!choosingDocument.compareAndSet(false, true)) {
+            call.reject("已有文件正在保存");
+            return;
+        }
+        Activity activity = getActivity();
+        // Never block Capacitor's serial queue during a large download.
+        new Thread(() -> {
+            File file = null;
+            try {
+                file = File.createTempFile("leapmore-update-", ".apk", activity.getCacheDir());
+                ApkDownload.fetch(activity, url, file);
+                File ready = file;
+                activity.runOnUiThread(() -> {
+                    try {
+                        if (destroyed || activity.isFinishing() || activity.isDestroyed()) throw new IllegalStateException();
+                        pendingApk = ready;
+                        launchPicker(call, name, "application/vnd.android.package-archive", "saveDownloadedPackage");
+                    } catch (RuntimeException error) {
+                        pendingApk = null;
+                        ready.delete();
+                        choosingDocument.set(false);
+                        call.reject("无法打开系统保存窗口");
+                    }
+                });
+            } catch (Exception error) {
+                if (file != null) file.delete();
+                choosingDocument.set(false);
+                call.reject("安装包下载或校验失败");
+            }
+        }, "LeapMore-APK").start();
+    }
+
+    @Override
+    protected void handleOnDestroy() {
+        destroyed = true;
+        if (pendingApk != null) pendingApk.delete();
+        pendingApk = null;
+        super.handleOnDestroy();
+    }
+
+    @ActivityCallback
+    private void saveDownloadedPackage(PluginCall call, ActivityResult result) {
+        File file = pendingApk;
+        pendingApk = null;
+        Uri target = result.getData() == null ? null : result.getData().getData();
+        if (call == null || file == null || result.getResultCode() != Activity.RESULT_OK ||
+                target == null || !"content".equals(target.getScheme())) {
+            if (file != null) file.delete();
+            choosingDocument.set(false);
+            if (call != null) {
+                if (result.getResultCode() == Activity.RESULT_CANCELED) call.resolve(new JSObject().put("saved", false));
+                else call.reject("未能保存安装包");
+            }
+            return;
+        }
+        ContentResolver resolver = getContext().getContentResolver();
+        new Thread(() -> {
+            // ACTION_CREATE_DOCUMENT returns a fresh URI even for a duplicate name.
+            // Reject providers reporting prior content. Only clean up a new, empty target.
+            boolean empty = false;
+            try {
+                try (Cursor entry = resolver.query(target, new String[]{OpenableColumns.SIZE}, null, null, null)) {
+                    if (entry != null && entry.moveToFirst() && !entry.isNull(0)) {
+                        long length = entry.getLong(0);
+                        if (length > 0) throw new IOException();
+                        empty = length == 0;
+                    }
+                }
+                try (InputStream input = new FileInputStream(file);
+                     OutputStream output = resolver.openOutputStream(target, "w")) {
+                    if (output == null) throw new IOException();
+                    ApkDownload.copy(input, output, file.length());
+                }
+            } catch (Exception error) {
+                if (empty) {
+                    try { DocumentsContract.deleteDocument(resolver, target); }
+                    catch (Exception ignored) { /* Providers may not allow deletion. */ }
+                }
+                call.reject("无法写入安装包");
+                return;
+            } finally {
+                file.delete();
+                choosingDocument.set(false);
+            }
+            call.resolve(new JSObject().put("saved", true));
+        }, "LeapMore-APK-save").start();
+    }
+
     @PluginMethod
     public void saveCsv(PluginCall call) { saveText(call); }
 
@@ -407,15 +516,19 @@ public class LeapSettingsPlugin extends Plugin {
             call.reject("已有文件正在保存");
             return;
         }
-        Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
-        intent.setType(mimeType);
-        intent.addCategory(Intent.CATEGORY_OPENABLE);
-        intent.putExtra(Intent.EXTRA_TITLE, name);
-        try { startActivityForResult(call, intent, "writeDocument"); }
+        try { launchPicker(call, name, mimeType, "writeDocument"); }
         catch (RuntimeException ignored) {
             choosingDocument.set(false);
             call.reject("无法打开系统保存窗口");
         }
+    }
+
+    private void launchPicker(PluginCall call, String name, String mimeType, String callback) {
+        Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+        intent.setType(mimeType);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.putExtra(Intent.EXTRA_TITLE, name);
+        startActivityForResult(call, intent, callback);
     }
 
     @ActivityCallback

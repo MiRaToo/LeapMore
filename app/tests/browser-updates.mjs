@@ -234,6 +234,17 @@ try {
   await until(() => tab.run(`document.querySelector(".about-check-result").innerText.includes("Build ${buildNumber+1}")`));
   assert.equal(await tab.run('document.querySelector(".about-update-actions a").href'),
     'https://leapmore.mirato66.cloud/downloads/' + name + '?v=abcdef0123456789');
+  assert.equal(await tab.run('document.querySelectorAll(".about-sheet .update-destination.secondary").length'), 1);
+  assert.equal(await tab.run('document.querySelector(".about-channels").innerText.includes("GitHub 备用安装包")'), false);
+  assert.deepEqual(await tab.run('Array.from(document.querySelectorAll(".package-source option"), o => o.text)'), ['官网', 'GitHub']);
+  await tab.run(`(() => {
+    const source = document.querySelector('.package-source select');
+    source.selectedIndex = 1; source.dispatchEvent(new Event('change', { bubbles: true }));
+  })()`);
+  await until(() => tab.run('document.querySelector(".package-download a").hostname === "github.com"'));
+  assert.equal(await tab.run('document.querySelector(".package-download a").href'),
+    'https://github.com/MiRaToo/LeapMore/releases/download/v' + version + '/' + name);
+  assert.equal(await tab.run('document.querySelector(".package-download a").hasAttribute("download")'), true);
   await click('查看详情');
   await click('此版本不再提示');
   await reopen();

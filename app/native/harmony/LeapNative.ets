@@ -32,6 +32,7 @@ export class LeapSettings extends CapacitorPlugin {
     this.registerMethod('checkBluetooth', call => { this.checkBluetooth(call); });
     this.registerMethod('saveCsv', call => { this.saveText(call); });
     this.registerMethod('saveText', call => { this.saveText(call); });
+    this.registerMethod('downloadPackage', call => { this.downloadPackage(call); });
     this.registerMethod('saveTripFile', call => { this.saveArchive(call); });
     this.registerMethod('saveModelFile', call => { this.saveModelFile(call); });
     this.registerMethod('saveRewardImage', call => {
@@ -159,6 +160,40 @@ export class LeapSettings extends CapacitorPlugin {
       jsonLength > 0 && jsonLength % 4 === 0 && jsonLength <= bytes - 20;
   }
 
+  private downloadingPackage: boolean = false;
+
+  private async downloadPackage(call: PluginCall): Promise<void> {
+    const address = call.getString('url');
+    const name = hapName(address);
+    if (!name || this.downloadingPackage) { reject(call, '安装包地址无效或正在下载'); return; }
+    this.downloadingPackage = true;
+    try {
+      const path = this.context.cacheDir + '/leapmore-update-' + util.generateRandomUUID() + '.hap';
+      const source = await fileIo.open(path, fileIo.OpenMode.CREATE | fileIo.OpenMode.READ_WRITE | fileIo.OpenMode.NOFOLLOW);
+      const result: SaveResult = { saved: false };
+      try {
+        const size = await fetchHap(address, name, source.fd);
+        await checkHap(source.fd, size);
+        const options = new picker.DocumentSaveOptions();
+        options.newFileNames = [name];
+        const targets = await new picker.DocumentViewPicker(this.context).save(options);
+        if (targets.length > 0) {
+          fileIo.lseek(source.fd, 0);
+          const dest = await fileIo.open(targets[0], fileIo.OpenMode.WRITE_ONLY | fileIo.OpenMode.TRUNC);
+          try {
+            await fileIo.copyFile(source.fd, dest.fd);
+            if ((await fileIo.stat(dest.fd)).size !== size) throw new Error('写入不完整');
+            result.saved = true;
+          } finally { await fileIo.close(dest); }
+        }
+      } finally {
+        try { await fileIo.close(source); } finally { await fileIo.unlink(path); }
+      }
+      call.resolve(result);
+    } catch { reject(call, '下载或保存安装包失败'); }
+    finally { this.downloadingPackage = false; }
+  }
+
   private async saveArchive(call: PluginCall): Promise<void> {
     const name = call.getString('name');
     const token = call.getString('token');
@@ -241,6 +276,79 @@ export class LeapSettings extends CapacitorPlugin {
       call.resolve(result);
     } catch { reject(call, '无法保存文件'); }
   }
+}
+
+// Accept only the HAP destinations constructed by releases.ts. Never use a server-provided filename.
+function hapName(address: string): string {
+  if (typeof address !== 'string' || address.length > 512) return '';
+  const match = /^https:\/\/(?:leapmore\.mirato66\.cloud\/downloads\/|(?:github\.com\/MiRaToo\/LeapMore|gitcode\.com\/MiraRato\/LeapMore)\/releases\/download\/v?\d+\.\d+\.\d+[a-zA-Z0-9.+-]*\/)([a-zA-Z0-9][a-zA-Z0-9._+-]{0,180}\.[hH][aA][pP])(?:\?v=[a-f0-9]{16})?$/.exec(address.replace(/%2B/g, '+'));
+  return match ? match[1] : '';
+}
+
+async function fetchHap(address: string, name: string, fd: number): Promise<number> {
+  const max = 256 * 1024 * 1024;
+  for (let hop = 0; hop <= 4; hop++) {
+    const transport = rcp.createSession({ requestConfiguration: { transfer: {
+      autoRedirect: false, timeout: { connectMs: 15000, transferMs: 600000 }
+    } }, headers: { 'accept-encoding': 'identity' } });
+    try {
+      let bytes = 0;
+      let failed = false;
+      const receive: rcp.IncomingDataCallback = (chunk: ArrayBuffer): void => {
+        if (failed) return;
+        try {
+          if (bytes + chunk.byteLength > max) throw new Error('安装包过大');
+          let offset = 0;
+          while (offset < chunk.byteLength) {
+            const count = fileIo.writeSync(fd, offset === 0 ? chunk : chunk.slice(offset));
+            if (count <= 0) throw new Error('写入不完整');
+            offset += count;
+          }
+          bytes += offset;
+        } catch {
+          failed = true;
+          transport.cancel();
+        }
+      };
+      const reply = await transport.get(address, receive);
+      if (failed) throw new Error('安装包写入失败');
+      if ([301, 302, 303, 307, 308].includes(reply.statusCode)) {
+        const next = reply.headers.location || '';
+        const asset = address.startsWith('https://github.com/') &&
+          /^https:\/\/release-assets\.githubusercontent\.com\/github-production-release-asset\/[^\s#\\]+$/.test(next);
+        if (!asset && hapName(next) !== name) throw new Error('无效的下载地址');
+        await fileIo.truncate(fd, 0);
+        fileIo.lseek(fd, 0);
+        address = next;
+        continue;
+      }
+      const length = reply.headers['content-length'];
+      if (reply.statusCode !== 200 || reply.headers['content-range'] !== undefined ||
+        (length !== undefined && Number(length) !== bytes)) throw new Error('安装包下载不完整');
+      return bytes;
+    } finally { transport.close(); }
+  }
+  throw new Error('下载重定向次数过多');
+}
+
+// Check the ZIP header and end-of-directory so HTML errors and truncated transfers are not exported.
+async function checkHap(fd: number, size: number): Promise<void> {
+  if (size < 52 || (await fileIo.stat(fd)).size !== size) throw new Error('安装包大小异常');
+  const header = new ArrayBuffer(4);
+  fileIo.lseek(fd, 0);
+  if (await fileIo.read(fd, header) !== 4 || new DataView(header).getUint32(0, true) !== 0x04034b50) {
+    throw new Error('安装包格式异常');
+  }
+  const tail = new ArrayBuffer(Math.min(size, 65535 + 22));
+  fileIo.lseek(fd, size - tail.byteLength);
+  if (await fileIo.read(fd, tail) !== tail.byteLength) throw new Error('安装包读取失败');
+  const view = new DataView(tail);
+  for (let i = tail.byteLength - 22; i >= 0; i--) {
+    if (view.getUint32(i, true) === 0x06054b50 && view.getUint16(i + 10, true) > 0 &&
+      view.getUint16(i + 20, true) === tail.byteLength - i - 22 &&
+      view.getUint32(i + 12, true) + view.getUint32(i + 16, true) === size - tail.byteLength + i) return;
+  }
+  throw new Error('安装包格式异常');
 }
 
 export class Vault {

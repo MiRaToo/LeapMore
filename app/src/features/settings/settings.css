@@ -145,6 +145,16 @@ html .amap-example .amap-tiles .demo-roads {
 .about-brand strong { display: block; color: var(--text); font-size: 25px; line-height: 1.3; letter-spacing: -.8px; font-weight: 600; margin-bottom: 3px; }
 .about-sheet .about-update-actions { align-items: stretch; gap: 10px; }
 .about-sheet .about-update-actions .btn { padding: 6px; height: 52px; line-height: 1.35; }
+.package-download { display: flex; min-width: 0; border-radius: var(--r-sm); background: var(--card-2); }
+.about-sheet .package-download .update-destination {
+  min-width: 0; flex: 1; flex-direction: column; gap: 1px; background: transparent; overflow-wrap: anywhere;
+}
+.package-download small { font-size: 11px; font-weight: 450; color: var(--text2); }
+.package-source { position: relative; display: grid; place-items: center; flex: 0 0 var(--tap-size); }
+.package-source::before { content: ''; position: absolute; inset: 14px auto 14px 0; width: 1px; background: var(--line-strong); }
+.package-source select { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+.package-source:focus-within { outline: 2px solid var(--accent); outline-offset: -2px; border-radius: var(--r-sm); }
+.package-status { margin: 0 0 12px; font-size: 13px; color: var(--text2); }
 .about-check-result { display: flex; align-items: center; gap: 8px; min-height: var(--tap-size); font-size: 13px; color: var(--text2); }
 .about-check-result [role=status] { flex: 1; overflow-wrap: anywhere; }
 .about-check-result .link { flex: none; min-height: var(--tap-size); font-size: inherit; }

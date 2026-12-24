@@ -32,6 +32,7 @@ export const nativeSettings = registerPlugin<{
   setSystemBarAppearance(options: { dark: boolean; darkStatus: boolean; top: string; bottom: string }): Promise<void>;
   open(options: { target: string }): Promise<void>;
   openRelease(options: { url: string }): Promise<void>;
+  downloadPackage(options: { url: string }): Promise<{ saved: boolean }>;
   diagnosticEnvironment(): Promise<{
     os: string; sdk: number; webViewVersion?: string; internetPermission?: boolean; activeNetwork?: boolean; networkInfoError?: number;
     wifi?: boolean; cellular?: boolean; ethernet?: boolean; vpn?: boolean; validated?: boolean; captivePortal?: boolean;

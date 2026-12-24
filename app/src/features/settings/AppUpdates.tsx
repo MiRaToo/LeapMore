@@ -11,6 +11,7 @@ import { useSetting } from '../../data/preferences';
 import { afterSkipped, backupDownloads, checkUpdates, compareBuild, displayRelease, skipKey, gitcodeRepository, githubRepository, installedPackageUrl, officialWebsite, packageFormats,
   releasePlatform, releaseRepositoryUrl, validReleaseRepository } from '../../data/releases';
 import type { ReleaseUpdate } from '../../data/releases';
+import { nativeSettings } from '../../platform/settings';
 import { checkLinkAccess } from '../../platform/linkAccess';
 import { useExternalLink } from './useExternalLink';
 import { asset, Sheet, Switch } from '../../ui/components';
@@ -117,18 +118,51 @@ function downloadLinks(release: ReleaseUpdate | null, installedBuild: number) {
   const tag = compare > 0 ? release!.tag : 'v' + __LEAPMORE_VERSION__;
   return [
     ...(url ? [{ label: '下载 ' + tag + ' · ' + packageFormats[platform], url, file: true }] : []),
-    ...(release?.backupUrl && compare >= 0 ? [{ label: 'GitHub 备用安装包', url: release.backupUrl, file: true }] : []),
+    ...(url && release?.backupUrl && release.backupUrl !== url ? [{ label: 'GitHub 下载源', url: release.backupUrl, file: true }] : []),
     { label: 'GitHub 发布页', url: release?.pages.github ?? githubReleases, file: false },
     { label: 'GitCode 镜像仓库', url: gitcodeMirror, file: false },
     { label: '夸克网盘备用下载', url: backupDownloads, file: false },
   ];
 }
 
-function UpdateLink({ link, open }: {
-  link: ReturnType<typeof downloadLinks>[number]; open: (event: MouseEvent<HTMLAnchorElement>) => void;
+type Destination = ReturnType<typeof downloadLinks>[number];
+
+function sourceName(url: string) {
+  switch (new URL(url).hostname) {
+    case 'github.com': return 'GitHub';
+    case 'gitcode.com': return 'GitCode';
+    default: return '官网';
+  }
+}
+
+function PackageDownload({ files, busy, onDownload, onChange }: {
+  files: Destination[]; busy: boolean; onDownload: (url: string) => void; onChange: () => void;
 }) {
-  return <a className={'btn update-destination ' + (link.file ? 'secondary' : 'text-link')} href={link.url}
-    onClick={open} target="_blank" rel="noreferrer"><span>{link.label}</span>{!link.file && <Icon name="external" size={15} />}</a>;
+  const [selected, setSelected] = useState('');
+  const file = files.find(link => link.url === selected) ?? files[0];
+  const multiple = files.length > 1;
+  const label = busy ? '下载中…' : multiple ? <>下载 {packageFormats[platform]}<small>{sourceName(file.url)}</small></> : file.label;
+  const style = 'btn secondary update-destination';
+  return <div className="package-download">
+    {Capacitor.isNativePlatform() || Capacitor.getPlatform() === 'openharmony'
+      ? <button type="button" className={style} disabled={busy} aria-busy={busy}
+          onClick={() => onDownload(file.url)}>{label}</button>
+      : <a className={style} href={file.url} download rel="noreferrer">{label}</a>}
+    {multiple && <label className="package-source">
+      <Icon name="chevrond" size={16} />
+      <select aria-label="选择下载源" value={file.url} disabled={busy}
+        onChange={event => { setSelected(event.target.value); onChange(); }}>
+        {files.map(link => <option key={link.url} value={link.url}>{sourceName(link.url)}</option>)}
+      </select>
+    </label>}
+  </div>;
+}
+
+function UpdateLink({ link, open }: {
+  link: Destination; open: (event: MouseEvent<HTMLAnchorElement>) => void;
+}) {
+  return <a className="btn update-destination text-link" href={link.url}
+    onClick={open} target="_blank" rel="noreferrer"><span>{link.label}</span><Icon name="external" size={15} /></a>;
 }
 
 function noteText(text: string) {
@@ -229,7 +263,20 @@ export function AboutPage({ simulateUpdate }: { simulateUpdate: boolean }) {
   const [checkedAt, setCheckedAt] = useState(0);
   const latest = simulateUpdate ? simulatedRelease : availableRelease;
   const destinations = downloadLinks(latest, installedBuild);
-  const installer = destinations.find(link => link.file);
+  const files = destinations.filter(link => link.file);
+  const [downloading, setDownloading] = useState(false);
+  const [downloadStatus, setDownloadStatus] = useState('');
+  async function download(url: string) {
+    if (downloading || simulateUpdate) return;
+    setDownloading(true);
+    setDownloadStatus('');
+    try {
+      const { saved } = await nativeSettings.downloadPackage({ url });
+      setDownloadStatus(saved ? '安装包已保存' : '已取消保存');
+    } catch {
+      setDownloadStatus(files.length > 1 ? '下载或保存失败，请重试或点右侧箭头切换下载源。' : '下载或保存失败，请重试或使用其他下载渠道。');
+    } finally { setDownloading(false); }
+  }
   const website = { label: 'LeapMore 官网', url: officialWebsite, file: false };
   const targets = [website, ...destinations];
   const probes = useQueries({ queries: targets.map(({ url, file }) => ({
@@ -240,7 +287,8 @@ export function AboutPage({ simulateUpdate }: { simulateUpdate: boolean }) {
     [url, probes[index].data ?? (probes[index].isError ? '无法连接' : '正在检测…')])) : {};
   const checking = result === 'checking' || probes.some(probe => probe.isFetching);
   async function check() {
-    if (checking) return;
+    if (checking || downloading) return;
+    setDownloadStatus('');
     setCheckedAt(0);
     setResult('checking');
     try { await manualCheck(); setResult('ready'); }
@@ -261,10 +309,11 @@ export function AboutPage({ simulateUpdate }: { simulateUpdate: boolean }) {
         {__LEAPMORE_COMMIT__ && <small>提交 {__LEAPMORE_COMMIT__}</small>}</div>
     </div>
     <div className="about-update-actions">
-      <button className="btn ink-button" aria-busy={checking} onClick={() => void check()} disabled={checking || simulateUpdate}>
+      <button className="btn ink-button" aria-busy={checking} onClick={() => void check()} disabled={checking || simulateUpdate || downloading}>
         {checking ? '正在检查…' : '检查更新'}
       </button>
-      {installer && !simulateUpdate ? <UpdateLink link={installer} open={open} /> :
+      {files.length && !simulateUpdate ? <PackageDownload key={files[0].url} files={files} busy={downloading}
+        onDownload={url => void download(url)} onChange={() => setDownloadStatus('')} /> :
         <button type="button" className="btn secondary update-destination" disabled>
           {simulateUpdate ? '下载 ' + simulatedRelease.tag : '下载安装包'}
         </button>}
@@ -273,6 +322,7 @@ export function AboutPage({ simulateUpdate }: { simulateUpdate: boolean }) {
       <span role="status">{status}</span>
       {(newer || checkedAt > 0) && <button type="button" className="link" onClick={() => setDetails(true)}>查看详情</button>}
     </div>
+    {downloadStatus && <p className="package-status" role="status">{downloadStatus}</p>}
     {details && <Sheet className="about-check-details" title="更新详情" showClose close={() => setDetails(false)}>
       <p className="sub">{status}</p>
       {newer?.githubNotes && <ReleaseNotes key={skipKey(newer)} body={newer.githubNotes} />}
@@ -287,7 +337,7 @@ export function AboutPage({ simulateUpdate }: { simulateUpdate: boolean }) {
       }}>此版本不再提示</button>}
     </Sheet>}
     <section className="about-channels" aria-label="下载渠道"><h2>下载渠道</h2>
-      <div className="update-links">{targets.filter(link => link !== installer).map(link =>
+      <div className="update-links">{targets.filter(link => !link.file).map(link =>
         <UpdateLink key={link.url} link={link} open={open} />)}</div>
     </section>
     <div className="about-update-settings row"><span className="t">打开时提醒新版本<small>包括应用和已连接的个人后端</small></span><Switch label="打开时提醒新版本" checked={notify} action={() => setNotify(!notify)} /></div>
