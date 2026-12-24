@@ -174,7 +174,9 @@ html[data-accent]:not([data-accent=blue]) .hero-actions .act:not([data-open]) .c
 .home-cards .grid2 { --tile-gap: 12px; gap: var(--tile-gap); }
 /* Keep map and climate content in their own layer when Android resizes the 3D view. */
 html[data-platform=android] .home-cards .grid2 { transform: translateZ(0); }
-.home-cards .grid2 > .card { min-width: 0; aspect-ratio: 1; border-radius: 23px; box-shadow: none; }
+.home-cards .grid2 > .card { --tile-radius: 23px; min-width: 0; aspect-ratio: 1; border-radius: var(--tile-radius); box-shadow: none; }
+/* Explicitly clip composited map tiles during iOS scrolling and view transitions. */
+.home-cards .grid2 > .map-card { overflow: hidden; clip-path: inset(0 round var(--tile-radius)); }
 .home-cards .grid2 > :is(.climate,.map-card) { padding: 0; isolation: isolate; }
 .home-cards .grid2 { position: relative; --fan-top: 14px; --fan-right: 14px; }
 .home-cards .climate { color: var(--tile-ink); z-index: 1; }

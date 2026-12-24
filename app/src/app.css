@@ -199,7 +199,7 @@ html.widget-control-window, .widget-control-window body, .widget-control-window 
 .app-toast { z-index: 50; bottom: calc(76px + var(--safe-bottom)); }
 .app-screen :where(input:not([type=range],[type=checkbox],[type=color],[type=file]), select, textarea) { font-size: 16px; }
 .app-dialog :where(input:not([type=range],[type=checkbox],[type=color],[type=file]), select, textarea) { font-size: 16px; }
-.home-mini-map .amap-view { border-radius: 0; }
+.home-mini-map, .home-mini-map .amap-preview { border-radius: inherit; overflow: hidden; }
 .vehicle-surfaces { position: relative; }
 .vehicle-surfaces[data-view='appearance'] { height: 100%; }
 .vehicle-scene { position: absolute; z-index: 2; }
