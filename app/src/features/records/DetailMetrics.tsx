@@ -26,28 +26,28 @@ export function useRecordFace() {
   return { view, showChart: () => setView('chart'), showData: () => setView(current => current === 'initial' ? current : 'data') };
 }
 
-export function RecordFaces({ title, chart, children, face, compact = false }: {
-  title: string; chart?: ReactNode; children: ReactNode; face: ReturnType<typeof useRecordFace>; compact?: boolean;
+export function RecordFaces({ title, chart, children, face }: {
+  title: string; chart?: ReactNode; children: ReactNode; face: ReturnType<typeof useRecordFace>;
 }) {
   const data = face.view !== 'chart' || !chart;
   const id = useId();
-  return <div className="record-stack" data-active={data ? 'data' : 'chart'} data-compact={compact || undefined}>
+  return <div className="record-stack" data-active={data ? 'data' : 'chart'}>
     {chart && face.view !== 'initial' && <div className="record-face" hidden={data}>{chart}</div>}
     <div className="record-face" hidden={!data} id={id}
       onFocusCapture={face.showData} onClickCapture={face.showData}>
-      <h2 className="record-face-title">{!compact && <Icon name="chart" size={17} />}{title}</h2>
+      <h2 className="record-face-title">{title}</h2>
       {children}
     </div>
     {chart && <button type="button" className="record-face-switch" data-page-fold="record-data"
       aria-label={'显示' + (data ? '采样曲线' : title)} aria-expanded={data} aria-controls={id}
       onClick={data ? face.showChart : face.showData}>
-      {compact ? <Icon name={data ? 'lineChart' : 'listView'} size={19} /> : <span>{data ? '采样曲线' : title}</span>}
+      <Icon name={data ? 'lineChart' : 'listView'} size={19} />
     </button>}
   </div>;
 }
 
 export function MoreTripMetrics({ trip, samples, points, footer, topHandle }: {
-  trip: Trip; samples: TrackSample[]; points?: number | null; footer: ReactNode; topHandle?: HTMLDivElement | null;
+  trip: Trip; samples: TrackSample[]; points?: number | null; footer: ReactNode; topHandle: HTMLDivElement | null;
 }) {
   const { highestSpeed, stoppedMs, rangeStart, rangeEnd, achievement } = useMemo(() => tripSampleMetrics(trip, samples), [trip, samples]);
   const groups: DetailMetric[][] = [
@@ -70,9 +70,8 @@ export function MoreTripMetrics({ trip, samples, points, footer, topHandle }: {
 }
 
 export function ExpandableMetrics({ blocks, footer, topHandle, defaultExpanded = false }: {
-  blocks: ReactNode[]; footer?: ReactNode; topHandle?: HTMLDivElement | null; defaultExpanded?: boolean;
+  blocks: ReactNode[]; footer?: ReactNode; topHandle: HTMLDivElement | null; defaultExpanded?: boolean;
 }) {
-  const direction = topHandle ? -1 : 1;
   const saved = useSavedPageView();
   const count = blocks.length;
   const [rows, setRows] = useState(() => (saved?.folds['more-metrics'] ?? defaultExpanded)
@@ -109,7 +108,7 @@ export function ExpandableMetrics({ blocks, footer, topHandle, defaultExpanded =
       onPointerMove={event => {
         const start = drag.current;
         if (start?.id !== event.pointerId) return;
-        const delta = (event.clientY - start.y) * direction;
+        const delta = start.y - event.clientY;
         if (Math.abs(delta) < 4 && !moved.current) return;
         moved.current = true;
         setDragHeight(Math.min(heights[count] ?? 0, Math.max(0, start.height + delta)));
@@ -117,7 +116,7 @@ export function ExpandableMetrics({ blocks, footer, topHandle, defaultExpanded =
       onPointerUp={event => {
         const start = drag.current;
         if (start?.id !== event.pointerId) return;
-        const delta = (event.clientY - start.y) * direction;
+        const delta = start.y - event.clientY;
         if (Math.abs(delta) >= 8) {
           moved.current = true;
           const stop = start.height + delta;
@@ -130,10 +129,9 @@ export function ExpandableMetrics({ blocks, footer, topHandle, defaultExpanded =
       onKeyDown={event => {
         if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
         event.preventDefault();
-        setRows(Math.min(count, Math.max(0, rows + (event.key === 'ArrowDown' ? direction : -direction))));
+        setRows(Math.min(count, Math.max(0, rows + (event.key === 'ArrowUp' ? 1 : -1))));
       }}
       onClick={event => { if (!moved.current || event.detail === 0) setRows((rows + 1) % (count + 1)); }}>
-      {count === 1 && !topHandle && <span className="metric-hint">{rows ? '收起数据' : '更多数据'}</span>}
       <span className="trip-metrics-grip" aria-hidden="true" />
     </button>;
   return <>
@@ -144,6 +142,6 @@ export function ExpandableMetrics({ blocks, footer, topHandle, defaultExpanded =
           style={{ visibility: index >= rows && dragHeight === null ? 'hidden' : undefined }}>{block}</div>)}</div>
     </div>
     {footer}
-    {topHandle ? createPortal(handle, topHandle) : handle}
+    {topHandle && createPortal(handle, topHandle)}
   </>;
 }

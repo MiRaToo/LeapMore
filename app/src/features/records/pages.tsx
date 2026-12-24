@@ -571,29 +571,25 @@ function DetailHeader({ row, charging = false, loading, active, onExport }: {
       (nextDay ? calendar.format(row.endedAt!) + ' ' : '') + clock(row.endedAt))} /></span>} />;
 }
 
-function RecordDetailLayout({ standalone, map, notice, showChart, children, charging = false }: {
-  standalone: boolean; map?: ComponentProps<typeof AmapView>; notice?: ReactNode; showChart: boolean; charging?: boolean;
+function RecordDetailLayout({ standalone, map, mapPlaceholder, notice, showChart, children }: {
+  standalone: boolean; map?: ComponentProps<typeof AmapView>; mapPlaceholder?: ReactNode; notice?: ReactNode; showChart: boolean;
   children: (topHandle: HTMLDivElement | null) => ReactNode;
 }) {
   const mapWindow = useRef<HTMLDivElement>(null);
   const [topHandle, setTopHandle] = useState<HTMLDivElement | null>(null);
-  const handle = <div className="trip-map-handle" ref={setTopHandle} hidden={showChart} />;
-  if (standalone && charging && !map) return <div className="record-detail-content">
-    <div className="trip-map-panel charge-without-map">{handle}{children(topHandle)}</div>
+  const panel = <div className="trip-map-panel">
+    <div className="trip-map-handle" ref={setTopHandle} hidden={showChart} />
+    <div className="trip-map-body">{notice}{children(topHandle)}</div>
   </div>;
   if (!standalone || !map) return <div className="record-detail-content">
-    {notice}
-    {map && <AmapView {...map} height={recordMapHeight} />}
-    {children(null)}
+    {map ? <AmapView {...map} height={recordMapHeight} /> : mapPlaceholder}
+    {panel}
   </div>;
   return <div className="record-detail-content trip-map-layout">
     {/* Mount the measuring ref before AmapView reads it in its layout effect. */}
     <div ref={mapWindow} className="location-window" />
     <div className="location-map"><AmapView {...map} mapWindow={mapWindow} height="100%" /></div>
-    <div className="trip-map-panel">
-      {handle}
-      <div className="trip-map-body">{notice}{children(topHandle)}</div>
-    </div>
+    {panel}
   </div>;
 }
 
@@ -692,6 +688,14 @@ function TripDetailContent({ trip, loading = false, restoringSession = false, ac
   const notice = trip?.reconstructed && <Hint>{trip.mileageRemainder ? '本段为 App 后台记录中尚未被同步行程覆盖的里程。' : '本段里程来自两次总里程表读数之差。'}起止时间为观测范围，实际驾驶时间未知。</Hint>;
   const center = active && last ? last : first;
   return <RecordDetailLayout standalone={standalone} notice={notice} showChart={showSamples && face.view === 'chart'}
+    mapPlaceholder={displayMap ?
+      <div className="amap-view trip-map-placeholder" style={{ height: recordMapHeight }} role="status"><Icon name="map" size={22} />
+        {loading ? '正在读取行程…' : routePending ? m.recordsViaBackend ? '正在读取后端轨迹…' : '正在读取 HA 轨迹…' :
+          manual && !singleTrack.isSuccess ? <div className="trip-track-once">
+            <span>{singleTrack.isError ? '读取失败，请检查连接和授权。' : '本机还没有这段轨迹'}</span>
+            <button type="button" className="link" onClick={() => void singleTrack.refetch({ cancelRefetch: false })}>读取本次轨迹</button>
+          </div> : '暂无可用轨迹'}
+      </div> : <Hint icon="shield">车辆定位未授权。</Hint>}
     map={displayMap && center ? {
       lat: center.lat, lon: center.lon, route, live: active, illustrated: m.simulated, animateRoute: standalone && !active,
       selectedAt, onRouteSelect: at => {
@@ -700,17 +704,8 @@ function TripDetailContent({ trip, loading = false, restoringSession = false, ac
       },
     } : undefined}>
     {topHandle => <>
-      {displayMap && !first &&
-        <div className="amap-view trip-map-placeholder" style={{ height: recordMapHeight }} role="status"><Icon name="map" size={22} />
-          {loading ? '正在读取行程…' : routePending ? m.recordsViaBackend ? '正在读取后端轨迹…' : '正在读取 HA 轨迹…' :
-            manual && !singleTrack.isSuccess ? <div className="trip-track-once">
-              <span>{singleTrack.isError ? '读取失败，请检查连接和授权。' : '本机还没有这段轨迹'}</span>
-              <button type="button" className="link" onClick={() => void singleTrack.refetch({ cancelRefetch: false })}>读取本次轨迹</button>
-            </div> : '暂无可用轨迹'}
-        </div>}
-      {!displayMap && <Hint icon="shield">车辆定位未授权。</Hint>}
       {routeDetails}
-      <RecordFaces face={face} compact={standalone} title="行程数据" chart={trip && showSamples && <Timeline title="行程采样" unit="km/h" temperatures={temperatures}
+      <RecordFaces face={face} title="行程数据" chart={trip && showSamples && <Timeline title="行程采样" unit="km/h" temperatures={temperatures}
         samples={samples} primarySamples={speedSamples} selectedAt={selectedAt} onSelect={selectSample} details={positionDetails} />}>
       <div className="trip-info trip-info-expandable" aria-busy={loading}><DetailMetrics items={[
         { icon: 'route', label: '里程', reading: value(trip?.distanceKm, 1), unit: 'km' },
@@ -795,13 +790,13 @@ function ChargeDetailContent({ charge, loading = false, visible = true, standalo
       ? <div className="charge-place charge-place-detail"><Icon name="locate" size={16} />{reviewChargingStation.name} · 示意位置</div>
       : <ChargePlace detail point={charge.position} />)}
   </div>;
-  return <RecordDetailLayout standalone={standalone} charging showChart={showSamples && face.view === 'chart'}
+  return <RecordDetailLayout standalone={standalone} showChart={showSamples && face.view === 'chart'}
     map={pin ? {
       lat: pin.lat, lon: pin.lon, marker: 'charge', illustrated: m.simulated || reviewStation,
       name: reviewStation ? reviewChargingStation.name : m.simulated && charge ? demoPlace(charge) : undefined,
       selectedAt: selectedAt ?? charge?.startedAt,
     } : undefined}>
-    {topHandle => <RecordFaces face={face} compact={standalone} title="充电数据与费用" chart={charge && showSamples &&
+    {topHandle => <RecordFaces face={face} title="充电数据与费用" chart={charge && showSamples &&
       <Timeline title="充电采样" unit="kW" samples={samples} primarySamples={powerSamples} temperatures={temperatures}
         maxGap={900_000} selectedAt={selectedAt} onSelect={selectSample} />}>
       <div className="trip-info charge-info" aria-busy={loading}>

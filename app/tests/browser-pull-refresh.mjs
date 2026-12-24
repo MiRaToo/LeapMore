@@ -133,7 +133,7 @@ try {
   })()`);
   assert.equal(await run('document.querySelector(".app-view").scrollTop'), 0);
   for (const dy of [0, 25, 70, 105]) {
-    await send('Input.dispatchTouchEvent', { type: dy ? 'touchMove' : 'touchStart', touchPoints: [{ x: handle.x, y: handle.y + dy }] });
+    await send('Input.dispatchTouchEvent', { type: dy ? 'touchMove' : 'touchStart', touchPoints: [{ x: handle.x, y: handle.y - dy }] });
     await wait(28);
   }
   await release();

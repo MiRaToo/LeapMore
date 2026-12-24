@@ -497,7 +497,7 @@ try {
   assert.equal(await b.run("document.querySelectorAll('.sample-lane .chart-svg').length"), 1);
   await b.click('.record-face-switch'); await wait(260);
   assert.ok(await b.run("!!document.querySelector('.record-face:not([hidden]) .trip-info') && !!document.querySelector('.record-face[hidden] .sample-card')"));
-  assert.ok(await b.run("document.querySelector('.trip-info').lastElementChild.matches('.trip-metrics-handle') && !document.querySelector('.trip-metrics-handle svg')"));
+  assert.ok(await b.run("!!document.querySelector('.record-detail-content > .amap-view + .trip-map-panel .trip-map-handle .trip-metrics-handle') && !!document.querySelector('.record-face-switch svg')"));
   assert.ok(await b.run(`(() => {
     const [from, to] = document.querySelectorAll('.trip-leg');
     const label = from.querySelector('strong');
@@ -516,10 +516,10 @@ try {
   })()`), '地址折行后，两端圆点仍与虚线对齐');
   const checkMetricsHandle = async () => {
     await until(`(() => {
-      const footer = document.querySelector('.trip-info > .trip-metrics-extra + .trip-metrics-handle');
-      if (!footer || document.querySelector('.trip-info .detail-source')) return false;
-      const last = [...document.querySelectorAll('.trip-info > dl, .trip-info .trip-metrics-row[aria-hidden=false]')].at(-1);
-      return last.getBoundingClientRect().bottom <= footer.getBoundingClientRect().top + 1;
+      const handle = document.querySelector('.trip-map-handle .trip-metrics-handle');
+      const panel = document.querySelector('.trip-map-panel');
+      return handle && panel && handle.getBoundingClientRect().bottom <= document.querySelector('.trip-info').getBoundingClientRect().top &&
+        panel.scrollHeight <= panel.clientHeight + 1;
     })()`);
   };
   await checkMetricsHandle();
@@ -529,7 +529,7 @@ try {
     const rect = button.getBoundingClientRect();
     return {x:rect.left + rect.width / 2,y:rect.top + rect.height / 2};
   })()`);
-  await swipe(handle, {x:handle.x,y:handle.y+55});
+  await swipe(handle, {x:handle.x,y:handle.y-55});
   assert.equal(await b.run("document.querySelector('.trip-metrics-handle').getAttribute('aria-expanded')"),'true');
   const rows = () => b.run("Number(document.querySelector('.trip-metrics-extra').dataset.rows)");
   assert.equal(await rows(),1);
@@ -539,7 +539,7 @@ try {
   await b.click('.trip-metrics-handle');
   assert.equal(await rows(),2);
   await checkMetricsHandle();
-  assert.match(await b.run("document.querySelector('.trip-metrics-row:last-child').textContent"),/最高速度.*零速时长/);
+  assert.match(await b.run("document.querySelector('.trip-metrics-row:nth-child(2)').textContent"),/最高速度.*零速时长/);
   await b.click('[aria-label=地图设置]');
   assert.equal(await b.run("document.querySelector('.amap-tools-panel input[type=range]')"),null);
   await b.run(`localStorage.setItem('leapmore.tripMapControlOpacity', '52');
