@@ -126,19 +126,16 @@ try {
   assert.equal(await count(), 3, 'A retained page must not complete an old pull');
   await tab.click('.record-range-toggle');
   await tab.click('.record-range .range-menu button[aria-label="最近一次"]');
-  await until(tab, '!!document.querySelector(".trip-metrics-handle")', 'latest trip metrics');
-  const handle = await run(`(() => {
-    const { left, width, top, height } = document.querySelector('.trip-metrics-handle').getBoundingClientRect();
-    return { x: left + width / 2, y: top + height / 2 };
-  })()`);
+  await until(tab, '!!document.querySelector(".trip-metrics-row")', 'latest trip metrics');
+  assert.equal(await run('!!document.querySelector(".trip-map-handle, .trip-metrics-extra")'), false);
   assert.equal(await run('document.querySelector(".app-view").scrollTop'), 0);
   for (const dy of [0, 25, 70, 105]) {
-    await send('Input.dispatchTouchEvent', { type: dy ? 'touchMove' : 'touchStart', touchPoints: [{ x: handle.x, y: handle.y - dy }] });
+    await send('Input.dispatchTouchEvent', { type: dy ? 'touchMove' : 'touchStart', touchPoints: [{ x: 188, y: 590 - dy }] });
     await wait(28);
   }
   await release();
-  assert.equal(await run('document.querySelector(".trip-metrics-handle").ariaExpanded'), 'true');
-  assert.equal(await count(), 3, 'Expanding the trip metrics must not trigger a refresh');
+  assert.ok(await run('document.querySelector(".app-view").scrollTop > 0'), 'The whole latest record page scrolls');
+  assert.equal(await count(), 3, 'Scrolling the metrics must not trigger a refresh');
   assert.deepEqual(tab.errors, []);
-  console.log('PASS mid-scroll, editing, route change and trip detail drag guards');
+  console.log('PASS mid-scroll, editing, route change and latest record scrolling');
 } finally { await tab.close(); }

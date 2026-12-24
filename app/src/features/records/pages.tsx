@@ -41,7 +41,7 @@ import { mapPoint } from '../vehicle/Location';
 import { useAmapAddress, useCachedAddressLookup } from '../vehicle/amapServices';
 import { Timeline, chargeTimeline, tripTimeline } from './Timeline';
 import { tripSocUsed } from '../../data/vehicleEnergy';
-import { DetailMetrics, MoreTripMetrics, ExpandableMetrics, RecordFaces, useRecordFace } from './DetailMetrics';
+import { DetailMetrics, MoreTripMetrics, MetricBlocks, RecordFaces, useRecordFace } from './DetailMetrics';
 import { useRecordTemperatures } from './useRecordTemperature';
 import { VirtualRecordRows } from './VirtualRecordRows';
 import { RecordRow, recordViews, type RecordView, demoPlace } from './RecordRow';
@@ -573,13 +573,13 @@ function DetailHeader({ row, charging = false, loading, active, onExport }: {
 
 function RecordDetailLayout({ standalone, map, mapPlaceholder, notice, showChart, children }: {
   standalone: boolean; map?: ComponentProps<typeof AmapView>; mapPlaceholder?: ReactNode; notice?: ReactNode; showChart: boolean;
-  children: (topHandle: HTMLDivElement | null) => ReactNode;
+  children: (topHandle?: HTMLDivElement | null) => ReactNode;
 }) {
   const mapWindow = useRef<HTMLDivElement>(null);
   const [topHandle, setTopHandle] = useState<HTMLDivElement | null>(null);
   const panel = <div className="trip-map-panel">
-    <div className="trip-map-handle" ref={setTopHandle} hidden={showChart} />
-    <div className="trip-map-body">{notice}{children(topHandle)}</div>
+    {standalone && <div className="trip-map-handle" ref={setTopHandle} hidden={showChart} />}
+    <div className="trip-map-body">{notice}{children(standalone ? topHandle : undefined)}</div>
   </div>;
   if (!standalone || !map) return <div className="record-detail-content">
     {map ? <AmapView {...map} height={recordMapHeight} /> : mapPlaceholder}
@@ -809,7 +809,7 @@ function ChargeDetailContent({ charge, loading = false, visible = true, standalo
           { icon: 'battery', label: charge?.active ? '当前电量' : '结束电量', reading: value(charge?.socEnd, 1), unit: '%' },
           { icon: 'plug', label: '充电类型', reading: charge ? types[charge.type].replace(' · ', '') : '—' },
         ]} />
-        <ExpandableMetrics defaultExpanded topHandle={topHandle} blocks={[breakdown]} footer={charge && (charge.active || charge.partial) &&
+        <MetricBlocks defaultExpanded topHandle={topHandle} blocks={[breakdown]} footer={charge && (charge.active || charge.partial) &&
           <div className="detail-source">{charge.active ? '充电中' : '存在缺口'}</div>} />
       </div>
     </RecordFaces>}

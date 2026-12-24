@@ -47,7 +47,7 @@ export function RecordFaces({ title, chart, children, face }: {
 }
 
 export function MoreTripMetrics({ trip, samples, points, footer, topHandle }: {
-  trip: Trip; samples: TrackSample[]; points?: number | null; footer: ReactNode; topHandle: HTMLDivElement | null;
+  trip: Trip; samples: TrackSample[]; points?: number | null; footer: ReactNode; topHandle?: HTMLDivElement | null;
 }) {
   const { highestSpeed, stoppedMs, rangeStart, rangeEnd, achievement } = useMemo(() => tripSampleMetrics(trip, samples), [trip, samples]);
   const groups: DetailMetric[][] = [
@@ -66,12 +66,23 @@ export function MoreTripMetrics({ trip, samples, points, footer, topHandle }: {
       { label: '轨迹点', icon: 'locate', reading: value(points), unit: '个' },
     ],
   ];
-  return <ExpandableMetrics topHandle={topHandle} blocks={groups.map((items, i) => <DetailMetrics key={i} items={items} />)} footer={footer} />;
+  return <MetricBlocks topHandle={topHandle} blocks={groups.map((items, i) => <DetailMetrics key={i} items={items} />)} footer={footer} />;
 }
 
-export function ExpandableMetrics({ blocks, footer, topHandle, defaultExpanded = false }: {
-  blocks: ReactNode[]; footer?: ReactNode; topHandle: HTMLDivElement | null; defaultExpanded?: boolean;
-}) {
+type MetricBlocksProps = {
+  blocks: ReactNode[]; footer?: ReactNode; topHandle?: HTMLDivElement | null; defaultExpanded?: boolean;
+};
+
+export function MetricBlocks(props: MetricBlocksProps) {
+  // Only standalone details have a handle slot (null until the ref attaches).
+  if (props.topHandle !== undefined) return <ExpandableMetrics {...props} />;
+  return <>
+    <div>{props.blocks.map((block, index) => <div className="trip-metrics-row" key={index}>{block}</div>)}</div>
+    {props.footer}
+  </>;
+}
+
+function ExpandableMetrics({ blocks, footer, topHandle, defaultExpanded = false }: MetricBlocksProps) {
   const saved = useSavedPageView();
   const count = blocks.length;
   const [rows, setRows] = useState(() => (saved?.folds['more-metrics'] ?? defaultExpanded)
