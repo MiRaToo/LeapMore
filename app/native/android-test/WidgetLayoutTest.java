@@ -66,6 +66,8 @@ public class WidgetLayoutTest {
         }
         if ("no-snapshot".equals(theme)) data.put("simulated", false);
         if ("vehicle".equals(theme)) data.put("vehicleArt", "c10");
+        if ("reev".equals(theme)) data.put("vehicleArt", "c10").put("fuel", "65%")
+            .put("range", "1025 km").put("electricRange", "175 km").put("fuelRange", "850 km");
         RemoteViews remote = new LeapWidget.Card(context, data, true).render(size, false, width, height);
         View view = remote.apply(context, new FrameLayout(context));
         view.measure(View.MeasureSpec.makeMeasureSpec(dp(width), View.MeasureSpec.EXACTLY),
@@ -108,8 +110,8 @@ public class WidgetLayoutTest {
                 if (spec[0] == 6) {
                     Rect map = bounds(view, R.id.widget_map);
                     Rect reading = bounds(view, R.id.widget_range);
-                    Rect battery = bounds(view, R.id.widget_soc);
-                    Rect plug = bounds(view, R.id.widget_charge_side);
+                    Rect battery = bounds(view, R.id.widget_energy_soc);
+                    Rect plug = bounds(view, R.id.widget_energy_charge);
                     assertEquals(bounds(view, R.id.widget_panel), map);
                     assertEquals(0, map.left);
                     assertEquals(view.getWidth(), map.right);
@@ -120,8 +122,8 @@ public class WidgetLayoutTest {
                     assertTrue("location opens from pin area", bounds(view, R.id.widget_location).contains(pin));
                     assertTrue("metrics clear the marker", bounds(view, R.id.widget_metrics).right <= pin.left);
                     assertTrue("caption clears the marker", bounds(view, R.id.widget_place).top >= pin.bottom);
-                    assertTrue("battery beside range", battery.left >= reading.right && battery.top < reading.bottom
-                        && battery.bottom > reading.top);
+                    assertTrue("battery to the right", battery.left >= reading.right);
+                    assertEquals(View.GONE, view.findViewById(R.id.widget_energy_fuel).getVisibility());
                     assertTrue("charging details below battery", plug.top >= battery.bottom);
                     assertTrue("pin below reading", pin.top >= plug.bottom);
                     assertTrue("map visible", map.height() > dp(85));
@@ -154,12 +156,31 @@ public class WidgetLayoutTest {
         assertTrue(car.bottom < bounds(view, R.id.widget_map_pin).top);
         View medium = render(4, 368, 168, "vehicle", true);
         Rect middle = bounds(medium, R.id.widget_vehicle);
+        assertEquals(middle.left, car.left);
+        assertEquals(middle.right, car.right);
         assertTrue(middle.width() > 0 && middle.height() > 0);
         assertTrue(bounds(medium, R.id.widget_range).right <= middle.left);
         assertTrue(middle.right <= bounds(medium, R.id.widget_energy).left);
         assertEquals("剩余续航", ((TextView) medium.findViewById(R.id.widget_caption)).getText().toString());
         assertEquals("42%", ((TextView) medium.findViewById(R.id.widget_energy_soc)).getText().toString());
         assertTrue(car.height() <= dp(82));
+    }
+
+    @Test
+    public void largeHybridKeepsFuelInTheEnergyColumnAboveTheMap() throws Exception {
+        for (int height : new int[] {230, 330, 520}) {
+            View view = render(6, 322, height, "reev", true);
+            assertEquals("1025 km", ((TextView) view.findViewById(R.id.widget_range)).getText().toString());
+            assertEquals("电 175 · 油 850", ((TextView) view.findViewById(R.id.widget_caption)).getText().toString());
+            assertEquals("油量 65%", ((TextView) view.findViewById(R.id.widget_energy_fuel)).getText().toString());
+            Rect oil = bounds(view, R.id.widget_energy_fuel);
+            Rect charge = bounds(view, R.id.widget_energy_charge);
+            assertTrue(oil.height() > 0 && charge.height() > 0);
+            assertTrue(bounds(view, R.id.widget_energy_soc).bottom <= oil.top);
+            assertTrue(oil.bottom <= charge.top);
+            assertTrue(charge.bottom <= bounds(view, R.id.widget_reading).bottom);
+            assertTrue(charge.bottom < bounds(view, R.id.widget_map_pin).top);
+        }
     }
 
     @Test

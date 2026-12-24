@@ -1,3 +1,0 @@
-<TextView xmlns:android="http://schemas.android.com/apk/res/android" android:id="@+id/widget_charge_side"
-    style="@style/LeapWidgetLabel" android:layout_width="match_parent" android:layout_marginTop="1dp"
-    android:maxLines="2" android:breakStrategy="simple" />

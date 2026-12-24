@@ -10,9 +10,13 @@
             android:layout_width="0dp" android:layout_weight="69" android:layout_height="match_parent"
             android:src="@drawable/leap_widget_side_fade" android:scaleType="fitXY" android:alpha="0.94" />
     </LinearLayout>
-    <ImageView android:id="@+id/widget_header_shade" style="@style/LeapWidgetIcon"
-        android:layout_width="match_parent" android:layout_height="44dp" android:alpha="0.94"
-        android:src="@drawable/leap_widget_header_fade" android:scaleType="fitXY" />
+    <!-- Keep both columns readable without washing out the pin below the summary. -->
+    <LinearLayout android:layout_width="match_parent" android:layout_height="match_parent"
+        android:orientation="vertical" android:weightSum="100">
+        <ImageView android:id="@+id/widget_header_shade" style="@style/LeapWidgetIcon"
+            android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="52" android:alpha="0.94"
+            android:src="@drawable/leap_widget_header_fade" android:scaleType="fitXY" />
+    </LinearLayout>
     <!-- The centre of the bottom-right 52% by 80% is (0.74, 0.60), independent of pin size. -->
     <LinearLayout android:layout_width="match_parent" android:layout_height="match_parent" android:baselineAligned="false">
         <FrameLayout android:layout_width="0dp" android:layout_weight="48" android:layout_height="match_parent" />

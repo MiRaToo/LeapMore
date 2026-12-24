@@ -431,7 +431,9 @@ try {
     const map = rect('.widget-map'), area = rect('.widget-overview'), pin = rect('.widget-map .map-pin');
     return Math.abs(map.width - area.width) < 1 && Math.abs(map.height - area.height) < 1 &&
       pin.left > rect('.widget-readings').right && pin.top >= rect('.widget-main').bottom &&
-      rect('.widget-telemetry').top >= rect('.widget-stat').bottom;
+      rect('.widget-telemetry').left >= rect('.widget-stat').right &&
+      rect('.widget-charge-state').top >= rect('.widget-energy').bottom &&
+      rect('.widget-telemetry').bottom <= pin.top;
   })()`));
   assert.equal(await b.run('document.querySelector(".widget-desktop").dataset.columns'), '4');
   assert.equal(await b.run('!!document.querySelector(".widget-columns")'), false);

@@ -407,7 +407,8 @@ export function WidgetPreview() {
   const { current, range, state, model, commands, controls, rangeLabel, power, details } = useWidgetData();
   const sizing = useWidgetSizing(size, width, phone === 'android', !!guide);
   const { lab, setLab, layout, small, large } = sizing;
-  const colors = Object.fromEntries(Object.entries(widgetPalette[lab?.theme ?? model.colorScheme]).map(([role, color]) => ['--widget-' + role, color]));
+  const theme = lab?.theme ?? model.colorScheme;
+  const colors = Object.fromEntries(Object.entries(widgetPalette[theme]).map(([role, color]) => ['--widget-' + role, color]));
   const fromMine = params.get('from') === 'mine';
   const scope = widgetDirectScope(model);
   if (guide) return <SettingsPage title="添加到桌面" back="/widgets" className="widget-guide">
@@ -424,7 +425,7 @@ export function WidgetPreview() {
   const mapHeight = sizing.height - layout.actionHeight - (compact ? 3 : 8);
   const anchor = full ? {
     x: sizing.width < 260 ? .78 : widgetMapAnchor.x,
-    // Center between the bottom of the car row and the top of the location label.
+    // Keep the pin in the open area between the summary and the location label.
     y: .5 + (compact ? 9 : 22) / mapHeight,
   } : model.simulated ? { x: .55, y: .38 } : homeMapAnchor;
   const { vehicleArt, reportTime, tireBars, tireAlert } = details;
@@ -436,14 +437,15 @@ export function WidgetPreview() {
   const distance = (km: string) => <strong className="num">{km.replace(/ km$/, '')}<small> km</small></strong>;
   const car = vehicleArt && <img alt="" className="widget-car" src={asset(vehicleArt === 'c10' ? 'c10-widget.png' : 'b10.png')} />;
   const soc = value(current.soc) + (current.soc === null ? '' : '%');
-  const fuel = sample ? '38%' : value(current.fuel) + (current.fuel === null ? '' : '%');
+  const fuel = sample ? '38%' : value(current.fuel) + (current.fuel == null ? '' : '%');
+  const showFuel = large && reev;
   const available = !model.expired && model.scenario !== 'offline' && model.scenario !== 'stale';
   return <SettingsPage title={title} back={fromMine ? '/mine' : '/home'} className="widget-page">
     <figure className="widget-desktop" data-phone={phone} data-columns={size === 'small' ? 2 : columns}>
       <div className="widget-space" ref={sizing.container}>
       <div className="widget-frame" style={sizing.frame}>
       <section className={'widget widget-' + size} style={{ ...colors, ...sizing.style } as CSSProperties}
-        data-tier={layout.tier} data-art={vehicleArt} data-tight={layout.tight || undefined} aria-label="桌面预览">
+        data-widget-theme={theme} data-tier={layout.tier} data-art={vehicleArt} data-tight={layout.tight || undefined} aria-label="桌面预览">
         <div className="widget-overview" data-full={full || undefined} data-narrow={narrow || undefined}>
           <header className="widget-head">
             <div className="widget-vehicle"><b>{sample ? reev ? '增程示例' : '纯电示例' : model.name}</b></div>
@@ -454,27 +456,7 @@ export function WidgetPreview() {
                 <time aria-label={'车况上报时间 ' + reportTime}>{reportTime}{layout.tier !== 0 && ' 更新'}</time>}
             </div>
           </header>
-          {large ? <div className="widget-main">
-            <div className="widget-range" data-dual={dual || undefined}>
-              <div className="widget-stat">
-                <span className="sr-only">{caption}</span>
-                {(!reev || dual) && <Icon name="bolt" size={17} />}
-                {distance(dual ? electric : total)}
-                <b className="widget-energy" aria-label={'电量 ' + soc}>{soc}</b>
-                {dual && <div className="widget-gas" aria-label={'燃油续航 ' + gas}>
-                  <Icon name="drop" size={16} />{distance(gas)}
-                </div>}
-              </div>
-              <div className="widget-telemetry">
-                {dual && <span>{caption === '剩余续航' ? '总' : caption} {total}</span>}
-                {!dual && caption !== '剩余续航' && <span>{caption}</span>}
-                {reev && <span className="widget-level fuel" aria-label={'油量 ' + fuel}>
-                  <Icon name="fuel" size={12} />{fuel}</span>}
-                <span className="widget-charge-state" data-status={current.charging}>{power || commands.chargeLabel}</span>
-              </div>
-            </div>
-            {car}
-          </div> : <div className="widget-main widget-summary">
+          <div className="widget-main widget-summary">
             <div className="widget-range">
               <div className="widget-stat">
                 <span className={dual ? 'sr-only' : undefined}>{caption}</span>
@@ -483,15 +465,17 @@ export function WidgetPreview() {
               </div>
             </div>
             {!small && sizing.width - layout.side * 2 >= 232 && car}
-            <div className="widget-telemetry">
+            <div className="widget-telemetry" data-fuel={showFuel || undefined}>
               <b className="widget-energy" aria-label={'电量 ' + soc}>
                 <Icon name="batterybar" size={small ? 16 : 22} />{soc}
               </b>
+              {showFuel &&
+                <span className="widget-level fuel" aria-label={'油量 ' + fuel}><Icon name="fuel" size={12} />{fuel}</span>}
               <span className="widget-charge-state" data-status={current.charging}>
                 <Icon name="plug" size={small ? 11 : 13} />{power || commands.chargeLabel}
               </span>
             </div>
-          </div>}
+          </div>
           {large && <div className="widget-details">
             <div className="widget-readings">
               {tireBars && <div className="widget-pressures" data-alert={tireAlert}>

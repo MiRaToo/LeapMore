@@ -23,21 +23,9 @@
                 android:layout_weight="1" android:gravity="center_vertical" android:baselineAligned="false">
                 <LinearLayout android:layout_width="16dp" android:layout_height="wrap_content" android:layout_weight="5"
                     android:orientation="vertical">
-                    <TextView android:id="@+id/widget_caption" style="@style/LeapWidgetLabel" android:visibility="gone" />
-                    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
-                        android:gravity="center_vertical" android:baselineAligned="false">
-                        <ImageView android:id="@+id/widget_bolt" style="@style/LeapWidgetIcon"
-                            android:layout_width="13dp" android:layout_height="13dp" android:layout_marginEnd="1dp" />
-                        <TextView android:id="@+id/widget_range" style="@style/LeapWidgetReading" android:text="— km"
-                            android:fontFamily="sans-serif-medium" android:letterSpacing="-0.04" android:textStyle="normal" />
-                        <TextView android:id="@+id/widget_soc" style="@style/LeapWidgetLabel"
-                            android:layout_marginStart="3dp" android:fontFamily="sans-serif-medium" />
-                        <FrameLayout android:id="@+id/widget_fuel_inline" android:layout_width="wrap_content"
-                            android:layout_height="wrap_content" android:layout_marginStart="5dp" android:visibility="gone" />
-                    </LinearLayout>
-                    <FrameLayout android:id="@+id/widget_fuel_below" android:layout_width="match_parent"
-                        android:layout_height="wrap_content" android:visibility="gone" />
-                    <include layout="@layout/leap_widget_charge" />
+                    <TextView android:id="@+id/widget_caption" style="@style/LeapWidgetLabel" />
+                    <TextView android:id="@+id/widget_range" style="@style/LeapWidgetReading" android:text="— km"
+                        android:fontFamily="sans-serif-medium" android:letterSpacing="-0.04" android:textStyle="normal" />
                 </LinearLayout>
                 <FrameLayout android:id="@+id/widget_vehicle_slot" android:layout_width="0dp" android:layout_height="match_parent"
                     android:layout_weight="4" android:visibility="gone">
@@ -46,7 +34,7 @@
                         android:layout_gravity="center" android:scaleType="fitCenter" />
                 </FrameLayout>
                 <LinearLayout android:id="@+id/widget_energy" android:layout_width="16dp" android:layout_weight="4"
-                    android:layout_height="wrap_content" android:gravity="end" android:orientation="vertical" android:visibility="gone">
+                    android:layout_height="wrap_content" android:gravity="end" android:orientation="vertical">
                     <LinearLayout android:layout_width="wrap_content" android:layout_height="wrap_content"
                         android:gravity="center_vertical" android:baselineAligned="false">
                         <ImageView android:id="@+id/widget_energy_battery" style="@style/LeapWidgetIcon"
@@ -54,6 +42,7 @@
                         <TextView android:id="@+id/widget_energy_soc" style="@style/LeapWidgetLabel"
                             android:fontFamily="sans-serif-medium" />
                     </LinearLayout>
+                    <TextView android:id="@+id/widget_energy_fuel" style="@style/LeapWidgetLabel" android:visibility="gone" />
                     <LinearLayout android:layout_width="wrap_content" android:layout_height="wrap_content"
                         android:gravity="center_vertical" android:baselineAligned="false" android:layout_marginTop="2dp">
                         <ImageView android:id="@+id/widget_energy_plug" style="@style/LeapWidgetIcon"

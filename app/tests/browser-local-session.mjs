@@ -2925,7 +2925,7 @@ sessionTests: try {
   await tab.run('location.hash="/widgets"');
   await text(tab, /桌面卡片与快捷方式/);
   await tab.click('.widget-picker button:last-child');
-  await until(tab, '!!document.querySelector(".widget-large .widget-level.battery")');
+  await until(tab, '!!document.querySelector(".widget-large .widget-energy")');
   // The current large widget shows only the selected vehicle name in its header.
   assert.equal(await tab.run('document.querySelector(".widget-large .widget-vehicle b").textContent'), secondVehicle.nickName);
   assert.equal(await tab.run('!!document.querySelector(".widget-level.fuel")'), false);

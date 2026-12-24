@@ -240,7 +240,8 @@ html[data-theme=dark] .tile-actions button[data-warm] span { color: #ffc3a2; bac
   z-index: 1; border-radius: 50%; background: rgba(var(--accent-rgb),.16); }
 .map-pin svg { width: 35px; height: 35px; border: 2px solid white; padding: 6px; color: var(--on-accent); background: var(--accent);
   border-radius: 50%; box-shadow: 0 2px 6px #1d4f9433; }
-html[data-theme=dark] .demo-roads {
+html[data-theme=dark] .demo-roads:not(:where([data-widget-theme=light] *)),
+.widget[data-widget-theme=dark] .demo-roads {
   --map-land: #29343b; --map-park: #233d36; --map-park-light: #2a4138; --map-water: #254a61;
   --map-minor: #40505a; --map-major: #536777; --map-arterial: #687783;
 }

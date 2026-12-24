@@ -84,15 +84,10 @@ struct WidgetCard {
   private get detailLabel(): number { return this.compact ? 10 : this.metrics.tier === 2 ? 12 : 11; }
   private get detailValue(): number { return this.compact ? 12 : this.metrics.tier === 2 ? 16 : 14; }
   private get socSize(): number {
-    if (this.large) return this.splitRange ? 11 : 13;
     return this.small ? (this.compact ? 12 : 14) : (this.compact ? 14 : 16);
   }
-  private get rangeSize(): number {
-    if (!this.large) return this.metrics.range;
-    if (this.splitRange) return this.compact ? 14 : this.metrics.tier === 2 ? 19 : 17;
-    return Math.min(this.metrics.range, this.metrics.tight ? 20 : this.compact ? 24 : this.metrics.tier === 2 ? 32 : 28);
-  }
-  private get carHeight(): number { return this.compact ? 56 : this.metrics.tier === 2 ? 82 : 70; }
+  private get rangeSize(): number { return this.metrics.range; }
+  private get summaryHeight(): number { return this.compact ? 56 : this.metrics.tier === 2 ? 82 : 70; }
   private get actionGap(): number { return this.small ? 3 : this.metrics.tight ? 1 : 2; }
   private get titleSize(): number { return this.small ? (this.compact ? 11 : 12) : this.compact ? 12 : this.large ? 15 : 13; }
   private get dark(): boolean { return this.colorScheme === 'dark'; }
@@ -141,33 +136,17 @@ struct WidgetCard {
   @Builder distance(value: string, label: string) {
     Text(value.endsWith(' km') ? value.substring(0, value.length - 3).trim() : value)
       .fontColor(this.ink).fontWeight(FontWeight.Bold).fontSize(this.rangeSize)
-      .minFontSize(this.large && this.splitRange ? 10 : 13).maxFontSize(this.rangeSize).maxLines(1).flexShrink(1)
+      .minFontSize(13).maxFontSize(this.rangeSize).maxLines(1).flexShrink(1)
       .accessibilityText(label + ' ' + value)
     if (value.endsWith(' km')) {
-      Text('km').fontSize(this.small || (this.large && this.splitRange) ? 9 : this.large ? 11 : 12)
-        .margin({ bottom: this.large ? 0 : this.small ? 3 : 5 }).fontColor(this.muted).accessibilityLevel('no')
+      Text('km').fontSize(this.small ? 9 : 12)
+        .margin({ bottom: this.small ? 3 : 5 }).fontColor(this.muted).accessibilityLevel('no')
     }
   }
 
   @Builder socText() {
     Text(this.soc).fontSize(this.socSize).minFontSize(9).maxFontSize(this.socSize)
       .flexShrink(1).fontWeight(FontWeight.Medium).fontColor(this.ink).maxLines(1).accessibilityText('电量 ' + this.soc)
-  }
-
-  @Builder energy() {
-    Row({ space: this.splitRange ? 2 : 4 }) {
-      // A combined extended-range estimate isn't an electric-only distance.
-      if (!this.fuel || this.splitRange) {
-        this.icon($r('app.media.widget_icon_bolt'), this.electricInk, this.splitRange ? 13 : 17)
-      }
-      this.distance(this.splitRange ? this.electricRange : this.rangeValue, this.splitRange ? '纯电续航' : this.rangeLabel)
-      this.socText()
-      if (this.splitRange) {
-        Image($r('app.media.widget_icon_drop')).width(13).height(13).margin({ left: this.compact ? 1 : 3 })
-          .fillColor(this.fuelInk).objectFit(ImageFit.Contain).accessibilityLevel('no')
-        this.distance(this.fuelRange, '燃油续航')
-      }
-    }.width('100%').layoutWeight(1).constraintSize({ maxHeight: this.rangeSize * 1.25 })
   }
 
   @Builder charge() {
@@ -188,7 +167,7 @@ struct WidgetCard {
         Text(this.vehicleName || 'LeapMore').layoutWeight(1).maxLines(1).fontSize(this.titleSize)
           .minFontSize(9).maxFontSize(this.titleSize).fontWeight(FontWeight.Medium).fontColor(this.ink)
       }
-      if (!this.large && this.showTime) {
+      if (this.showTime) {
         this.timestamp()
       }
       if (this.sentry) { this.sentryBadge() }
@@ -197,9 +176,6 @@ struct WidgetCard {
           .backgroundColor(!this.stale && (this.state === '已驻车' || this.state === '行驶中') ? this.accent : this.muted)
         Text(this.state).layoutWeight(this.directFeedback ? 3 : 0).fontColor(this.directFeedback ? this.ink : this.muted)
           .fontSize(this.small ? 9 : 11).minFontSize(8).maxFontSize(this.small ? 9 : 11).maxLines(this.directFeedback ? 2 : 1)
-      }
-      if (this.large && this.showTime) {
-        this.timestamp()
       }
     }.width('100%')
   }
@@ -214,7 +190,7 @@ struct WidgetCard {
       .width(width).height('100%').objectFit(ImageFit.Contain).accessibilityLevel('no')
   }
 
-  @Builder compactOverview() {
+  @Builder overview() {
     Row({ space: this.small ? 2 : 6 }) {
       Column() {
         if (this.splitRange) {
@@ -231,35 +207,23 @@ struct WidgetCard {
       }.height('100%').layoutWeight(1).alignItems(HorizontalAlign.Start).justifyContent(FlexAlign.Center)
       // Let the readings use the full width when the launcher compresses the form.
       if (!this.small && !this.compact && this.hasArt) { this.vehicleImage('29%') }
-      Column({ space: this.metrics.tight ? 1 : 4 }) {
+      Column({ space: this.metrics.tight || (this.large && !!this.fuel) ? 1 : 4 }) {
         Row({ space: 2 }) {
           this.icon($r('app.media.widget_icon_battery'), this.soc === '—' ? this.muted : this.electricInk, this.small ? 15 : 21)
           this.socText()
         }.width('100%').justifyContent(FlexAlign.End)
+        if (this.large && this.fuel) {
+          Row({ space: 2 }) {
+            this.icon($r('app.media.widget_icon_fuel'), this.fuelInk, 12)
+            Text(this.fuel).fontSize(this.detailLabel).fontColor(this.muted).maxLines(1)
+              .accessibilityText('油量 ' + this.fuel)
+          }.width('100%').justifyContent(FlexAlign.End)
+        }
         Row({ space: 2 }) {
           this.icon($r('app.media.widget_icon_plug'), this.chargeInk, this.small ? 11 : 14)
           this.charge()
         }.width('100%').justifyContent(FlexAlign.End)
       }.width(this.small ? '46%' : '30%').alignItems(HorizontalAlign.End)
-    }.width('100%').layoutWeight(1)
-  }
-
-  @Builder largeOverview() {
-    Row({ space: 6 }) {
-      Column({ space: this.metrics.tight ? 0 : this.compact ? 1 : 3 }) {
-        this.energy()
-        Row({ space: this.compact ? 4 : 7 }) {
-          if (this.splitRange) {
-            Text((this.rangeLabel === '剩余续航' || this.rangeLabel === '续航' ? '总' : this.rangeLabel) + ' ' + this.rangeValue)
-              .fontSize(11).minFontSize(8).maxFontSize(11).fontColor(this.muted).maxLines(1)
-              .accessibilityText('总续航 ' + this.rangeValue)
-          } else if (this.rangeLabel !== '剩余续航' && this.rangeLabel !== '续航') {
-            Text(this.rangeLabel).fontSize(10).fontColor(this.muted).maxLines(1)
-          }
-          this.charge()
-        }.width('100%')
-      }.height('100%').layoutWeight(1).alignItems(HorizontalAlign.Start).justifyContent(FlexAlign.Center)
-      if (this.hasArt) { this.vehicleImage(this.splitRange ? '42%' : '46%') }
     }.width('100%').layoutWeight(1)
   }
 
@@ -298,7 +262,6 @@ struct WidgetCard {
       this.metric('车门', this.locked === '锁状态未知' ? '—' : this.locked)
       this.metric('车内温度', this.inside)
       if (this.odometer) { this.metric('总里程', this.odometer) }
-      if (this.fuel) { this.metric('油量', this.fuel) }
     }.width('100%')
   }
 
@@ -307,10 +270,10 @@ struct WidgetCard {
       .width('100%').height('100%').objectFit(ImageFit.Cover).accessibilityLevel('no')
     Row() {}.width('100%').height('100%').opacity(0.95).accessibilityLevel('no')
       .linearGradient({ direction: GradientDirection.Right,
-        colors: [[this.overviewColor, 0], [this.overviewColor, 0.43], [Color.Transparent, 0.76]] })
-    Row() {}.width('100%').height('24%').accessibilityLevel('no')
+        colors: [[this.overviewColor, 0], [this.overviewColor, 0.47], [Color.Transparent, 0.76]] })
+    Row() {}.width('100%').height('57%').accessibilityLevel('no')
       .linearGradient({ direction: GradientDirection.Bottom,
-        colors: [[this.overviewColor, 0], [Color.Transparent, 1]] })
+        colors: [[this.overviewColor, 0], [this.overviewColor, 0.46], [Color.Transparent, 1]] })
   }
 
   @Builder exampleLocation() {
@@ -354,10 +317,10 @@ struct WidgetCard {
         Column() {
           this.header()
           if (this.large) {
-            Column() { this.largeOverview() }.width('100%').height(this.carHeight)
+            Column() { this.overview() }.width('100%').height(this.summaryHeight)
             this.details()
           } else {
-            this.compactOverview()
+            this.overview()
           }
         }.width('100%').height('100%')
           .padding({ left: this.metrics.side, right: this.metrics.side,
