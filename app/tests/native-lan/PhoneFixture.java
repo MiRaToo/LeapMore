@@ -109,6 +109,10 @@ final class PhoneFixture {
         check(lease.active(pair,phone,now) && !lease.active(pair,phone,deadline));
         saved = PairedKeyGrant.Lease.decode(new JSONObject(lease.encode().toString()));
         check(lease.equals(saved));
+        if (pair.shareUntil() == 0) {
+            check(saved.validUntil() == PairedKeyGrant.NO_EXPIRY);
+            check(saved.active(pair,phone,now + 30L*86_400_000L));
+        }
         // A consumed reply cannot be used twice or with a different account.
         try { envelope.open(sealed); throw new AssertionError(); }
         catch (java.security.GeneralSecurityException expected) { }

@@ -58,6 +58,7 @@ final class VehicleKeyConnection {
     private long shareExpiresAt;
     private Link active;
     private Credential configured;
+    private boolean connectionIssue;
     private boolean foreground;
     private boolean serviceRunning;
     private boolean serviceRequested;
@@ -136,7 +137,7 @@ final class VehicleKeyConnection {
     private void watchExpiry(long until) {
         main.removeCallbacks(expireShare);
         shareExpiresAt = until;
-        if (until > 0) main.postDelayed(expireShare, Math.max(0, until - System.currentTimeMillis()));
+        if (until > 0 && until != PairedKeyGrant.NO_EXPIRY) main.postDelayed(expireShare, Math.max(0, until - System.currentTimeMillis()));
     }
 
     private SharedPreferences vault() {
@@ -240,6 +241,7 @@ final class VehicleKeyConnection {
             if (active != null) active.close("蓝牙钥匙已更新。");
             main.removeCallbacks(reconnect);
             configured = key;
+            connectionIssue = false;
             watchExpiry(key.sharedUntil() == null ? 0 : key.sharedUntil());
             reconnectDelay = 5_000;
             serviceRequested = false;
@@ -398,7 +400,8 @@ final class VehicleKeyConnection {
                 long deadline = PairedKeyGrant.integer(call.getData(),"validUntil");
                 Boolean unlock = call.getBoolean("autoUnlock"), lock = call.getBoolean("autoLock");
                 Zone zone = Zone.parse(call.getString("zone",""));
-                PairedKeyGrant.check(zone != null && unlock != null && lock != null && deadline > System.currentTimeMillis());
+                PairedKeyGrant.check(zone != null && unlock != null && lock != null && deadline > System.currentTimeMillis()
+                    && PairedKeyGrant.withinGrant(deadline, request.pair()));
                 finishing = true;
                 approvals.execute(() -> {
                     try {
@@ -455,6 +458,7 @@ final class VehicleKeyConnection {
             PairedKeyGrant.check(until > System.currentTimeMillis());
             Credential.save(context, approved);
             configured = approved;
+            connectionIssue = false;
             cancelPending();
             watchExpiry(until);
             main.removeCallbacks(review);
@@ -540,7 +544,7 @@ final class VehicleKeyConnection {
                 return;
             }
             call.resolve(key != null && key.matches(call) && (!key.paused() || accessUntil(key) >= 0)
-                ? key.status().put("running", !key.paused() && serviceRunning)
+                ? key.status().put("running", !key.paused() && serviceRunning).put("connectionIssue", connectionIssue)
                 : new JSObject().put("enabled", false));
         });
     }
@@ -788,7 +792,7 @@ final class VehicleKeyConnection {
             trace = new VehicleKeyDiagnostics(context, key.visibleAccount(), vin, restoring);
         }
 
-        boolean background() { return restoring || (ready && key.automatic()); }
+        boolean background() { return restoring || ready; }
 
         void scan() {
             trace.note(Step.SCAN);
@@ -838,6 +842,8 @@ final class VehicleKeyConnection {
         @Override public void onConnectionStateChange(BluetoothGatt source, int status, int state) {
             onGatt(source, () -> {
                 if (status != BluetoothGatt.GATT_SUCCESS || state == BluetoothProfile.STATE_DISCONNECTED) {
+                    // A routine disconnect or an out-of-range scan is not a failed setup.
+                    if (status != BluetoothGatt.GATT_SUCCESS && authStarted && !ready && radioReady()) connectionIssue = true;
                     trace.note(Step.LINK_LOST, status);
                     close("车辆蓝牙已断开。");
                 } else if (state == BluetoothProfile.STATE_CONNECTED && !discovering) {
@@ -1039,11 +1045,11 @@ final class VehicleKeyConnection {
                         key = key.confirmed(configured.zone());
                         Credential.save(context, key);
                         configured = key;
-                        if (key.automatic()) ensureService();
-                        else if (!restoring || serviceRunning) VehicleKeyService.stop(context);
+                        ensureService();
                     } catch (Exception e) { close("无法安全保存蓝牙钥匙。"); return; }
                 }
                 ready = true;
+                connectionIssue = false;
                 trace.note(Step.READY);
                 trace.save();
                 reconnectDelay = 5_000;
@@ -1164,8 +1170,8 @@ final class VehicleKeyConnection {
         boolean matchesGrant(PluginCall call) {
             return matches(call) && (lease == null || lease.grantId().equals(call.getString("grantId")));
         }
-        boolean automatic() { return autoUnlock || autoLock; }
-        boolean waitForVehicle() { return !paused && (pending || automatic()); }
+        // Connection lifetime is independent of the vehicle's automatic lock settings.
+        boolean waitForVehicle() { return !paused; }
         Credential pause() {
             return new Credential(vin, account, device, address, publicKey, card, template, proof, modernCar, minor,
                 autoUnlock, autoLock, sharedUntil, pending, keyType, zone, appliedZone, true, lease);

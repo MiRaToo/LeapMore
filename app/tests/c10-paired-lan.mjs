@@ -25,6 +25,7 @@ function install() {
     methods:['registration','getPassiveKey','getSession','beginAuthorization','finishAuthorization','cancelAuthorization',
       'disableKey','connectKey','disconnectKey','addListener','removeListener','suspendAuthorization','setKeyZone'],
     events,
+    failConnection() { state.connectionIssue = true; document.dispatchEvent(new Event('visibilitychange')); },
     record:()=> !state.paused ? 'none' : state.resumePending ? 'pending' : 'paused',
     async call(method,options,connection) {
       if (method==='getPassiveKey') return {...state};
@@ -57,7 +58,7 @@ function install() {
       }
       if (method==='connectKey') {
         if (!state.enabled || !options.usePairedKey || options.grantId !== state.grantId) throw Error('missing grant');
-        state.pending = false;
+        state.pending = state.connectionIssue = false;
         events.push('mock-vehicle');
         session = {accountId:options.accountId,vin:options.vin,sessionId:options.sessionId,authenticated:true,
           connected:true,locked:true,features:['key'],passiveKey:{...state}};
@@ -110,7 +111,8 @@ export async function installPairedPhone(tab,url,directory) {
           assert.equal(await tab.run('document.querySelector(\'input[aria-label="关闭自动解闭锁"]\').checked'), true);
           await capture(tab,label === '开通蓝牙钥匙'?'android-apply':'android-continue');
           await pressButton(tab,label);
-          await shows(tab,'本机已保存钥匙');
+          await until(tab, '!!document.querySelector(".bluetooth-key-card [aria-checked=true]")', 'saved key');
+          assert.doesNotMatch(await tab.run('document.body.innerText'), /本机授权至|已保存钥匙|连接本车蓝牙|蓝牙未连接/);
           assert.equal(await tab.run('document.querySelector('+JSON.stringify(toggle)+').getAttribute("aria-checked")'),'true');
           assert.equal(await tab.run('document.body.innerText.includes("已通过车辆蓝牙认证")'),false);
         }
@@ -119,8 +121,10 @@ export async function installPairedPhone(tab,url,directory) {
         await tab.click(toggle);
         await pressButton(tab,'暂停本机钥匙');
         await approve('续用本机钥匙');
-        await pressButton(tab,'连接本车蓝牙');
-        await shows(tab,'本机已通过车辆蓝牙认证');
+        await tab.run('pairedLab.failConnection()');
+        await shows(tab,'车辆蓝牙连接失败');
+        await tab.click('.bluetooth-key-card > .row');
+        await until(tab,'pairedLab.events.includes("mock-vehicle") && !document.querySelector(".bluetooth-key-card dialog[open]")','vehicle confirmed');
         await tab.click(toggle);
         await pressButton(tab,'暂停本机钥匙');
         await approve('续用本机钥匙');

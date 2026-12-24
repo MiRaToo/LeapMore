@@ -343,7 +343,7 @@ private final class IOSVehicleKeyConnection: NSObject, @preconcurrency CBCentral
         }
 
         var background: Bool {
-            phase == .ready ? configurationConfirmed && mode.automatic : restoring
+            phase == .ready ? configurationConfirmed : restoring
         }
 
         var readback: [String: Any] {
@@ -374,6 +374,7 @@ private final class IOSVehicleKeyConnection: NSObject, @preconcurrency CBCentral
         didSet { link?.trace.note("开始连接蓝牙钥匙") }
     }
     private var enrollment = VehicleKeyEnrollment.load()
+    private var connectionIssue = false
     private var pauseWritePending = false
     private var timeout: DispatchWorkItem?
     private var deadlineID: UUID?
@@ -521,7 +522,7 @@ private final class IOSVehicleKeyConnection: NSObject, @preconcurrency CBCentral
         if enrollment?.paused == true && enrollment?.approval != nil { return }
         let share = (link?.identity ?? enrollment?.identity)?.shareExpiresAt ?? 0
         let lease = Double(enrollment?.approval?.validUntil ?? 0)
-        guard let expiry = [share, lease].filter({ $0 > 0 }).min() else { return }
+        guard let expiry = [share, lease].filter({ $0 > 0 && $0 != Double(PhoneApproval.noExpiry) }).min() else { return }
         let timer = Timer(timeInterval: max(0, expiry / 1000 - Date().timeIntervalSince1970), target: self,
                           selector: #selector(checkAuthorization(_:)), userInfo: nil, repeats: false)
         shareExpiry = timer
@@ -551,6 +552,7 @@ private final class IOSVehicleKeyConnection: NSObject, @preconcurrency CBCentral
         guard let enrollment, enrollment.matches(call, paired: paired), enrollment.paused != true || enrollment.identity.isAuthorized
         else { call.resolve(["enabled": false]); return }
         var status = enrollment.status
+        status["connectionIssue"] = connectionIssue
         status["running"] = enrollment.canReconnect && central?.state == .poweredOn
         call.resolve(status)
     }
@@ -623,8 +625,7 @@ private final class IOSVehicleKeyConnection: NSObject, @preconcurrency CBCentral
                   pending.pair.vin == call.getString("vin"),
                   let receipt = call.getString("receiptId"), let grant = call.getString("grantId"),
                   let deadline = call.getDouble("validUntil"), let limit = Int64(exactly: deadline),
-                  limit > PhoneApproval.now, limit <= pending.started + PhoneApproval.leaseMS + 30_000,
-                  pending.pair.shareUntil == 0 || limit <= pending.pair.shareUntil,
+                  limit > PhoneApproval.now, PhoneApproval.withinGrant(limit, pending.pair),
                   let zone = call.getString("zone").flatMap(VehicleKeyZone.init(rawValue:)),
                   let unlock = call.getBool("autoUnlock"), let lock = call.getBool("autoLock")
             else { throw PhoneApproval.Failure.mismatch }
@@ -668,6 +669,7 @@ private final class IOSVehicleKeyConnection: NSObject, @preconcurrency CBCentral
             stopReview()
             reconnect?.cancel()
             enrollment = key
+            connectionIssue = false
             pauseWritePending = false
             validated = lease
             watchShareExpiry()
@@ -776,6 +778,7 @@ private final class IOSVehicleKeyConnection: NSObject, @preconcurrency CBCentral
         stopReview()
         validated = nil
         enrollment = nil
+        connectionIssue = false
         pauseWritePending = false
         shareExpiry?.invalidate()
         shareExpiry = nil
@@ -820,6 +823,7 @@ private final class IOSVehicleKeyConnection: NSObject, @preconcurrency CBCentral
         reconnect?.cancel()
         close("蓝牙钥匙已更新。", retry: false)
         enrollment = saved
+        connectionIssue = false
         watchShareExpiry()
         var status = saved.status
         status["running"] = saved.canReconnect && central?.state == .poweredOn
@@ -1054,7 +1058,14 @@ private final class IOSVehicleKeyConnection: NSObject, @preconcurrency CBCentral
             return
         }
         // A lone nearby device or a strong signal isn't evidence of identity.
-        guard !link.restoring else { return }
+        // Offer a picker only once an actual candidate could not be identified.
+        if link.restoring {
+            if link.discovery != nil && !connectionIssue {
+                connectionIssue = true
+                notify("sessionChanged", [:])
+            }
+            return
+        }
         let id = peripheral.identifier
         guard link.candidates[id] != nil || link.candidates.count < 20 else { return }
         let name = (advertisementData[CBAdvertisementDataLocalNameKey] as? String ?? peripheral.name ?? "")
@@ -1301,6 +1312,7 @@ private final class IOSVehicleKeyConnection: NSObject, @preconcurrency CBCentral
                 link.pending = nil
                 close("车辆拒绝了蓝牙指令。")
             } else if link.phase == .authenticating {
+                connectionIssue = true
                 if link.restoring && link.discovery != nil { close("车辆未确认首次连接，请手动选择本车蓝牙。", retry: false) }
                 else { close("车辆拒绝了蓝牙钥匙认证。", retry: false) }
             } else if link.phase == .configuring {
@@ -1374,6 +1386,7 @@ private final class IOSVehicleKeyConnection: NSObject, @preconcurrency CBCentral
             guard storeBinding(link, confirmed: confirmed) else { return }
             cancelTimeout()
             link.phase = .ready
+            connectionIssue = false
             if confirmed { link.trace.note("蓝牙钥匙已就绪") }
             else {
                 link.trace.note("钥匙已认证，自动解闭锁设置待确认")

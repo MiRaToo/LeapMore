@@ -50,7 +50,7 @@ public class VehicleKeyProtocolTest {
             assertNotNull(restored);
             assertTrue(restored.pending());
             assertTrue(restored.waitForVehicle());
-            assertFalse(restored.automatic());
+            assertFalse(restored.autoUnlock() || restored.autoLock());
             assertEquals(Long.valueOf(0), restored.sharedUntil());
             assertTrue(restored.status().getBoolean("enabled"));
             assertFalse(restored.status().has("connected"));
@@ -77,7 +77,7 @@ public class VehicleKeyProtocolTest {
             assertEquals(Zone.FAR, newerSelection.appliedZone());
             assertTrue(newerSelection.status().getBoolean("zonePending"));
             assertFalse(confirmed.pending());
-            assertFalse(confirmed.waitForVehicle());
+            assertTrue(confirmed.waitForVehicle());
             var legacy = confirmed.encode();
             legacy.remove("paused");
             legacy.remove("pending");

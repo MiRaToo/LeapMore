@@ -31,7 +31,7 @@ export type KeyMode = { autoUnlock: boolean; autoLock: boolean };
 export type KeySettings = KeyMode & { zone: 'default' | 'near' | 'far' };
 type KeyZone = KeySettings['zone'];
 type KeyRuntime = { enabled: boolean; paused?: boolean; running?: boolean; pending?: boolean; resumePending?: boolean;
-  firstDiscovery?: boolean; zonePending?: boolean; configurationPending?: boolean; configurationIssue?: 'timeout' | 'rejected' } & Partial<KeySettings & KeyLease>;
+  connectionIssue?: boolean; firstDiscovery?: boolean; zonePending?: boolean; configurationPending?: boolean; configurationIssue?: 'timeout' | 'rejected' } & Partial<KeySettings & KeyLease>;
 type KeyTicket = Awaited<ReturnType<LiveVehicleClient['getBluetoothKey']>>;
 
 // The native driver checks the stored account, device, vehicle and role independently.

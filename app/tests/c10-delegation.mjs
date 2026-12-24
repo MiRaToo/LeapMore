@@ -32,7 +32,7 @@ function installLab(platform, purpose, scenario, boot) {
     if (!ok) { window.forbiddenCalls.push('invalid-mobile-operation'); throw new Error('fixture assertion'); }
   }
   function update(options) {
-    Object.assign(local, { enabled:true, paused:false, pending:false, firstDiscovery:false, running:true,
+    Object.assign(local, { enabled:true, paused:false, pending:false, firstDiscovery:false, connectionIssue:false, running:true,
       autoUnlock: options.autoUnlock, autoLock: options.autoLock });
     connection = { accountId:scope, vin, connected:true, authenticated:true,
       features:['key'], sessionId:options.sessionId, passiveKey:{...local}, locked:true };
@@ -69,7 +69,12 @@ function installLab(platform, purpose, scenario, boot) {
     },
     revoke: async () => (await pipe('test/revoke', {})).result,
     setOffline(value) { offline = value; },
-    replaceSession() { connection.passiveKey.grantId = crypto.randomUUID(); },
+    replaceSession() { connection.passiveKey.grantId = crypto.randomUUID(); local.connectionIssue = true; },
+    near() {
+      if (platform === 'ios') local.connectionIssue = true; // unidentified peripheral
+      else update({ ...local, sessionId:crypto.randomUUID() }); // native automatic connection
+      document.dispatchEvent(new Event('visibilitychange'));
+    },
     align: async () => (await pipe('test/align', {})).result,
     result: async () => (await pipe('test/finish', {})).result,
     get state() { return { ...local }; },
@@ -220,12 +225,17 @@ async function caseFor(installFixture, platform, kind, purpose, scenario) {
         assert.equal(await tab.run('c10Fixture.state.paused && !c10Fixture.state.enabled'), true);
         assert.deepEqual(await tab.run('keyEvents'),['bluetooth/status','beginAuthorization','bluetooth/authorize','cancelAuthorization']);
       } else {
-        await shows(tab, '本机已保存钥匙');
+        await until(tab,'document.querySelector(".bluetooth-key-card [role=switch]")?.getAttribute("aria-checked")==="true"','saved, switch on');
+        assert.doesNotMatch(await tab.run('document.body.innerText'), /本机已保存|本机授权至|连接本车蓝牙|蓝牙未连接|手动选择本车蓝牙/);
         const state = await tab.run('c10Fixture.state');
         assert.equal(state.pending, true);
         assert.equal(state.zone, purpose === 'continue' ? 'far' : 'default');
         assert.equal(await tab.run('document.body.innerText.includes("本机已通过车辆蓝牙认证")'), false);
-        await pressButton(tab,platform === 'ios' ? '手动选择本车蓝牙' : '连接本车蓝牙');
+        await tab.run('c10Fixture.near()');
+        if (platform === 'ios') {
+          await shows(tab,'手动选择本车蓝牙');
+          await tab.click('.bluetooth-key-card > .row');
+        }
         if (platform === 'ios') {
           await shows(tab,'模拟 C10 蓝牙');
           if (scenario === 'cancel') {
@@ -237,15 +247,15 @@ async function caseFor(installFixture, platform, kind, purpose, scenario) {
           }
           await tab.run('[...document.querySelectorAll("button")].find(e=>e.innerText.includes("模拟 C10 蓝牙")).click()');
         }
-        await shows(tab, '本机已通过车辆蓝牙认证');
+        await until(tab,'!c10Fixture.state.pending && !document.querySelector(".bluetooth-key-card dialog[open]")','native vehicle confirmed');
+        assert.doesNotMatch(await tab.run('document.body.innerText'), /本机已通过|蓝牙已连接|本机授权至|连接本车蓝牙/);
         if (platform === 'android' && kind === 'ha') await capture(tab, 'sim-c10-connected-' + purpose);
         assert.equal(await tab.run('c10Fixture.state.pending'), false);
         if (scenario === 'stale') {
           await tab.run('c10Fixture.replaceSession(); document.dispatchEvent(new Event("visibilitychange"))');
-          await shows(tab,'已保留本机钥匙，等待连接车辆');
-          assert.equal(await tab.run('document.body.innerText.includes("本机已通过车辆蓝牙认证")'),false);
-          await pressButton(tab,'连接本车蓝牙');
-          await shows(tab,'本机已通过车辆蓝牙认证');
+          await shows(tab,'车辆蓝牙连接失败');
+          await tab.click('.bluetooth-key-card > .row');
+          await until(tab,'!c10Fixture.state.connectionIssue && !document.querySelector(".bluetooth-key-card dialog[open]")','retry succeeded');
         }
         await tab.click('[aria-label="感应区设置"]');
         const full = scenario === 'ok';
@@ -271,7 +281,7 @@ async function caseFor(installFixture, platform, kind, purpose, scenario) {
             await tab.run('document.dispatchEvent(new Event("visibilitychange"))');
           }
           await until(tab,'keyEvents.includes("suspendAuthorization")', 'suspend on lost lease');
-          await until(tab,'!document.body.innerText.includes("本机已通过车辆蓝牙认证")', 'no stale BLE UI');
+          await until(tab,'!document.querySelector(".bluetooth-key-card [aria-checked=true]")', 'no stale BLE UI');
           assert.equal(await tab.run('c10Fixture.state.paused && !c10Fixture.state.enabled'),true);
           assert.equal(await tab.run('keyEvents.filter(e=>e==="suspendAuthorization").length'),1);
           assert.equal(await tab.run('keyEvents.includes("disableKey")'),false);
@@ -283,7 +293,7 @@ async function caseFor(installFixture, platform, kind, purpose, scenario) {
           await wait(240);
           assert.equal(await tab.run('c10Fixture.state.validUntil'),original);
           assert.equal(await tab.run('keyEvents.includes("suspendAuthorization")'),false);
-          await shows(tab, '本机已通过车辆蓝牙认证');
+          assert.equal(await tab.run('document.querySelector(".bluetooth-key-card [role=switch]")?.getAttribute("aria-checked")'), 'true');
         }
         const events = await tab.run('keyEvents');
         assert.equal(events.filter(e=>e==='vehicle-confirmed').length, 1 + modes.length + (scenario === 'stale' ? 1 : 0));

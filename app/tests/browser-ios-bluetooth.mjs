@@ -20,7 +20,7 @@ export function installFixture(records) {
     LeapSettings: ['checkBluetooth', 'setEdgeBackEnabled', 'saveText', 'saveCsv'],
   };
   const listeners = new Map();
-  const key = { enabled: true, pending: true, firstDiscovery: true, running: true, autoUnlock: true, autoLock: true };
+  const key = { enabled: true, pending: true, firstDiscovery: true, connectionIssue: true, running: true, autoUnlock: true, autoLock: true };
   const candidates = ['111111', '222222'].map(end => ({ name: '车辆蓝牙', id: '00000000-0000-4000-8000-000000' + end }));
   const selections = window.selections = [];
   const disconnected = window.disconnected = [];
@@ -113,7 +113,7 @@ export function installFixture(records) {
     location.hash = '/home?panel=control';
   };
   window.confirmKey = () => {
-    key.pending = key.firstDiscovery = false;
+    key.pending = key.firstDiscovery = key.connectionIssue = false;
     session = { ...attempt, connected: true, authenticated: true, features: ['key'], passiveKey: key };
     attempt.resolve(session);
   };
@@ -190,7 +190,7 @@ export async function checkIOSBluetooth(b, records) {
   await choose();
   await until('window.selections.length === 4');
   await b.run('window.acceptSelection(); window.confirmKey()');
-  await until(`!document.querySelector('${sheet}') && document.body.innerText.includes('蓝牙已连接')`);
+  await until(`!document.querySelector('${sheet}') && !!document.querySelector('.bluetooth-key-card [aria-checked=true]') && !document.body.innerText.includes('手动选择本车蓝牙')`);
   const selections = await b.run('window.selections');
   assert.equal(new Set(selections.map(s => s.sessionId)).size, 4);
   assert.ok(selections.every(s => s.candidateId.endsWith('222222')));
@@ -233,7 +233,7 @@ export async function checkIOSBluetooth(b, records) {
   // must either remove the local record or request a new direct certificate.
   for (const action of ['remove', 'enroll']) {
     await b.run('window.returnToDirect()');
-    await until(`document.querySelector('.control-menu [aria-label="蓝牙钥匙"]')?.innerText.includes('已暂停')`);
+    await until(`document.querySelector('.control-menu [aria-label="蓝牙钥匙"]') !== null`);
     await b.click('.control-menu [aria-label="蓝牙钥匙"]');
     await until(`document.body.innerText.includes("移除已暂停的钥匙")`);
     assert.equal(await b.run(`document.querySelector('.bluetooth-key-card [role=switch]').getAttribute('aria-checked')`), 'false');
@@ -251,9 +251,9 @@ export async function checkIOSBluetooth(b, records) {
       await until(`document.querySelector('${sheet} .btn.accent')?.innerText.includes('重新开通')`);
       assert.deepEqual(await b.run('window.migration'), ['remove']);
       await b.click(sheet + ' .btn.accent');
-      await until(`!document.querySelector('${sheet}') && document.body.innerText.includes('等待蓝牙就绪')`);
+      await until(`!document.querySelector('${sheet}') && !!document.querySelector('.bluetooth-key-card [aria-checked=true]')`);
       assert.deepEqual(await b.run('window.migration'), ['remove', 'sync', 'save']);
-      assert.match(await b.run('document.body.innerText'), /本机已保存钥匙/);
+      assert.doesNotMatch(await b.run('document.body.innerText'), /本机已保存钥匙|蓝牙未连接|本机授权至|连接本车蓝牙/);
       assert.doesNotMatch(await b.run('document.body.innerText'), /蓝牙已连接|待近车认证/);
       assert.equal(await b.run(`document.querySelector('.bluetooth-key-card [role=switch]').getAttribute('aria-checked')`), 'true');
       await b.click('.bluetooth-key-card [aria-label="解闭锁方式"]');

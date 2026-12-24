@@ -43,7 +43,7 @@ export interface Vehicle {
   grants?: { control: boolean; location: boolean; mileage: boolean };
   // control is the device setting only. The effective rights still come from grants and live state.
   backendAccess?: { media: boolean; bluetoothStatus: boolean; historyOnly: boolean; control?: boolean;
-    keyRecovery?: 'manual-v1'; keyDiscovery?: 'corebluetooth-v1' };
+    keyRecovery?: 'manual-v1'; keyValidity?: 'vehicle-v1'; keyDiscovery?: 'corebluetooth-v1' };
   recording?: BackendRecording;
 }
 

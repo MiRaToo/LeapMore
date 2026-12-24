@@ -12,7 +12,11 @@ import org.json.JSONObject;
 // verify a vehicle certificate or inspect the official app's data.
 final class PairedKeyGrant {
     private PairedKeyGrant() {}
-    static final long MAX_LEASE = 24L * 60 * 60 * 1000;
+    // Same wire marker as app_phone_keys.py. A finite vehicle share still wins.
+    static final long NO_EXPIRY = 253_402_300_799_000L;
+    static boolean withinGrant(long until, Pair pair) {
+        return until > 0 && until <= NO_EXPIRY && (pair.shareUntil == 0 || until <= pair.shareUntil);
+    }
     static final String PROTOCOL = "paired-android-v1";
 
     static void check(boolean value) throws GeneralSecurityException {
@@ -112,8 +116,7 @@ final class PairedKeyGrant {
         boolean active(Pair pair, String phone, long now) {
             return scope.equals(pair.scope) && ref.equals(pair.ref) && binding.equals(pair.binding)
                 && installation.equals(phone) && uuid(grantId) && issuedAt > 0 && issuedAt <= now + 30_000
-                && now < validUntil && validUntil <= issuedAt + MAX_LEASE + 30_000
-                && (pair.shareUntil == 0 || validUntil <= pair.shareUntil);
+                && now < validUntil && withinGrant(validUntil, pair);
         }
         boolean revoked(JSONObject reply) throws Exception {
             return !PROTOCOL.equals(reply.opt("delegation")) || !"allowed".equals(reply.opt("door_access"))
@@ -121,8 +124,10 @@ final class PairedKeyGrant {
                 || integer(reply, "valid_until") < validUntil;
         }
         boolean due(JSONObject status, long now) throws Exception {
-            return now >= issuedAt && now < validUntil && validUntil - now <= 6L * 60 * 60 * 1000
-                && !revoked(status) && integer(status, "valid_until") > validUntil;
+            // Migrate previously time-limited approvals via signed continuation only.
+            if (now < issuedAt || now >= validUntil || revoked(status)) return false;
+            long next = integer(status, "valid_until");
+            return next > validUntil && (next == NO_EXPIRY || validUntil - now <= 6L * 60 * 60 * 1000);
         }
         long renewalLimit(Pending attempt, JSONObject response, long now) throws Exception {
             attempt.validate(now);
@@ -133,8 +138,7 @@ final class PairedKeyGrant {
             long expires = integer(response, "expires_at"), limit = integer(response, "valid_until");
             check(uuid(receipt) && !attempt.request.equals(receipt) && !grantId.equals(receipt)
                 && expires > now && expires <= Math.min(attempt.started + 60_000, limit)
-                && limit > validUntil && limit <= attempt.started + MAX_LEASE + 30_000
-                && (attempt.pair.shareUntil == 0 || limit <= attempt.pair.shareUntil));
+                && limit > validUntil && withinGrant(limit, attempt.pair));
             return limit;
         }
         JSONObject encode() throws org.json.JSONException {

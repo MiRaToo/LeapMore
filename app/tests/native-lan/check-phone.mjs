@@ -103,6 +103,8 @@ async function exercise(kind, initial) {
     connection = {accountScope:scope,kind,token:paired.token,instanceId:paired.instance_id,
       deviceId:paired.device_id,vehicles,...(ha ? {url:address,lan:true} : {url:'https://studio.invalid'})};
     const base = {vehicle_ref:car.id};
+    assert.equal(car.backendAccess.keyValidity, 'vehicle-v1');
+    const validity = car.backendAccess.keyValidity;
     const settings = {autoUnlock:false,autoLock:false,zone:'default'};
     const driver = {
       beginAuthorization: values => native('beginAuthorization',values),
@@ -117,7 +119,7 @@ async function exercise(kind, initial) {
       },
       cancelAuthorization: async () => {},
     };
-    const approver = {bluetoothAuthorization: (id,r) => rpc('bluetooth/authorize',{vehicle_ref:id,...r,
+    const approver = {bluetoothAuthorization: (id,r) => rpc('bluetooth/authorize',{vehicle_ref:id,validity,...r,
       ...keyDiscoveryHint(car,apple ? 'ios' : 'android',r.purpose)})};
     // Simulate loss of the first response before the application saves it.
     // A fresh, explicit recovery must use the same native protocol and current registration.
@@ -126,8 +128,9 @@ async function exercise(kind, initial) {
     for (const [i,purpose] of attempts.entries()) {
       const recover = i === 1 && purpose === 'enroll';
       if (recover) assert.equal((await native('simulateLostRecord')).empty, true);
-      const offer = keyOffer(await rpc('bluetooth/status', recover ? {...base,recovery:'manual-v1'} : base));
+      const offer = keyOffer(await rpc('bluetooth/status', {...base, validity, ...(recover && {recovery:'manual-v1'})}));
       assert(offer?.paired && offer.continue && offer.enroll === (i===0 || recover));
+      assert.equal(offer.validUntil, car.shareExpiresAt || 253_402_300_799_000);
       if (recover) assert.equal(offer.recovery?.stage, 'sealed');
       const note = await authorizePhoneKey(driver,approver,car,{scope,vehicleId:car.id,vin:car.vin,
         sessionId:crypto.randomUUID(),purpose},settings,offer,new AbortController().signal,()=>true);

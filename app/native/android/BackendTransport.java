@@ -381,11 +381,17 @@ final class BackendTransport {
 
     // Only the native phone plugin calls this fixed endpoint. No URL, bearer,
     // plaintext activation or command data can be supplied by the WebView.
+    private void requestVehicleValidity(JSONObject params) throws Exception {
+        var access = match(session().getJSONArray("vehicles")).optJSONObject("backendAccess");
+        if (access != null && "vehicle-v1".equals(access.opt("keyValidity"))) params.put("validity", "vehicle-v1");
+    }
+
     static JSONObject phoneRequest(Context context, String account, String vehicle, String vin,
                                    boolean complete, JSONObject params) throws Exception {
         BackendTransport client = new BackendTransport(context, account, null, vehicle, vin,
             SystemClock.elapsedRealtime() + (complete ? 39_000L : 12_000L));
         client.requireGrant("control");
+        if (!complete) client.requestVehicleValidity(params);
         return (JSONObject) client.request(complete ? "bluetooth/complete" : "bluetooth/status", params);
     }
 
@@ -396,8 +402,10 @@ final class BackendTransport {
             SystemClock.elapsedRealtime() + 12_000L);
         if (!"continue".equals(pending.purpose())) throw new Failure("forbidden");
         client.requireGrant("control");
-        return (JSONObject) client.request("bluetooth/authorize", new JSONObject().put("vehicle_ref", pair.ref())
-            .put("purpose","continue").put("request_id",pending.request()).put("grant_id",grant));
+        var params = new JSONObject().put("vehicle_ref", pair.ref())
+            .put("purpose","continue").put("request_id",pending.request()).put("grant_id",grant);
+        client.requestVehicleValidity(params);
+        return (JSONObject) client.request("bluetooth/authorize", params);
     }
 
     private Object request(String operation, JSONObject params) throws Exception {

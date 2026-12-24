@@ -220,7 +220,7 @@ if (main && process.argv.includes('--delegation')) {
     for (const [result, message, record, expected] of [
       ['unsupported', '暂不支持', 'none', '本机未找到'],
       ['available', '尚无法验证', 'paused', '已保留本车钥匙'],
-      ['forbidden', '后端未授权', 'pending', '未完成的开通记录'],
+      ['forbidden', '后端未授权', 'pending', '首次连接前已暂停'],
       ['unavailable', '检查网络', 'malformed', '暂时无法确认本机记录'],
     ]) {
       if (result !== 'unsupported') {

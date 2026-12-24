@@ -379,6 +379,10 @@ enum BackendTransport {
             route = "bluetooth/complete"
             body = proof
         }
+        if route != "bluetooth/complete", let rows = try target.session()["vehicles"] as? [Object],
+           let access = try target.car(rows)["backendAccess"] as? Object, access["keyValidity"] as? String == "vehicle-v1" {
+            body["validity"] = "vehicle-v1"
+        }
         let deadline = ProcessInfo.processInfo.systemUptime + (route == "bluetooth/complete" ? 39 : 12)
         guard let result = try send(target, route, body, deadline: deadline, phone: true) as? Object,
               target.permission("control") else { throw Failure("forbidden") }

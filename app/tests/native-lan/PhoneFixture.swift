@@ -68,6 +68,10 @@ enum PhoneFixture {
             let lease = saved!
             let status = try call(.status)
             precondition(lease.allowed(by: status) && !lease.due(status, at: now))
+            if pair.shareUntil == 0 {
+                precondition(lease.validUntil == PhoneApproval.noExpiry)
+                precondition(lease.active(pair, phone: signing.installation, at: now + 30 * 86_400_000))
+            }
             var denied = status
             denied["continuation"] = "unsupported"
             precondition(!lease.allowed(by: denied))

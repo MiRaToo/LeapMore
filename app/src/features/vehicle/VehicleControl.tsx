@@ -23,9 +23,7 @@ export function VehicleControl({ close }: { close?: () => void }) {
   const bluetooth = useVehicleBluetooth();
   const panelKey = scope + ':' + bluetooth.shared;
   if (close) return <ControlPanel key={panelKey} scope={scope} bluetooth={bluetooth} close={close} />;
-  return <><AppBar title="车辆控制" back="/home" action={
-    <span className={'ble-status' + (!bluetooth.demo && bluetooth.connected ? ' connected' : '')} role="status">
-      {!bluetooth.demo && <Icon name="bluetooth" size={14} />}{bluetooth.label}</span>} />
+  return <><AppBar title="车辆控制" back="/home" />
     <ControlPanel key={panelKey} scope={scope} bluetooth={bluetooth} /></>;
 }
 
@@ -98,7 +96,7 @@ function ControlPanel({ scope, bluetooth, close }: { scope: string; bluetooth: V
     if (editor || manager || schedules) return editors;
     if (cmd.command) return null;
     const back = () => setPanel('menu');
-    if (panel === 'key') return <Sheet key="key" title="蓝牙钥匙" sub={bluetooth.demo ? undefined : bluetooth.label}
+    if (panel === 'key') return <Sheet key="key" title="蓝牙钥匙"
       showClose close={close} back={back} className="control-subpanel">
       <BluetoothKeyCard key={String(bluetooth.keyLive)} bluetooth={bluetooth} scope={scope} compact />
     </Sheet>;
@@ -121,17 +119,12 @@ function ControlPanel({ scope, bluetooth, close }: { scope: string; bluetooth: V
     const plans = m.simulated ? readSetting<PreparationPlan[]>('demo-preparation:' + m.vehicleId, [])
       : queries.getQueryData<PreparationPlan[]>(preparationKey(m.cloudKey));
     const count = plans?.filter(p => p.enable && !planExpired(p)).length;
-    const enabled = bluetooth.demo ? readSetting<{ enabled?: boolean }>('demo-bluetooth-key:' + scope, {}).enabled ?? true
-      : bluetooth.keyConfig?.enabled;
-    const keyStatus = bluetooth.backend && !bluetooth.delegated ? '查看状态' : bluetooth.keyConfig?.paused ? '已暂停' : enabled == null ? bluetooth.keyLive ? '读取中' : '不可用' :
-      !enabled ? '已关闭' : bluetooth.keyConfig?.configurationPending ? '设置待确认' :
-      bluetooth.keySession ? '已连接' : '已开启';
     return <Sheet key="menu" title="车辆控制" showClose close={close} className="control-menu">
       <ControlNotice />
       <SentryControl compact />
       <div className="control-menu-list">
         <button type="button" aria-label="蓝牙钥匙" onClick={() => setPanel('key')}>
-          蓝牙钥匙<small>{keyStatus}</small><Icon name="chevron" size={16} /></button>
+          蓝牙钥匙<Icon name="chevron" size={16} /></button>
         {bluetooth.demo && <button type="button" aria-label="中控手机遥控器" onClick={() => setPanel('handset')}>
           中控手机遥控器<small>{bluetooth.label}</small><Icon name="chevron" size={16} /></button>}
         {canPrepare && <button type="button" aria-label="一键备车" onClick={() => setPanel('prepare')}>

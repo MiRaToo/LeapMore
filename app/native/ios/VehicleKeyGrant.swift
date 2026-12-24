@@ -126,7 +126,7 @@ struct VehicleKeyEnrollment: Codable, Equatable {
 
     var visibleAccount: String { approval?.scope ?? identity.account }
     var canReconnect: Bool {
-        paused != true && configurationPending != true && (pending == true || (peripheral != nil && mode.automatic))
+        paused != true && configurationPending != true && (pending == true || peripheral != nil)
     }
     var preferredZone: VehicleKeyZone { zone ?? .standard }
     var confirmedZone: VehicleKeyZone { appliedZone ?? .standard }

@@ -49,7 +49,7 @@ for unlock in [false, true] {
                 let legacy = try JSONEncoder().encode(key)
                 precondition(!String(decoding: legacy, as: UTF8.self).contains("paused"))
                 key = try JSONDecoder().decode(VehicleKeyEnrollment.self, from: legacy)
-                precondition(key.canReconnect == (pending || unlock || lock))
+                precondition(key.canReconnect)
                 let beforePause = key
                 key.paused = true
                 enum SimulatedError: Error { case unavailable }
