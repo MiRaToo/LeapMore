@@ -27,9 +27,14 @@ precondition(VehicleKeyProtocol.configurationBody(both, modernCar: false, minor:
 for valid in ["2;3;0", "2;3;00", "2;0;3", "2;00;3", "2;00;3;"] {
     precondition(VehicleKeyProtocol.acceptsConfiguration(valid))
 }
-for invalid in ["0;", "0;;", "0;2;2.0", "0;2;2.0.0;bad", "0;2;2.0.0;;", "0;2;2x0x0", "0;9;2.0.0",
+for extra in ["0;2;2.0", "0;2;2.0.0;extra", "0;2;2.0.0;;"] {
+    precondition(VehicleKeyReply.parse(extra) == .authenticated(locked: true))
+}
+precondition(VehicleKeyReply.parse("0;9;2.0.0") == .authenticated(locked: nil))
+precondition(VehicleKeyProtocol.acceptsConfiguration("2;3;0;9"))
+for invalid in ["0;", "0;;",
                 "0;2\n", "0;2\r\n", "0;2\0", "1;A", "1;XX", "1;AB;CD", "1;" + String(repeating:"F", count:1026),
-                "2;00;4", "2;3;", "2;3;0;9", "2;3;00\0", "2; 0;3"] {
+                "2;00;4", "2;3;", "2;3;00\0", "2; 0;3"] {
     precondition(VehicleKeyReply.parse(invalid) == .unknown)
 }
 for rejected in ["2;3;1", "2;17;3"] {
@@ -59,16 +64,24 @@ for boundary in 1..<splitFrame.count {
           case .encrypted(_, current: true) = rest[1] else { fatalError("Incorrect ACK boundary") }
 }
 
-for code: UInt8 in [3, 4, 7] {
+for code: UInt8 in [3, 4, 7, 9, 17] {
     var attempt = VehicleKeyAuthentication()
-    precondition(!attempt.rejected(code))
     attempt.usingTicket = true
     precondition(attempt.rejected(code) && attempt.retry == .full && !attempt.usingTicket)
+    precondition(!attempt.rejected(code))
     attempt.resume()
-    precondition(!attempt.rejected(code) && !attempt.rejected(9))
+    precondition(!attempt.rejected(3) && !attempt.rejected(4) && !attempt.rejected(7))
     precondition(attempt.rejected(17) && attempt.retry == .busy)
+    precondition(attempt.retry?.delay == 1.2 && attempt.retry?.nextMinor(9) == 9)
+    attempt.resume()
+    precondition(attempt.rejected(17) && attempt.retry == .delayedAlternate)
+    precondition(attempt.retry?.delay == 0.8 && attempt.retry?.nextMinor(9) == 8)
     attempt.resume()
     precondition(!attempt.rejected(17))
+    precondition(attempt.rejected(9) && attempt.retry == .alternate)
+    precondition(attempt.retry?.delay == 0 && attempt.retry?.nextMinor(8) == 9)
+    attempt.resume()
+    precondition(!attempt.rejected(9) && !attempt.rejected(17))
 }
 for invalid in [nil, "", "0;1.00;04;21", "50;999.99;4;21", "50;1.00;255;1", "3;1.0;4;8",
                 "50;1.00;7;10", "3;1.00;4;8;0", "1;1.00;04;256"] {

@@ -289,7 +289,9 @@ function PhoneBluetoothCard({ bluetooth, scope, offer, purpose, recheck }: KeyCa
       {bluetooth.configurationIssue === 'rejected' ? '车辆拒绝了自动解闭锁设置。' : '自动解闭锁设置尚未得到车辆确认。'}
       请核实车门状态，重新同步前不要依赖自动解闭锁。
     </span></Hint>}
-    {needsSettings && <Row icon="bluetooth" title="重新同步设置" disabled={busy} onClick={() => startConnection()} />}
+    {needsSettings && (ios && !automatic
+      ? <Row icon="bluetooth" title="重新设置自动解闭锁" sub="本机已切换为手动模式" disabled={busy} onClick={editMethod} />
+      : <Row icon="bluetooth" title="重新同步设置" disabled={busy} onClick={() => startConnection()} />)}
     {retryConnection && <Row icon="bluetooth" title={firstDiscovery ? '手动选择本车蓝牙' : '重新连接'}
       sub={firstDiscovery ? '未能自动识别本车' : '车辆蓝牙连接失败'} disabled={busy} onClick={() => startConnection(ios && firstDiscovery)} />}
     {paused && !bluetooth.delegated && <>
@@ -297,7 +299,7 @@ function PhoneBluetoothCard({ bluetooth, scope, offer, purpose, recheck }: KeyCa
       <Row icon="key" title="移除已暂停的钥匙" disabled={busy} onClick={() => show('disable')} />
     </>}
     {enabled && diagnosticAvailable && <BluetoothKeyWarning android={android} operation={automatic ? operation : '蓝牙钥匙'}
-      waitingForRuntime={!needsSettings && config?.running === false} />}
+      waitingForRuntime={!needsSettings && (!ios || automatic) && config?.running === false} />}
     <Row icon="key" title="解闭锁方式" label="解闭锁方式" right={canConfigure ? method?.label : undefined}
       sub={needsSettings ? '待车辆确认' : undefined} disabled={!canConfigure || busy || loading} onClick={editMethod} />
     <Row icon="signal" title="感应区设置" label="感应区设置" right={zonePending ? zoneLabel + ' · 待生效' : zoneLabel}

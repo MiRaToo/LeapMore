@@ -50,7 +50,7 @@ type VehicleDriver = {
   openControl(options: Identity & { feature: 'remote' }): Promise<void>;
   addListener(event: 'sessionChanged' | 'lockStateChanged', listener: () => void): Promise<PluginListenerHandle>;
   addListener(event: 'keyCandidates', listener: (result: { sessionId: string; candidates: KeyCandidate[] }) => void): Promise<PluginListenerHandle>;
-  addListener(event: 'keyProgress', listener: (result: { sessionId: string; stage: string }) => void): Promise<PluginListenerHandle>;
+  addListener(event: 'keyProgress', listener: (result: { sessionId: string; stage: string; attempt?: number }) => void): Promise<PluginListenerHandle>;
 };
 const directDriver = registerPlugin<VehicleDriver>('VehicleBluetooth');
 // The delegated driver uses the same local BLE controls. Its accountId field
@@ -144,7 +144,7 @@ export function useVehicleBluetooth() {
     if (keyLive && ios) {
       listeners.push(driver.addListener('keyProgress', result => {
         const operation = connecting.current;
-        if (active && operation && operation.id === result.sessionId) operation.watch?.progress(result.stage);
+        if (active && operation && operation.id === result.sessionId) operation.watch?.progress(result.stage, result.attempt);
       }));
       listeners.push(driver.addListener('keyCandidates', result => {
         const operation = connecting.current;

@@ -23,6 +23,7 @@ export function watchKeyConnection(signal: AbortSignal, expires: number, changed
   let stage: KeyStage | undefined;
   let fallback = false;
   let selected = false;
+  let authenticationAttempt = 1;
   let disposed = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let reject!: (reason: unknown) => void;
@@ -50,10 +51,15 @@ export function watchKeyConnection(signal: AbortSignal, expires: number, changed
     changed(next);
   }
   const order = Object.keys(keyStages);
-  function progress(value: unknown) {
+  function progress(value: unknown, attempt?: number) {
     if (disposed || typeof value !== 'string' || !Object.hasOwn(keyStages, value)) return;
     const next = value as KeyStage;
-    if (stage === 'connecting' && next === 'scanning' && !selected && !fallback) {
+    // Only a new native write resets the watchdog. One ticket fallback, two
+    // busy retries and one parameter retry are possible in a single session.
+    if (stage === 'authenticating' && next === stage && attempt === authenticationAttempt + 1 && attempt <= 5) {
+      authenticationAttempt = attempt;
+      stage = undefined;
+    } else if (stage === 'connecting' && next === 'scanning' && !selected && !fallback) {
       // An old iOS peripheral was unavailable. Allow one fresh foreground scan.
       fallback = true;
     } else if (stage && order.indexOf(next) <= order.indexOf(stage)) return;

@@ -82,10 +82,9 @@ end
 info['NSLocalNetworkUsageDescription'] = '读取你在本地网络中配置的 Home Assistant 车况和记录。'
 info['NSFaceIDUsageDescription'] = '验证身份以使用本机保存的车辆操作密码。'
 info['NSBluetoothAlwaysUsageDescription'] = '连接你已授权的零跑车辆，以便按你选择的方式自动解锁或闭锁。'
-info.delete('NSLocationWhenInUseUsageDescription')
-info.delete('NSLocationAlwaysAndWhenInUseUsageDescription')
-background_modes = (info['UIBackgroundModes'] || []) - ['location']
-info['UIBackgroundModes'] = background_modes | ['processing', 'bluetooth-central']
+info['NSLocationWhenInUseUsageDescription'] = '开启自动解锁或闭锁后，可用位置变化辅助恢复蓝牙连接。拒绝定位不影响前台使用钥匙。'
+info['NSLocationAlwaysAndWhenInUseUsageDescription'] = '允许始终定位后，位置发生较大变化时，系统可在后台唤醒 LeapMore 尝试恢复蓝牙钥匙连接。此功能不保存或上传位置。'
+info['UIBackgroundModes'] = (info['UIBackgroundModes'] || []) | ['processing', 'bluetooth-central', 'location']
 info['BGTaskSchedulerPermittedIdentifiers'] = (info['BGTaskSchedulerPermittedIdentifiers'] || []) | ['$(PRODUCT_BUNDLE_IDENTIFIER).trip.manual', '$(PRODUCT_BUNDLE_IDENTIFIER).trip.*']
 ats = { 'NSAllowsLocalNetworking' => true }
 host = ENV['LEAPMORE_IOS_HA_HTTP_HOST']

@@ -104,8 +104,8 @@ enum VehicleLockAction: UInt8 {
     var locked: Bool { self == .lock }
 }
 
-// Both the authentication text and the binary settings command must describe
-// the same zone. Parse hundredths as digits to avoid floating-point rounding.
+// Authentication and quick reconnect can use a vehicle-specific calibration.
+// The separate settings write uses the model preset for the selected zone.
 struct VehicleKeyCalibration {
     let reference: UInt8
     let scale: UInt16
@@ -154,19 +154,16 @@ enum VehicleKeyReply: Equatable {
         guard text.utf8.count <= 1027, text.utf8.allSatisfy({ $0 >= 32 && $0 != 127 }) else { return .unknown }
         var parts = text.split(separator: ";", omittingEmptySubsequences: false)
         if parts.last == "" { parts.removeLast() }
-        guard parts.count == 2 || parts.count == 3, !parts[1].isEmpty else { return .unknown }
+        guard parts.count >= 2, !parts[1].isEmpty else { return .unknown }
         switch parts[0] {
         case "0":
-            if parts.count == 3 {
-                guard ["0", "1", "2"].contains(parts[1]),
-                      parts[2].range(of: #"\A[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\z"#, options: .regularExpression) != nil
-                else { return .unknown }
-            }
+            // The vehicle may append firmware-specific fields. Only the status
+            // field describes the lock, and unknown values must stay unknown.
             return .authenticated(locked: parts[1] == "2" ? true : parts[1] == "1" ? false : nil)
         case "1" where parts.count == 2:
             let token = String(parts[1])
             return validTicket(token) ? .ticket(token) : .unknown
-        case "2" where parts.count == 3:
+        case "2" where parts.count >= 3:
             // Some vehicles put the result before the command, others after.
             guard parts[1] == "3" || parts[2] == "3" else { return .unknown }
             let result = parts[1] == "3" ? parts[2] : parts[1]
@@ -183,19 +180,38 @@ enum VehicleKeyReply: Equatable {
 }
 
 struct VehicleKeyAuthentication {
-    enum Retry { case full, busy }
+    enum Retry {
+        case full, busy, alternate, delayedAlternate
+        var delay: TimeInterval {
+            switch self {
+            case .full, .alternate: return 0
+            case .busy: return 1.2
+            case .delayedAlternate: return 0.8
+            }
+        }
+        func nextMinor(_ minor: Int) -> Int {
+            switch self {
+            case .alternate, .delayedAlternate: return minor >= 9 ? 8 : 9
+            case .full, .busy: return minor
+            }
+        }
+    }
     var usingTicket = false
     private(set) var retry: Retry?
-    private var retriedBusy = false
+    private var busyRetries = 0
+    private var retriedParameters = false
 
     mutating func rejected(_ code: UInt8) -> Bool {
         guard retry == nil else { return false }
-        if usingTicket && [3, 4, 7].contains(code) {
+        if usingTicket {
             usingTicket = false
             retry = .full
-        } else if code == 17 && !retriedBusy {
-            retriedBusy = true
-            retry = .busy
+        } else if code == 17 && busyRetries < 2 {
+            busyRetries += 1
+            retry = busyRetries == 1 ? .busy : .delayedAlternate
+        } else if code == 9 && !retriedParameters {
+            retriedParameters = true
+            retry = .alternate
         } else { return false }
         return true
     }

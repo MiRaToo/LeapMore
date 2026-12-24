@@ -132,37 +132,36 @@ struct VehicleKeyEnrollment: Codable, Equatable {
     var reconnectTicket: String?
     var versioned: Bool?
 
-    // A migrated binding already proved its old wire format. A pending first
-    // enrollment has no such evidence, even if an older app guessed minor 8.
-    var usesVersionedProfile: Bool {
-        versioned ?? (material.cloudMinor != nil || (pending == true && peripheral == nil))
-    }
+    // Only remember an override after the vehicle accepted that version.
+    var acceptedMinor: Int?
 
     func negotiatedMinor(advertised: Int?) -> Int {
-        material.cloudMinor ?? advertised ?? (pending == true && peripheral == nil ? 9 : minor)
+        acceptedMinor ?? material.cloudMinor ?? advertised ?? (pending == true && peripheral == nil ? 9 : minor)
     }
 
     func ticket(for peripheral: UUID, identity: BluetoothKeyIdentity, approval: PairedVehicleLease?) -> String? {
-        guard usesVersionedProfile, minor >= 9, canReconnect, pending != true, self.peripheral == peripheral,
+        guard minor >= 9, canReconnect, pending != true, self.peripheral == peripheral,
               self.identity == identity, self.approval == approval else { return nil }
         return reconnectTicket
     }
 
     var visibleAccount: String { approval?.scope ?? identity.account }
     var canReconnect: Bool {
-        paused != true && configurationPending != true && (pending == true || peripheral != nil)
+        paused != true && configurationPending != true && (pending == true || (peripheral != nil && mode.automatic))
     }
+    var needsLocationWake: Bool { mode.automatic && canReconnect }
     var preferredZone: VehicleKeyZone { zone ?? .standard }
     var confirmedZone: VehicleKeyZone { appliedZone ?? .standard }
 
     func authenticated(peripheral: UUID, minor: Int, mode: VehicleKeyMode,
-                       zone: VehicleKeyZone, confirmed: Bool, ticket: String? = nil) -> Self {
+                       zone: VehicleKeyZone, confirmed: Bool, ticket: String? = nil,
+                       switchedVersion: Bool = false) -> Self {
         Self(identity: identity, material: material, modernCar: modernCar,
              peripheral: peripheral, minor: minor, mode: mode, pending: false,
              zone: preferredZone, appliedZone: confirmed ? zone : appliedZone,
              paused: paused, approval: approval, configurationPending: confirmed ? nil : true,
-             reconnectTicket: confirmed && usesVersionedProfile && minor >= 9 ? ticket : nil,
-             versioned: usesVersionedProfile ? true : nil)
+             reconnectTicket: confirmed && minor >= 9 ? ticket : nil,
+             versioned: true, acceptedMinor: switchedVersion ? minor : acceptedMinor)
     }
 
     // A failed write leaves the live key paused. Retry only against the same

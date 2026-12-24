@@ -153,7 +153,8 @@ enum PhoneApproval {
                 // Continue the local key. Never replace its identity, material or actual peripheral.
                 return VehicleKeyEnrollment(identity: old.identity, material: old.material, modernCar: old.modernCar,
                     peripheral: old.peripheral, minor: old.minor, mode: mode, pending: true,
-                    zone: zone, appliedZone: old.appliedZone, paused: false, approval: lease, versioned: old.versioned)
+                    zone: zone, appliedZone: old.appliedZone, paused: false, approval: lease, versioned: old.versioned,
+                    acceptedMinor: old.acceptedMinor)
             }
             guard let issued, issued["installation"] as? String == signer.installation,
                   let type = VehicleKeyType(rawValue: Int(try number(issued["keyType"]))),

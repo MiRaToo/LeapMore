@@ -91,6 +91,20 @@ test('cancellation settles the pending bridge, ignores delayed rejection and fre
   assert.deepEqual(steps, ['starting','choosing','connecting']);
 });
 
+test('only bounded, sequential native authentication attempts renew the watchdog', async t => {
+  const { watch, advance } = setup(t);
+  watch.progress('authenticating');
+  for (let attempt = 2; attempt <= 5; attempt++) {
+    advance(13_100);
+    watch.progress('authenticating', attempt);
+  }
+  advance(15_000);
+  assert.equal(await Promise.race([watch.failure, 'waiting']), 'waiting');
+  for (const attempt of [4, 5, 6]) watch.progress('authenticating', attempt);
+  advance(1_001);
+  await assert.rejects(watch.failure, /验证蓝牙钥匙超时/);
+});
+
 test('stale grants never start a connection', () => {
   assert.throws(() => watchKeyConnection(new AbortController().signal, Date.now() - 1, () => {}), /授权已失效/);
 });
