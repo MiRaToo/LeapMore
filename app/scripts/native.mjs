@@ -82,7 +82,7 @@ if (platform === 'android') {
     if (!xml.includes('android.hardware.bluetooth_le')) {
       xml = xml.replace('</manifest>', '    <uses-feature android:name="android.hardware.bluetooth_le" android:required="false" />\n</manifest>');
     }
-    for (const permission of ['ACCESS_NETWORK_STATE', 'FOREGROUND_SERVICE', 'FOREGROUND_SERVICE_CONNECTED_DEVICE', 'FOREGROUND_SERVICE_DATA_SYNC', 'FOREGROUND_SERVICE_SPECIAL_USE', 'POST_NOTIFICATIONS', 'WAKE_LOCK']) {
+    for (const permission of ['ACCESS_NETWORK_STATE', 'FOREGROUND_SERVICE', 'FOREGROUND_SERVICE_CONNECTED_DEVICE', 'FOREGROUND_SERVICE_DATA_SYNC', 'FOREGROUND_SERVICE_SPECIAL_USE', 'POST_NOTIFICATIONS', 'WAKE_LOCK', 'RECEIVE_BOOT_COMPLETED']) {
       if (!xml.includes('android.permission.' + permission + '"')) {
         xml = xml.replace('</manifest>', '    <uses-permission android:name="android.permission.' + permission + '" />\n</manifest>');
       }
@@ -95,6 +95,15 @@ if (platform === 'android') {
     else xml = xml.replace('</application>', '    ' + service + '\n    </application>');
     if (!xml.includes('android:name=".VehicleKeyService"')) {
       xml = xml.replace('</application>', '    <service android:name=".VehicleKeyService" android:exported="false" android:foregroundServiceType="connectedDevice" android:stopWithTask="false" />\n    </application>');
+    }
+    if (!xml.includes('android:name=".VehicleKeyRestoreReceiver"')) {
+      xml = xml.replace('</application>', `    <receiver android:name=".VehicleKeyRestoreReceiver" android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+    </application>`);
     }
     if (!xml.includes('android:networkSecurityConfig')) xml = xml.replace('<application', '<application android:networkSecurityConfig="@xml/leap_network" android:allowBackup="false"')
       .replace(/\s+android:allowBackup="true"/, '');

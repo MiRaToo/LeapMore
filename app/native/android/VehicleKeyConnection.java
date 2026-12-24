@@ -100,12 +100,22 @@ final class VehicleKeyConnection {
     }
 
     private void ensureService() {
-        if (!foreground || serviceRunning || serviceRequested || configured == null
+        if (foreground) requestService();
+    }
+
+    void restoreAfterRestart() {
+        // Read-only preflight. Never enroll, clear or resume a paused key on a broadcast.
+        if (configured == null || !configured.restoreOnRestart() || !permitted() || accessUntil(configured) < 0) return;
+        requestService();
+    }
+
+    private void requestService() {
+        if (serviceRunning || serviceRequested || configured == null
                 || !configured.waitForVehicle() || !permitted()) return;
         // The service also listens for the adapter being switched on later.
         serviceRequested = true;
         try { VehicleKeyService.start(context); }
-        catch (RuntimeException ignored) { /* Keep the enrollment and retry on resume. */ }
+        catch (RuntimeException ignored) { serviceRequested = false; /* Retry on foreground resume. */ }
     }
 
     void pause(VehicleBluetoothPlugin observer) {
@@ -115,6 +125,7 @@ final class VehicleKeyConnection {
     }
 
     boolean serviceStarted() {
+        serviceRequested = false;
         checkAuthorization();
         if (configured == null || !configured.waitForVehicle() || !permitted()) return false;
         serviceRunning = true;
@@ -1345,6 +1356,7 @@ final class VehicleKeyConnection {
         }
         // Connection lifetime is independent of the vehicle's automatic lock settings.
         boolean waitForVehicle() { return !paused && !configurationPending; }
+        boolean restoreOnRestart() { return waitForVehicle() && !pending && (autoUnlock || autoLock); }
         Credential pause() {
             return new Credential(vin, account, device, address, publicKey, card, template, proof, modernCar, minor,
                 autoUnlock, autoLock, sharedUntil, pending, keyType, zone, appliedZone, true, lease, profile, configurationPending, null);
