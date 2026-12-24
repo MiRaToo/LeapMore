@@ -26,7 +26,7 @@ export function VehicleControl({ close }: { close?: () => void }) {
 }
 
 function ControlPanel({ scope, bluetooth, close }: { scope: string; bluetooth: VehicleBluetooth; close?: () => void }) {
-  const [panel, setPanel] = useState<'menu' | 'key' | 'prepare'>('menu');
+  const [panel, setPanel] = useState<'menu' | 'key'>('menu');
   const queries = useQueryClient();
   const m = useModelContext();
   const cmd = useVehicleControls();
@@ -36,7 +36,8 @@ function ControlPanel({ scope, bluetooth, close }: { scope: string; bluetooth: V
   useEffect(() => { saveSetting(storageKey, saved); window.dispatchEvent(new Event('quick-controls-changed')); }, [storageKey, saved]);
   const [editor, setEditor] = useState<PreparationPreset>();
   const [schedules, showSchedules] = useState(false);
-  const canEdit = m.canSee('control') && (m.simulated || !!m.client) && (m.cabin.action(360) || m.cabin.action(361));
+  const canPrepare = m.cabin.action(360) || m.cabin.action(361);
+  const canEdit = canPrepare && m.canSee('control') && (m.simulated || !!m.client);
   const prepareBlock = cmd.reason('prepare');
   const scheduleBlock = cmd.reason('prepareSchedule');
   const options = saved.presets.map(preset => {
@@ -57,26 +58,26 @@ function ControlPanel({ scope, bluetooth, close }: { scope: string; bluetooth: V
     setEditor(undefined);
     showManager(false);
   }
-  const canPrepare = m.cabin.action(360) || m.cabin.action(361);
-  const presets = <Section className="prepare-card" title={!close && <>一键备车<button className="link more" disabled={!canEdit} onClick={() => showManager(true)}><Icon name="climatePresets" size={16} />管理预设</button></>}>
-      <div className={close ? 'control-menu-list preset-menu' : 'prepare-options'} aria-label="备车预设" role="group">
-        {options.map(({ preset, content }) => {
-          const summary = presetSummary(preset, m.vehicle);
-          return <button type="button" key={preset.id} disabled={!!prepareBlock || !content} onClick={() => {
-            if (!content) return;
-            setSaved(prev => ({ ...prev, selected: preset.id }));
-            void cmd.ask({ kind: 'prepare', title: '立即备车', icon: 'spark', description: preset.name + ' · ' + summary,
-              remote: { kind: 'prepare', content }, apply: () => cmd.applyPreparation(preset) });
-          }}>{!close && <Icon name="spark" size={16} />}<span>{preset.name}</span>
-            {close && <><small>{summary}</small><Icon name="chevron" size={16} /></>}
-          </button>;
-        })}
-        {close && !options.length && <p className="muted">暂无备车预设。</p>}
-      </div>
-      {options.some(option => !option.content) && canEdit && <p className="control-help">当前车辆或账号不支持预设中的部分操作。</p>}
-      {prepareBlock && !cmd.reason() && <p className="control-help">{prepareBlock[0]}</p>}
-      {close && <button className="btn ink-button" disabled={!canEdit} onClick={() => showManager(true)}>管理预设</button>}
-    </Section>;
+  const presets = canPrepare && <Section className="prepare-card" title={<>一键备车
+    <button type="button" className="link more" disabled={!canEdit} onClick={() => showManager(true)}>
+      <Icon name="climatePresets" size={16} />管理预设
+    </button>
+  </>}>
+    <div className="prepare-options" aria-label="备车预设" role="group">
+      {options.map(({ preset, content }) => {
+        const summary = presetSummary(preset, m.vehicle);
+        return <button type="button" key={preset.id} disabled={!!prepareBlock || !content} aria-description={summary} onClick={() => {
+          if (!content) return;
+          setSaved(prev => ({ ...prev, selected: preset.id }));
+          void cmd.ask({ kind: 'prepare', title: '立即备车', icon: 'spark', description: preset.name + ' · ' + summary,
+            remote: { kind: 'prepare', content }, apply: () => cmd.applyPreparation(preset) });
+        }}><Icon name="spark" size={16} /><span>{preset.name}</span></button>;
+      })}
+      {!options.length && <p className="muted">暂无备车预设。</p>}
+    </div>
+    {options.some(option => !option.content) && canEdit && <p className="control-help">当前车辆或账号不支持预设中的部分操作。</p>}
+    {prepareBlock && !cmd.reason() && <p className="control-help">{prepareBlock[0]}</p>}
+  </Section>;
   const editors = <>
     {manager && !editor && <Sheet title="管理备车预设" close={() => showManager(false)} showClose>
       {saved.presets.map(p => <Row key={p.id} icon="spark" label={'编辑' + p.name} title={p.name} right={<Icon name="edit" size={15} />} onClick={() => setEditor(p)} />)}
@@ -96,20 +97,16 @@ function ControlPanel({ scope, bluetooth, close }: { scope: string; bluetooth: V
       showClose close={close} back={back} className="control-subpanel">
       <BluetoothKeyCard key={String(bluetooth.keyLive)} bluetooth={bluetooth} scope={scope} />
     </Sheet>;
-    if (panel === 'prepare') return <Sheet key="prepare" title="一键备车" showClose close={close} back={back} className="control-subpanel">
-      {presets}
-    </Sheet>;
     const plans = m.simulated ? readSetting<PreparationPlan[]>('demo-preparation:' + m.vehicleId, [])
       : queries.getQueryData<PreparationPlan[]>(preparationKey(m.cloudKey));
     const count = plans?.filter(p => p.enable && !planExpired(p)).length;
     return <Sheet key="menu" title="车辆控制" showClose close={close} className="control-menu">
       <ControlNotice />
       <SentryControl compact />
+      {presets}
       <div className="control-menu-list">
         <button type="button" aria-label="蓝牙钥匙" onClick={() => setPanel('key')}>
           蓝牙钥匙<Icon name="chevron" size={16} /></button>
-        {canPrepare && <button type="button" aria-label="一键备车" onClick={() => setPanel('prepare')}>
-          一键备车<small>{saved.presets.length} 个预设</small><Icon name="chevron" size={16} /></button>}
         {m.cabin.action(361) && <button type="button" aria-label="预约备车" disabled={!!scheduleBlock} onClick={() => showSchedules(true)}>
           预约备车<small>{scheduleBlock?.[0] ?? (count == null ? '' : count ? count + ' 条已开启' : '未开启')}</small><Icon name="chevron" size={16} /></button>}
         {m.cabin.action(120) && <button type="button" disabled={!!cmd.reason('find')} onClick={cmd.find}>
@@ -122,7 +119,7 @@ function ControlPanel({ scope, bluetooth, close }: { scope: string; bluetooth: V
     <ControlNotice />
     <BluetoothKeyCard key={String(bluetooth.keyLive)} bluetooth={bluetooth} scope={scope} />
     <SentryControl />
-    {canPrepare && presets}
+    {presets}
     {m.cabin.action(361) && <Section className="schedule-entry"><Row icon="clock" title="预约备车" sub={scheduleBlock?.[0]} disabled={!!scheduleBlock} onClick={() => showSchedules(true)} /></Section>}
     {editors}
   </div>;

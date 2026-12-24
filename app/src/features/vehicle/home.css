@@ -396,10 +396,11 @@ html[data-theme=dark] .demo-roads:not(:where([data-widget-theme=light] *)),
 .control-menu-list > * > svg { color: var(--text2); }
 .control-menu-list > * > svg:only-child { margin-left: auto; }
 .control-subpanel .sec { box-shadow: none; border: none; padding: 0; margin-bottom: 0; }
-.control-subpanel .preset-menu { margin-bottom: 14px; }
-.preset-menu > button > span { min-width: 0; overflow-wrap: anywhere; }
-.preset-menu > button > small { line-height: 1.45; font-size: 13px; }
-.preset-menu > button > svg { flex-shrink: 0; }
+.control-menu .prepare-card {
+  padding: 0; margin: 6px 0 8px; gap: 0; background: none; box-shadow: none;
+}
+.control-menu .prepare-card .secH { margin: 0; font-weight: 500; }
+.control-menu .prepare-options { grid-template-columns: repeat(auto-fit, minmax(min(100%, 86px), 1fr)); }
 .sentry-compact { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 8px; }
 .sentry-compact-head { display: flex; align-items: center; gap: 2px; font-size: 15px; }
 .sentry-compact-head button { width: var(--tap-size); height: var(--tap-size); display: grid; place-items: center; }

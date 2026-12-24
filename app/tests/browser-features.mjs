@@ -205,9 +205,15 @@ try {
   await match(/感应区设置/);
   assert.ok(await b.run("!!document.querySelector('.control-subpanel .bluetooth-key-card [aria-label=解闭锁方式]')"));
   await b.click('.control-subpanel [aria-label="返回上一级"]');
-  await b.click('.control-menu [aria-label="一键备车"]');
-  await match(/我的旧预设/);
-  await b.click('.control-subpanel [aria-label="返回上一级"]');
+  assert.deepEqual(await b.run("[...document.querySelectorAll('.control-menu .prepare-options button')].map(e => e.textContent)"),
+    ['日常通勤', '我的旧预设', '冬日温暖']);
+  await click('我的旧预设', '.control-menu .prepare-options button');
+  await match(/我的旧预设 · 空调 21℃/);
+  await click('取消');
+  await click('管理预设', '.control-menu button');
+  await match(/管理备车预设/);
+  await b.click('dialog[open] [aria-label="关闭"]');
+  await match(/一键备车/);
   await b.click('.control-menu [aria-label="预约备车"]');
   await match(/添加预约/);
   await b.click('.prep-schedules [aria-label="关闭"]');
