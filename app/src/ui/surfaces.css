@@ -60,6 +60,8 @@ html[data-theme=dark] .app-screen {
   -webkit-backdrop-filter: var(--tab-filter);
   backdrop-filter: var(--tab-filter);
 }
+/* Keep the glass fill without the inset rim or elevation on the home tiles. */
+.with-nav .home-cards :is(.grid2 > .card, .home-entries > .entry) { border: 0; box-shadow: none; }
 /* Keep labels legible over both aerial imagery and bright map tiles. */
 .app-screen:where([data-route=trips], [data-route=charges]) {
   --tab-glass: linear-gradient(135deg, #ffffffeb, #f9fbffdc);

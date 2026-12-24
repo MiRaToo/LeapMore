@@ -69,14 +69,13 @@ try{
  assert.deepEqual(await b.run(`Array.from(document.querySelectorAll('.home-entries > .entry'), entry => entry.textContent)`),
  ['充电管理', '车辆控制']);
  assert.equal(await b.run('document.querySelector(".hero-tire").ariaLabel'), '最低胎压 2.30 bar');
- assert.deepEqual(await b.run(`Array.from(document.querySelectorAll('.home-entries > .entry'), entry => {
-   const i = getComputedStyle(entry, '::before');
-   return [entry.offsetHeight >= 44, i.content !== 'none' && i.width === '1px' && parseFloat(i.height) < entry.offsetHeight];
- })`), Array(2).fill([true,false]));
+ const tiles = await cardSurfaces('.home-cards .grid2 > .card, .home-entries > .entry');
+ assert.equal(tiles.length, 4);
+ assert.ok(tiles.every(t => t[2] === '0px' && t[3] === 'none'));
  const shot=async(name)=>{if (!process.env.LEAPMORE_SCREENSHOT_DIR) return; const s=await b.send('Page.captureScreenshot',{format:'png',fromSurface:true});await writeFile(join(process.env.LEAPMORE_SCREENSHOT_DIR,'leapmore-'+name+'.png'), Buffer.from(s.data,'base64'));};
  await shot('home-320');
  await page('/mine/appearance'); await click('浅色'); await page('/home');
- assert.ok((await cardSurfaces('.home-cards > .grid2 > .card')).every(surface => surface[1] === '23px' && surface[2] === '0px' && / 0px 7px 18px -3px/.test(surface[3])));
+ assert.ok((await cardSurfaces('.home-cards > .grid2 > .card')).every(surface => surface[1] === '23px' && surface[2] === '0px' && surface[3] === 'none'));
  assert.doesNotMatch(await b.run("document.querySelector('.temp-main').textContent + document.querySelector('.temp-target').textContent"), /\.0℃/);
  await page('/records-source');
  assert.doesNotMatch(await b.run('document.querySelector(".records-source").innerText'), /充电费用/);

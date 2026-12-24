@@ -147,6 +147,7 @@ export function Home({ active, modelSlot, basicState, tires, toggleTires }: {
           <Link to="/location" className="home-map-link" aria-label="查看车辆位置">
             {point ? <HomeMap active={active} lat={point.lat} lon={point.lon}
               illustrated={model.simulated} /> : active && <div className="map-bg" />}
+            <span className="home-map-title">车辆位置</span>
             {!point && <span className="map-missing">暂无定位</span>}
             {point && <span className="map-pin" aria-hidden="true" style={{ left: 100 * homeMapAnchor.x + '%', top: 100 * homeMapAnchor.y + '%' }}><Icon name="carFill" size={19} /></span>}
           </Link>

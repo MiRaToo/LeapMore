@@ -234,6 +234,11 @@ html[data-theme=dark] .tile-actions button[data-on] span { color: #b8dbff; backg
 html[data-theme=dark] .tile-actions button[data-warm] span { color: #ffc3a2; background: #4a322b; border-color: #825a49; }
 .home .map-card { background: var(--card-2); }
 .home-map-link { padding: 16px 17px; }
+.home-map-title {
+  position: relative; align-self: flex-start; font-size: 15px; line-height: 1.35; font-weight: 600; color: var(--tile-ink);
+  text-shadow: 0 0 3px var(--card), 0 0 8px var(--card); pointer-events: none;
+}
+.home-map-title + .map-missing { margin-top: 4px; }
 .demo-roads { position: absolute; z-index: -1; top: -9px; right: -30px; }
 .map-missing { position: relative; color: var(--text2); font-size: 13px; }
 .map-pin { position: absolute; transform: translate(-50%,-50%); display: grid; place-items: center; width: 54px; height: 54px;

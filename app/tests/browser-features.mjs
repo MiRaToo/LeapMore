@@ -64,7 +64,8 @@ try {
   await click('取消');
   await route('/home');
   await match(/充电管理/);
-  assert.equal(await b.run("!!document.querySelector('.map-card :is(.map-title,.map-time)')"), false);
+  assert.equal(await b.run("document.querySelector('.home-map-link .home-map-title')?.textContent"), '车辆位置');
+  assert.equal(await b.run("!!document.querySelector('.map-card :is(.map-address,.map-time)')"), false);
   for (const [x, y] of [[.07, .15], [.12, .6], [.5, .51], [.94, .58]]) {
     await b.run(`(() => {
       const card = document.querySelector('.map-card');
