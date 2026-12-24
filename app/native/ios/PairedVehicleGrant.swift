@@ -153,7 +153,7 @@ enum PhoneApproval {
                 // Continue the local key. Never replace its identity, material or actual peripheral.
                 return VehicleKeyEnrollment(identity: old.identity, material: old.material, modernCar: old.modernCar,
                     peripheral: old.peripheral, minor: old.minor, mode: mode, pending: true,
-                    zone: zone, appliedZone: old.appliedZone, paused: false, approval: lease)
+                    zone: zone, appliedZone: old.appliedZone, paused: false, approval: lease, versioned: old.versioned)
             }
             guard let issued, issued["installation"] as? String == signer.installation,
                   let type = VehicleKeyType(rawValue: Int(try number(issued["keyType"]))),
@@ -174,9 +174,10 @@ enum PhoneApproval {
             let identity = BluetoothKeyIdentity(account: account, device: signer.installation, vin: pair.vin,
                                                  shareExpiresAt: pair.shared ? Double(pair.shareUntil) : nil)
             let material = VehicleKeyMaterial(keyType: type, publicKey: publicKey, passwordCard: card,
-                                              template: template, signature: signature, address: address)
+                template: template, signature: signature, address: address,
+                protocolMinor: issued["protocolMinor"] as? Int, calibration: issued["calibration"] as? String)
             return VehicleKeyEnrollment(identity: identity, material: material, modernCar: pair.modernCar,
-                peripheral: nil, minor: pair.modernCar ? 9 : 8,
+                peripheral: nil, minor: material.cloudMinor ?? 9,
                 mode: mode, pending: true, zone: zone, appliedZone: .standard, paused: false, approval: lease)
         }
 

@@ -91,6 +91,8 @@ for approval: PairedVehicleLease? in [nil, lease] {
     let initial = VehicleKeyEnrollment(identity: driver, material: material, modernCar: true, peripheral: nil,
         minor: 8, mode: enabled, pending: true, zone: .near, appliedZone: .standard, approval: approval)
     let bound = UUID()
+    precondition(initial.usesVersionedProfile && initial.negotiatedMinor(advertised: nil) == 9)
+    precondition(initial.negotiatedMinor(advertised: 8) == 8)
     let waiting = initial.authenticated(peripheral: bound, minor: 9, mode: enabled, zone: .near, confirmed: false)
     let replayed = try JSONDecoder().decode(VehicleKeyEnrollment.self, from: JSONEncoder().encode(waiting))
     precondition(replayed == waiting && waiting.pending == false && waiting.configurationPending == true)
@@ -100,6 +102,29 @@ for approval: PairedVehicleLease? in [nil, lease] {
     let confirmed = waiting.authenticated(peripheral: bound, minor: 9, mode: enabled, zone: .near, confirmed: true)
     precondition(confirmed.canReconnect && confirmed.confirmedZone == .near && confirmed.approval == approval)
     precondition(confirmed.status["configurationPending"] as? Bool == false)
+    let legacy = VehicleKeyEnrollment(identity: driver, material: material, modernCar: false, peripheral: bound,
+                                      minor: 8, mode: enabled, pending: nil, approval: approval)
+    precondition(!legacy.usesVersionedProfile && legacy.negotiatedMinor(advertised: nil) == 8)
+    let migrated = legacy.authenticated(peripheral: bound, minor: 8, mode: enabled, zone: .standard,
+                                         confirmed: true, ticket: "01020304")
+    precondition(!migrated.usesVersionedProfile && migrated.reconnectTicket == nil && migrated.approval == approval)
+    var cloud = material
+    cloud.protocolMinor = 8
+    cloud.calibration = "60;1.50;05;20"
+    let issued = VehicleKeyEnrollment(identity: driver, material: cloud, modernCar: true, peripheral: nil,
+                                      minor: 9, mode: enabled, pending: true, approval: approval)
+    precondition(issued.negotiatedMinor(advertised: 9) == 8)
+    var boundKey = confirmed.authenticated(peripheral: bound, minor: 9, mode: enabled, zone: .near,
+                                           confirmed: true, ticket: "01020304")
+    boundKey = try JSONDecoder().decode(VehicleKeyEnrollment.self, from: JSONEncoder().encode(boundKey))
+    precondition(boundKey.usesVersionedProfile && boundKey.negotiatedMinor(advertised: nil) == 9)
+    precondition(boundKey.ticket(for: bound, identity: driver, approval: approval) == "01020304")
+    precondition(!String(describing: boundKey.status).contains("01020304"))
+    precondition(boundKey.ticket(for: UUID(), identity: driver, approval: approval) == nil)
+    precondition(boundKey.ticket(for: bound, identity: owner, approval: approval) == nil)
+    precondition(boundKey.ticket(for: bound, identity: driver, approval: approval == nil ? lease : nil) == nil)
+    boundKey.paused = true
+    precondition(boundKey.ticket(for: bound, identity: driver, approval: approval) == nil)
     var paused = waiting
     paused.paused = true
     precondition(!paused.canReconnect && paused.status["configurationPending"] as? Bool == false)
