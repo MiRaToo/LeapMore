@@ -6,7 +6,7 @@
 
 用手机看车况、远程控车、记录行程和充电。也可以让 Home Assistant（HA）、魔搭或 Docker 后端负责记录，再把数据同步到手机。LeapMore 可以免费下载和使用，项目代码按 [GNU GPL v3.0](LICENSE)（GPL-3.0-only）发布。
 
-[查看 LeapMore 0.2.1 更新说明](docs/releases/v0.2.1.md)
+[查看 LeapMore 0.2.2 更新说明](docs/releases/v0.2.2.md)
 
 ## 魔搭免上传部署
 
@@ -25,7 +25,7 @@
 
 ## 个人后端（试用）
 
-LeapMore **0.2.1** 可继续连接 LeapToHA 0.4.0。使用 100.x 等自定义 IPv4 网段进行 HA 局域网 HTTP 加密配对时，请同时升级至 [LeapToHA 0.4.1](https://github.com/MiRaToo/ha-leapmotor-cn/releases)。自管 Docker 已经启动时，按[网页短信登录步骤](docs/backend-migration.md#自管-docker-怎么用短信登录)操作。零跑验证码填在管理页，LeapMore 只填后端地址和配对码。
+LeapMore **0.2.2** 可继续连接 LeapToHA 0.4.0。使用 100.x 等自定义 IPv4 网段进行 HA 局域网 HTTP 加密配对时，请同时升级至 [LeapToHA 0.4.2](https://github.com/MiRaToo/ha-leapmotor-cn/releases)。自管 Docker 已经启动时，按[网页短信登录步骤](docs/backend-migration.md#自管-docker-怎么用短信登录)操作。零跑验证码填在管理页，LeapMore 只填后端地址和配对码。
 
 [登录与记录迁移说明](docs/backend-migration.md)介绍三种用法。手机可继续直接登录，也可在直连基础上只同步记录，或配对已登录子账号的 LeapToHA、魔搭或 Docker 个人服务。旧版 HA 同步入口保留。
 
