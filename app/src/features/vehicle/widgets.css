@@ -25,7 +25,7 @@
 }
 .widget-picker small { font-size: 11px; line-height: 14px; color: var(--text2); }
 .widget-picker button[aria-pressed=true] { font-weight: 600; color: var(--accent); background: rgba(var(--accent-rgb),.09); box-shadow: none; }
-.widget-pin + .sec, .widget-picker + .sec, .widget-columns + .sec { margin-top: 25px; }
+.widget-picker + .sec, .widget-columns + .sec { margin-top: 25px; }
 .widget-desktop {
   display: grid; grid-template-columns: minmax(0,1fr); justify-items: center; align-content: center; gap: 8px; min-height: 230px; margin: 0;
   padding: 18px 10px 12px; border-radius: 21px; background: linear-gradient(145deg,#e2ebf3,#edf3f6 52%,#dbe8e9);
@@ -113,7 +113,6 @@ html[data-theme=dark] .widget-desktop { background: linear-gradient(145deg,#2434
   font-size: calc(var(--widget-label) + 3px); line-height: 1.15;
 }
 .widget-large[data-tier="2"] :is(.widget-pressures b,.widget-metrics dd) { font-size: 16px; }
-.widget-pin { margin-top: 16px; width: 100%; }
 .widget-map {
   position: relative; isolation: isolate; overflow: hidden; flex: 1; min-width: 0;
   border-radius: 12px; background: var(--card-2); text-align: left;

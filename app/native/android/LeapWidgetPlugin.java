@@ -62,27 +62,6 @@ public class LeapWidgetPlugin extends Plugin {
     }
 
     @PluginMethod
-    public void pin(PluginCall call) {
-        boolean wide = call.getInt("columns", 4) == 5;
-        Class<?> provider = switch (call.getString("size", "")) {
-            case "small" -> LeapWidget.Small.class;
-            case "medium" -> wide ? LeapWidget.WideMedium.class : LeapWidget.Medium.class;
-            case "large" -> wide ? LeapWidget.WideLarge.class : LeapWidget.Large.class;
-            default -> null;
-        };
-        if (provider == null) { call.reject("无效尺寸"); return; }
-        getActivity().runOnUiThread(() -> {
-            boolean requested = false;
-            try {
-                AppWidgetManager manager = AppWidgetManager.getInstance(getContext());
-                requested = Build.VERSION.SDK_INT >= 26 && manager.isRequestPinAppWidgetSupported()
-                    && manager.requestPinAppWidget(new ComponentName(getContext(), provider), null, null);
-            } catch (RuntimeException ignored) { /* Some launchers only support manual placement. */ }
-            call.resolve(new JSObject().put("requested", requested));
-        });
-    }
-
-    @PluginMethod
     public void publishQuick(PluginCall call) {
         JSObject tiles = call.getObject("tiles");
         if (tiles == null) { call.reject("缺少磁贴配置"); return; }

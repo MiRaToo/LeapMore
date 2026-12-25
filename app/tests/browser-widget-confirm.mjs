@@ -13,7 +13,7 @@ function installBridge(platform) {
   window.widgetPress = request => { pending = request; };
   const plugins = {
     App: ['getLaunchUrl', 'getInfo', 'addListener'],
-    LeapWidget: ['pin', 'hasLargeWidget', 'update', 'clear', 'take', 'takeDemo', 'publishQuick'],
+    LeapWidget: ['preview', 'hasLargeWidget', 'update', 'clear', 'take', 'takeDemo', 'publishQuick'],
     LeapVault: ['get'],
   };
   window.Capacitor = {
@@ -22,9 +22,10 @@ function installBridge(platform) {
     })),
     nativeCallback: () => 'fixture',
     nativePromise: async (plugin, op, options) => {
-      if (plugin === 'LeapWidget' && op === 'pin') {
-        window.lastPin = options;
-        return { requested: true };
+      if (plugin === 'LeapWidget' && op === 'preview') {
+        const { size, columns, width, height } = options;
+        window.lastPreview = { size, columns };
+        return { width, height, actual: false, image: document.createElement('canvas').toDataURL() };
       }
       if (plugin === 'LeapWidget' && op === 'take') {
         const result = pending;
@@ -65,14 +66,17 @@ for (const platform of ['ios', 'openharmony', 'android']) {
     await page.navigate(origin);
     if (platform === 'android') {
       await page.navigate(new URL('#/widgets', origin).href);
-      for (let i = 0; i < 60 && !await page.run('!!document.querySelector(".widget-pin")'); i++) await wait(80);
+      await shown(page, '.widget-columns button:last-child');
+      await shown(page, '.widget-page a[href$="/widgets/guide"]');
       await page.click('.widget-columns button:last-child');
       for (const [index, size] of [[2, 'medium'], [3, 'large'], [1, 'small']]) {
         await page.click('.widget-picker button:nth-child(' + index + ')');
-        await wait(100);
-        await page.click('.widget-pin');
-        await wait(100);
-        assert.deepEqual(await page.run('window.lastPin'), { size, columns: size === 'small' ? 2 : 5 });
+        const columns = size === 'small' ? 2 : 5;
+        for (let i = 0; i < 50 && !await page.run(
+          'window.lastPreview?.size === ' + JSON.stringify(size) + ' && window.lastPreview.columns === ' + columns
+        ); i++) await wait(60);
+        assert.deepEqual(await page.run('window.lastPreview'), { size, columns });
+        assert.equal(await page.run('!!document.querySelector(".widget-pin")'), false);
         assert.equal(await page.run('!!document.querySelector(".widget-vehicle svg")'), false);
       }
       await page.run('location.hash = "/mine"');

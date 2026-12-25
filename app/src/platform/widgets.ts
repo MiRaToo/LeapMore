@@ -68,7 +68,6 @@ const plugin = registerPlugin<{
   preview(options: WidgetRender): Promise<WidgetImage>;
   hasLargeWidget(): Promise<{ active: boolean }>;
   widgetStatus(): Promise<WidgetStatus>;
-  pin(options: { size: string; columns: number }): Promise<{ requested: boolean }>;
   update(options: { summary: DesktopState; cacheScope?: string }): Promise<void>;
   clear(): Promise<void>;
   take(): Promise<WidgetLaunch>;
@@ -83,9 +82,6 @@ export const widgetBridge = {
   preview: (options: WidgetRender) => plugin.preview(options),
   status: () => plugin.widgetStatus(),
   async hasLargeWidget() { return (await plugin.hasLargeWidget()).active; },
-  async pin(size: string, columns: number) {
-    try { return (await plugin.pin({ size, columns })).requested; } catch { return false; }
-  },
   async takeDemo(): Promise<DemoQuickEffect[]> {
     if (!['android','ios'].includes(Capacitor.getPlatform())) return [];
     return JSON.parse((await plugin.takeDemo()).effects);

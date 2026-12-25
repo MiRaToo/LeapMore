@@ -16,7 +16,6 @@ import type { ControlSurface } from '../../platform/operationAuth';
 import { RemoteCommandError } from '../../data/cloud/remote';
 import { vehicleCredentialsRejected } from '../../data/cloud/LiveClient';
 import { SentryIndicator } from './Sentry';
-import { useOpenChildPage } from '../../ui/pageNavigation';
 import { SettingsPage } from '../settings/SettingsPage';
 import { DemoRoads } from './DemoRoads';
 import { AmapView, homeMapAnchor } from './AmapView';
@@ -402,13 +401,6 @@ export function WidgetPreview() {
   const phone = platform === 'android' || (platform === 'web' && /Android/i.test(navigator.userAgent)) ? 'android' : 'ios';
   const title = platform === 'ios' ? '桌面小组件' : '桌面卡片与快捷方式';
   const [size, setSize] = useState<WidgetSize>('medium');
-  const openChild = useOpenChildPage();
-  const qc = useQueryClient();
-  async function pin() {
-    if (!await widgetBridge.pin(size, size === 'small' ? 2 : width)) return openChild('/widgets/guide');
-    // Recheck placement after the system's confirmation sheet closes.
-    window.setTimeout(() => void qc.invalidateQueries({ queryKey: ['large-widget-installed'] }), 4000);
-  }
   const [width, setWidth] = useState<4 | 5>(4);
   const [params] = useSearchParams();
   const guide = useMatch('/widgets/guide');
@@ -540,9 +532,6 @@ export function WidgetPreview() {
     {widgetVehicleArt(model) && <Row list icon="car" title="显示车辆图片" sub="中号和大号空间充足时显示"
       right={<Switch checked={model.showWidgetArt} label="显示车辆图片" action={() => model.setShowWidgetArt(!model.showWidgetArt)} />} />}
     {canPreviewSizes && <WidgetSizingPanel showMap={!native && showMap} sizing={sizing} theme={model.colorScheme} reev={current.powertrain === 'reev'} />}
-    {platform === 'android' && <button type="button" className="btn accent widget-pin" onClick={pin}>
-      添加 {size === 'small' ? '2×2' : columns + (large ? '×4' : '×2')} 到桌面
-    </button>}
     {platform === 'ios' && <WidgetSyncStatus />}
     <SurfaceControlSettings key={'widget:' + scope} surface="widget" scope={scope} />
     {platform === 'android' && <ShortcutControlSettings shortcutsTo={'/quick-controls?from=widgets' + (fromMine ? '&entry=mine' : '')} />}
