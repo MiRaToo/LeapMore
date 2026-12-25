@@ -49,7 +49,7 @@ const { chargeCycleMetrics } = await import('../src/data/chargeCycleMetrics.ts')
 const { chargeCostTotals } = await import('../src/data/tariff.ts');
 const types = ts.createSourceFile('types.ts', readFileSync(resolve(app, 'src/data/types.ts'), 'utf8'), ts.ScriptTarget.Latest);
 const fields = types.statements.find(s => ts.isInterfaceDeclaration(s) && s.name.text === 'CarState').members.map(m => m.name.text);
-assert.equal(fields.length, 49, 'Review the CarState contract when adding or removing fields');
+assert.equal(fields.length, 51, 'Review the CarState contract when adding or removing fields');
 const vin = 'FIXTURE0000000001';
 const base = {
   carId: 'fixture-car', vin, nickName: '测试车', year: '2025款',
@@ -57,6 +57,7 @@ const base = {
   funcConfig: { HVAC: { temperature: { min: 16, max: 32 }, fan: { min: 1, max: 8 } } },
 };
 const full = {
+  1277: 1, 1278: 0, 1279: 1, 1280: 0, 1945: 1,
   sts: now - 3500, 100003: '71.5', 1204: 71, 2188: 230, 3235: 61, 3262: 0,
   3256: 410, 3257: 110, 3258: 520, 3259: 350, 3260: 88, 3261: 438,
   1298: true, 3636: 0, 1281: 1, 1693: 1, 1694: 0, 1695: 0, 1696: 1,

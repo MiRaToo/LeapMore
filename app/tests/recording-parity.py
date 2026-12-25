@@ -96,7 +96,11 @@ async def replay(c, events, base, standalone):
                 assert state.vin == c.vin and state.raw
                 if standalone:
                     async with c._poll:
+                        # Mirror the collector's transition to the short-stop
+                        # cadence before the recorder reads its confirmation window.
+                        was_driving = c._driving()
                         c.state = state
+                        c._adapt(was_driving)
                         await c.capture(state, now, location=True)
                 else:
                     c.client.get_car_state = lambda _vin: state
@@ -150,7 +154,7 @@ async def run(fixtures):
         with tempfile.TemporaryDirectory(prefix="recording-parity-") as tmp:
             folder = Path(tmp)
             cfg = Config(folder / "commute", secrets.token_bytes(32), secrets.token_urlsafe(32),
-                         simulation=True, scenario="commute", parked_seconds=interval, driving_seconds=interval)
+                         simulation=True, scenario="commute", driving_seconds=interval)
             service = Runtime(cfg)
             archive = SyncArchive(folder / "ha.sqlite", ha_compat=True)
             try:
