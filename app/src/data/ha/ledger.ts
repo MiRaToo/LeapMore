@@ -8,6 +8,7 @@ import { readDataset, saveDataset, saveDatasets, updateDataset } from '../localD
 import { ledgerKey, savedLedgerKey, trackPrefix } from './cacheKeys';
 import { chargeWindowStart } from '../tariff';
 import { backendEnergyBasis, chargeEnergyFacts } from '../recordEnergy.ts';
+import { chargePosition } from './chargePosition.ts';
 import { historyDenial } from './historyAccess.ts';
 
 type Row = Record<string, unknown>;
@@ -42,13 +43,14 @@ function asTrip(raw: Row): Trip | null {
     startOdometerKm: energy(raw.start_odo), endOdometerKm: energy(raw.end_odo) };
 }
 
-function asCharge(raw: Row): Charge | null {
+function asCharge(raw: Row, hideLocation?: boolean): Charge | null {
   const active = raw.active === true;
   const start = epoch(raw.started_at), end = epoch(raw.ended_at) ?? (active ? null : epoch(raw.last_at));
   if (typeof raw.id !== 'string' || start === null || end !== null && end < start) return null;
   const type = raw.charge_type;
   const powerTimeline = reading(raw.power_samples, raw.soc_samples);
-  return { id: 'ha-charge-' + raw.id, source: 'ha', startedAt: start, endedAt: end,
+  const fix = !hideLocation && chargePosition(raw.position, start, end ?? epoch(raw.last_at) ?? powerTimeline.at(-1)?.at ?? null);
+  return { id: 'ha-charge-' + raw.id, source: 'ha', startedAt: start, endedAt: end, ...(fix && { position: fix }),
     ...chargeEnergyFacts(raw), gridKwh: energy(raw.grid_kwh), cost: energy(raw.cost),
     type: type === 'ac' || type === 'dc' || type === 'mixed' ? type : 'unknown', active, powerTimeline,
     powers: powerTimeline.flatMap(({ at, value }) => value === null ? [] : [{ at, value }]) };
@@ -90,7 +92,7 @@ async function rememberRows<K extends keyof SavedRecords>(config: HAConfig, vin:
 export async function haChargeSessions(config: HAConfig, vin: string, days: number, signal: AbortSignal) {
   const reply = await vehicleLedger<{ vin: string; sessions: unknown }>(config, vin, 'charging/history', { days }, signal);
   if (!Array.isArray(reply.sessions)) throw new Error('HA 充电记录暂不可用。');
-  const charges = ledgerRows(reply.sessions, asCharge);
+  const charges = ledgerRows(reply.sessions, row => asCharge(row, config.hideLocation));
   await rememberRows(config, vin, 'charges', charges, signal, chargeWindowStart(days));
   return charges;
 }
@@ -99,7 +101,7 @@ export async function haOlderChargeSessions(config: HAConfig, vin: string, signa
   const to = chargeWindowStart(31) - 1;
   const result = await vehicleChargeIndex(config, vin, from, to, signal);
   const charges = ledgerRows(result.rows, raw => asCharge({ ...raw, id: raw.record_id,
-    started_at: Number(raw.started_at_ms) / 1000, ended_at: Number(raw.ended_at_ms) / 1000, partial: raw.phase !== 'completed' }));
+    started_at: Number(raw.started_at_ms) / 1000, ended_at: Number(raw.ended_at_ms) / 1000, partial: raw.phase !== 'completed' }, config.hideLocation));
   const inRange = charges.filter(row => row.startedAt >= from && row.startedAt <= to);
   await rememberRows(config, vin, 'charges', inRange, signal, result.coverage === 'complete' ? from : Infinity, to);
   return { charges: inRange, coverage: result.coverage };

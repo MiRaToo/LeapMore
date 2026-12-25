@@ -1,3 +1,6 @@
+import { archivedChargePosition } from './chargePosition.ts';
+import type { Point } from './measurements.ts';
+import type { RawObservation } from './archiveTypes.ts';
 import { datasetTransaction, readDataset } from '../localDatabase.ts';
 import { BLOCK, Rows, load, type Table, type Size } from './archiveBlocks.ts';
 import { secureUUID } from '../../platform/secureUUID.ts';
@@ -359,3 +362,43 @@ export function archiveReader(snapshot: ArchiveSnapshot, signal?: AbortSignal, c
   return { cursor: snapshot.cursor, observations: () => blocks('observations'), events: () => blocks('events'), records, verify };
 }
 export type ArchiveReader = ReturnType<typeof archiveReader>;
+
+// A paired HA may still predate per-session positions. Resolve only the
+// requested charge memberships, in the same vehicle and snapshot revision.
+export async function readChargePositions(config: HAConfig, vehicle: string, sessions: [string, number, number][],
+  signal: AbortSignal) {
+  const result = new Map<string, Point>();
+  if (config.hideLocation || !vehicle || !sessions.length) return result;
+  config.checkHistoryAccess?.();
+  const head = archiveHead(config, vehicle);
+  const snapshot = await readDataset<ArchiveSnapshot>(head);
+  if (!snapshot?.memberships || snapshot.head !== head) return result;
+  const reader = archiveReader(snapshot, signal, config.checkHistoryAccess);
+  const observations = new Rows<RawObservation>('observations', snapshot.observations, signal, snapshot.generation);
+  for (let i = 0; i < sessions.length; i += READ_BLOCKS) {
+    const group = sessions.slice(i, i + READ_BLOCKS);
+    const records = await load<StoredRecord>(group.map(([id]) => [snapshot.generation, 'record', 'charge:' + id]), signal);
+    await reader.verify();
+    const pending = records.flatMap((item, index) => {
+      const [id, start, end] = group[index];
+      const record = item?.record, membership = item?.membership;
+      if (!record || record.kind !== 'charge' || record.vehicle_id !== vehicle || record.record_id !== id ||
+          !membership || membership.coverage === 'unavailable' || membership.membership_revision !== record.membership_revision) return [];
+      return [{ id, start, end, ids: membership.observation_ids }];
+    });
+    // Nearly all sessions resolve on their first frame. Fetch further
+    // blocks only for sessions without a usable fix.
+    for (let offset = 0; pending.some(row => !result.has(row.id) && offset < row.ids.length); offset += BLOCK) {
+      const batch = pending.filter(row => !result.has(row.id) && offset < row.ids.length);
+      const frames = await observations.read(batch.flatMap(row => row.ids.slice(offset, offset + BLOCK)));
+      await reader.verify();
+      for (const row of batch) for (const id of row.ids.slice(offset, offset + BLOCK)) {
+        const sample = frames.get(id);
+        if (sample?.vehicle_id !== vehicle || sample.observation_id !== id) continue;
+        const fix = archivedChargePosition(sample, row.start, row.end);
+        if (fix) { result.set(row.id, fix); break; }
+      }
+    }
+  }
+  return result;
+}

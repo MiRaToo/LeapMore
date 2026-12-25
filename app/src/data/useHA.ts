@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { currentEntities, invalidateHAWork, testConnection } from './ha/client';
 import { projectActiveTrip } from './ha/liveTrip';
 import { historyKey, mergeSamples, syncHistory } from './ha/history';
-import { archiveReader, clearArchive } from './ha/archiveStore';
+import { archiveReader, clearArchive, readChargePositions } from './ha/archiveStore';
 import { ArchiveError, archiveVehicles, entityRegistry, syncArchive, vehicleLedger } from './ha/archive';
 import { haChargeSessions, haOlderChargeSessions, haTripHistory, ledgerKeys, readLedger, readSavedLedger, syncLedger } from './ha/ledger';
 import { periodStart, type RecordPeriod } from './recordPeriod';
@@ -244,7 +244,7 @@ export function useHA({ backend, recordsOnly, reloadRecords, shareDeadline, vehi
   useEffect(() => {
     if (readable) void reloadSaved();
   }, [readable, reloadSaved, enabled, ledger.dataUpdatedAt, historyTrips.dataUpdatedAt, recentCharges.dataUpdatedAt, olderCharges.dataUpdatedAt]);
-  const records = useMemo(() => {
+  const ledgerRecords = useMemo(() => {
     if (!readable) return emptyRecords;
     const haveTripWindow = ledger.data?.tripsRead ?? cachedLedger.data?.tripsRead ?? !!cachedLedger.data;
     const haveChargeWindow = ledger.data?.chargesRead ?? cachedLedger.data?.chargesRead ?? !!cachedLedger.data;
@@ -260,6 +260,28 @@ export function useHA({ backend, recordsOnly, reloadRecords, shareDeadline, vehi
     return { trips: mergeHistory(earlierTrips, synced.trips),
       charges: location ? withChargePositions(charges, frames) : charges };
   }, [readable, recordsEnabled, saved.data, synced, ledger.data, cachedLedger.data, syncTripStart, syncChargeStart, moreTrips, extendCharges, moreCharges, historyTrips.data, recentCharges.data, olderCharges.data, location, frames]);
+  // Do not fetch extra telemetry. Old paired HA releases may already have
+  // synced the exact charge observations into this phone's local archive.
+  const canRecover = !!backend && readable && location && !!archiveId && !!config && !config.hideLocation;
+  const missingPositions = useMemo(() => canRecover ? ledgerRecords.charges.flatMap(row =>
+    (!row.position || row.position.coordinate === 'unknown') && row.endedAt !== null && row.id.startsWith('ha-charge-')
+      ? [[row.id.slice('ha-charge-'.length), row.startedAt, row.endedAt] as [string, number, number]] : []) : [],
+    [canRecover, ledgerRecords.charges]);
+  const positions = useQuery({
+    queryKey: ['ha', 'charge-positions', querySource, config?.localScope, vin, archiveId, archive.data?.revision, missingPositions],
+    enabled: canRecover && recordTab === 'charges' && missingPositions.length > 0,
+    queryFn: ({ signal }) => readChargePositions(config!, archiveId, missingPositions, signal),
+    networkMode: 'always', retry: false, staleTime: Infinity,
+  });
+  const records = useMemo(() => {
+    const fixes = canRecover && positions.data;
+    if (!fixes || !fixes.size) return ledgerRecords;
+    return { ...ledgerRecords, charges: ledgerRecords.charges.map(row => {
+      const fix = (!row.position || row.position.coordinate === 'unknown') && row.id.startsWith('ha-charge-') &&
+        fixes.get(row.id.slice('ha-charge-'.length));
+      return fix ? { ...row, position: fix } : row;
+    }) };
+  }, [ledgerRecords, canRecover, positions.data]);
   const lastLedger = ledger.data ?? cachedLedger.data;
   const partialRecordSync = readable && !!backend && (config?.days ?? 0) > 31 && !!lastLedger?.chargesRead &&
     (lastLedger.older?.coverage !== 'complete' || ledger.data?.complete === false && ledger.data.tripsRead);

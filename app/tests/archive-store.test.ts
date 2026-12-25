@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { afterEach, test } from 'node:test';
 import { ArchiveError, syncArchive, type Archive } from '../src/data/ha/archive.ts';
-import { archiveHead, archiveReader, clearArchive, restoreLegacyArchive, type ArchiveSnapshot } from '../src/data/ha/archiveStore.ts';
+import { archiveHead, archiveReader, readChargePositions, clearArchive, restoreLegacyArchive, type ArchiveSnapshot } from '../src/data/ha/archiveStore.ts';
 import { archiveKey, archivePointer } from '../src/data/ha/cacheKeys.ts';
 import { clearBackend, saveBackend } from '../src/data/ha/backend.ts';
 import { exportArchive } from '../src/data/ha/exportArchive.ts';
@@ -435,4 +435,22 @@ test('streaming export matches Node SHA-256, never reads a whole Blob and reject
   await rows.next();
   await sync(() => pull('newer', changes(3000,1)));
   await assert.rejects(exportArchive(archiveReader(snapshot), vehicle), { code: 'archive_unavailable' });
+});
+
+test('an older paired HA can recover only fresh parked fixes linked to the exact charge and vehicle', async () => {
+  await fixture('charge-fix');
+  const charge = { ...record(1, 3), kind: 'charge', record_id: 'test-charge' };
+  const fix = (i: number, speed = 0) => ({ entity_type: 'observation', data: {
+    ...sample(i), signals_raw: { '1149': 1, '1319': speed, '2': 121.5, '3': 31 + i / 100 },
+  } });
+  await sync(op => op === 'v2/membership' ? { ...charge, ...links(1, 2, 3, 4), has_more: false } :
+    boot('charge', [fix(1), fix(2, 10), { ...fix(3), data: { ...fix(3).data, source_timestamps: { sts: start - 1_000_000 } } },
+      fix(4), { entity_type: 'record', data: charge }]));
+  const load = (config: HAConfig, id = vehicle, end = start + 4) => readChargePositions(config, id,
+    [['test-charge', start, end], ['not-linked', start, end]], new AbortController().signal);
+  assert.deepEqual([...(await load(authorization))], [['test-charge', { lat: 31.04, lon: 121.5, at: start + 4, coordinate: 'wgs84' }]]);
+  assert.equal((await load({ ...authorization, hideLocation: true })).size, 0);
+  assert.equal((await load(authorization, 'other')).size, 0);
+  assert.equal((await load(authorization, vehicle, start + 3)).size, 0);
+  await assert.rejects(load({ ...authorization, checkHistoryAccess() { throw new ArchiveError('forbidden'); } }), { code: 'forbidden' });
 });

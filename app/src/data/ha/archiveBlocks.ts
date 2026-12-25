@@ -98,6 +98,30 @@ export class Rows<T> {
     this.pages = next;
   }
 
+  // Targeted, read-only lookup for existing archives. Do not retain full
+  // telemetry blocks or allocate another copy of the complete archive.
+  async read(ids: string[]): Promise<Map<string, T>> {
+    const result = new Map<string, T>();
+    if (!this.source || !ids.length) return result;
+    await this.locate(ids);
+    const groups = new Map<number, string[]>();
+    for (const id of ids) {
+      const block = this.indexes.get(idBucket(id, this.pages))?.get(id);
+      if (block === undefined) continue;
+      if (!groups.has(block)) groups.set(block, []);
+      groups.get(block)!.push(id);
+    }
+    const keys = [...groups.keys()];
+    for (let i = 0; i < keys.length; i += 8) {
+      const batch = keys.slice(i, i + 8);
+      const blocks = await load<Block<T>>(batch.map(n => [this.source!, this.table, n]), this.signal);
+      blocks.forEach((block, index) => {
+        if (block) for (const id of groups.get(batch[index])!) if (Object.hasOwn(block, id)) result.set(id, block[id]);
+      });
+    }
+    return result;
+  }
+
   async require(ids: string[]) {
     await this.locate(ids);
     for (const id of ids) {
