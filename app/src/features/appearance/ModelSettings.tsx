@@ -3,12 +3,13 @@ import { Seg } from '../../ui/components';
 import { useDemoPlug, useVehicleControls } from '../vehicle/controls';
 import { useModelContext } from '../context';
 import { demoWindows } from './modelParts';
-import { imagePlate, plateTexture, validPlate, type Plate } from './plate';
+import { plateBackground, validPlate, type Plate } from './plate';
+import { usePlateTexture } from './usePlateTexture';
 import { photoData } from './localPhoto';
 import './modelSettings.css';
 
 type PlateProps = { value: Plate | null; save: (value: Plate | null) => Promise<void> };
-const styles = { blue: '蓝牌', green: '绿牌', image: '自定义图片' };
+const styles = { blue: '蓝牌', green: '绿牌', image: '自定义底图' };
 
 export function PlateSetting({ value, save }: PlateProps) {
   const [open, setOpen] = useState(false);
@@ -24,17 +25,16 @@ export function PlateSetting({ value, save }: PlateProps) {
 
 function PlateEditor({ value, save }: PlateProps) {
   const [kind, setKind] = useState<Plate['kind']>(value?.kind ?? 'green');
-  const [text, setText] = useState(value && value.kind !== 'image' ? value.text : '');
+  const [text, setText] = useState(value?.text ?? '');
   const [source, setSource] = useState<HTMLImageElement>();
   const [crop, setCrop] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const file = useRef<HTMLInputElement>(null);
-  const draft = useMemo<Plate | null>(() => {
-    if (kind !== 'image') return { kind, text };
-    return source ? imagePlate(source, crop) : value?.kind === 'image' ? value : null;
-  }, [kind, source, crop, value, text]);
-  const preview = useMemo(() => plateTexture(draft), [draft]);
+  const image = useMemo(() => source ? plateBackground(source, crop)
+    : value?.kind === 'image' ? value.image : '', [source, crop, value]);
+  const draft = useMemo<Plate>(() => kind === 'image' ? { kind, image, text } : { kind, text }, [kind, image, text]);
+  const preview = usePlateTexture(draft);
   async function select(image: File) {
     setBusy(true);
     setError('');
@@ -59,25 +59,27 @@ function PlateEditor({ value, save }: PlateProps) {
     event.preventDefault();
     if (validPlate(draft)) void commit(draft);
   }}>
-    <Seg label="车牌样式" options={[['blue', '蓝牌'], ['green', '绿牌'], ['image', '图片']]} current={kind}
+    <Seg label="车牌样式" options={[['blue', '蓝牌'], ['green', '绿牌'], ['image', '自定义底图']]} current={kind}
       disabled={busy} choose={next => { setKind(next); setError(''); }} />
     {preview && <img className="model-plate-preview" src={preview} alt="车牌预览" />}
+    {kind === 'image' && <>
+      <input hidden type="file" ref={file} accept="image/*" aria-label="导入车牌底图" onChange={event => {
+        const selected = event.target.files?.[0];
+        event.target.value = '';
+        if (selected) void select(selected);
+      }} />
+      <button type="button" className="btn secondary sm" disabled={busy} onClick={() => file.current?.click()}>
+        {image ? '更换底图' : '选择底图'}
+      </button>
+      {source && <Seg label="图片适配" options={[[0, '完整显示'], [1, '居中铺满']]}
+        current={crop ? 1 : 0} choose={next => setCrop(next === 1)} />}
+    </>}
     <div className="model-plate-input">
-      {kind === 'image' ? <>
-        <input hidden type="file" ref={file} accept="image/*" aria-label="导入车牌图片" onChange={event => {
-          const selected = event.target.files?.[0];
-          event.target.value = '';
-          if (selected) void select(selected);
-        }} />
-        <button type="button" className="btn secondary sm" disabled={busy} onClick={() => file.current?.click()}>
-          {preview ? '更换图片' : '选择图片'}
-        </button>
-      </> : <input value={text} onChange={event => setText(event.target.value)} autoComplete="off"
-        autoCapitalize="off" autoCorrect="off" spellCheck={false} aria-label="车牌文字" placeholder="输入任意文字" />}
+      <input value={text} onChange={event => setText(event.target.value)} autoComplete="off"
+        autoCapitalize="off" autoCorrect="off" spellCheck={false} aria-label="车牌文字"
+        placeholder={kind === 'image' ? '输入文字，留空仅显示底图' : '输入任意文字'} />
       <button disabled={busy || !preview} type="submit" className="btn primary sm">保存</button>
     </div>
-    {kind === 'image' && source && <Seg label="图片适配" options={[[0, '完整显示'], [1, '居中铺满']]}
-      current={crop ? 1 : 0} choose={next => setCrop(next === 1)} />}
     {error && <p role="alert" className="tiny">{error}</p>}
     <div className="plate-footer"><span className="tiny muted">仅保存在本机，按车辆设置</span>
       {value && <button type="button" className="link" disabled={busy} onClick={() => void commit(null)}>恢复原厂铭牌</button>}

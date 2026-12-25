@@ -44,3 +44,10 @@ test('Both colors accept free text and legacy plates retain their colors', () =>
   assert.deepEqual(legacyPlate('粤AD12345'), { kind: 'green', text: '粤AD12345' });
   assert.ok(!validPlate({ kind: 'image', image: 'https://example.org/test.png' }));
 });
+
+test('Custom backgrounds support legacy images, no caption and free text', () => {
+  const image = 'data:image/png;base64,iVBORw0KGgo=';
+  assert.ok(validPlate({ kind: 'image', image }));
+  for (const text of ['', '随意 abc-01', '  ']) assert.ok(validPlate({ kind: 'image', image, text }));
+  assert.ok(!validPlate({ kind: 'image', image: '', text: 'abc' }));
+});

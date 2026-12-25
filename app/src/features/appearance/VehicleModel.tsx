@@ -11,7 +11,8 @@ import { CarModelNotProvided, CarPictureOnly } from '../../data/cloud/LiveClient
 import { demoPaintPreview } from './demoPaints';
 import { isReviewC10 } from './c10Review';
 import { modelPose } from './modelParts';
-import { legacyPlate, plateTexture, type Plate } from './plate';
+import { usePlateTexture } from './usePlateTexture';
+import { legacyPlate, type Plate } from './plate';
 import { useVehicleControls } from '../vehicle/controls';
 import { tireProjection, type TireProjection, type TireView } from './tireView';
 import { cloud3DQueryKey, dropCloud3D } from '../../data/cloud/modelCache';
@@ -427,7 +428,7 @@ export function VehicleModel({ visual, home = false, editingWrap = false, onStat
       slotsOf(items).filter((item): item is Decoration => !!item).map(item => ({ ...item, image: texture(item) }))]));
     return Object.keys(faces).length ? JSON.stringify({ version: 3, faces }) : 'null';
   }, [viewer, visible, wrap]);
-  const plate = useMemo(() => viewer ? plateTexture(visual.plate) : '', [viewer, visual.plate]);
+  const plate = usePlateTexture(viewer ? visual.plate : null);
   const appearance = useMemo(() => ({ t: 'appearance', background, paint: paintOverride, quality, wrap: wrapPayload, plate }),
     [background, paintOverride, quality, wrapPayload, plate]);
   const latestAppearance = useRef(appearance);

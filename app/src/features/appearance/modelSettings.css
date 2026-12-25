@@ -20,7 +20,7 @@
 .plate-editor { display: grid; gap: 12px; }
 .plate-footer { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
 .model-plate-preview { display: block; width: min(78%, 290px); margin: 2px auto; border-radius: 7px; }
-.model-plate-input > button:first-of-type:not(:only-of-type) { flex: 1; }
+.plate-editor > .btn { margin: 0; }
 .model-plate-input input { min-width: 0; flex: 1; font-size: 16px; border-radius: 12px; padding: 11px; background: var(--card-2); border: 1px solid var(--line); color: var(--text); }
 .model-plate-input .btn { width: auto; margin: 0; }
 .model-demo { display: grid; gap: 10px; font-size: 14px; }
