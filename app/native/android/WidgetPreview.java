@@ -49,9 +49,13 @@ final class WidgetPreview {
     private static SizeF installed(Context context, LeapWidget provider) {
         AppWidgetManager manager = AppWidgetManager.getInstance(context);
         if (manager == null) return null;
-        for (int id : manager.getAppWidgetIds(new ComponentName(context, provider.getClass()))) {
-            SizeF size = portrait(manager.getAppWidgetOptions(id));
-            if (size != null) return size;
+        try {
+            for (int id : manager.getAppWidgetIds(new ComponentName(context, provider.getClass()))) {
+                SizeF size = portrait(manager.getAppWidgetOptions(id));
+                if (size != null) return size;
+            }
+        } catch (SecurityException | IllegalStateException ignored) {
+            // Some launchers withhold placement data. Use the reference size.
         }
         return null;
     }
@@ -67,7 +71,9 @@ final class WidgetPreview {
         };
         if (provider == null || summary == null) { call.reject("缺少小组件参数"); return; }
         try {
-            Context context = plugin.getContext();
+            // The Activity inflater replaces framework ImageViews with AppCompatImageView.
+            // RemoteViews rejects its setImageResource override. Inflate like the launcher.
+            Context context = plugin.getContext().getApplicationContext();
             boolean custom = call.getBoolean("custom", false);
             SizeF placed = custom ? null : installed(context, provider);
             float w = placed == null ? call.getInt("width", 0) : placed.getWidth();
