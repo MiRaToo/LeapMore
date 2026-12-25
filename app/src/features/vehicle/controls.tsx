@@ -31,6 +31,8 @@ const windows = {
   unknown: { status: '车窗状态未知', icon: 'sideWindowOpen' },
 } as const;
 const initial = {
+  demoDoors: [false, false, false, false], demoWindows: undefined as number[] | undefined,
+  demoBonnet: false, demoLowBeam: false, demoDefrost: false,
   locked: true, trunk: false, window: 'closed' as WindowTarget, shade: false,
   climate: { on: false, temp: 18, mode: 'cool', fan: 2, seat: 0, vent: 0, preset: '' } as Climate,
   copilot: { seat: 0, vent: 0 }, seatLevels: {} as SeatLevels, sentry: false, steeringHeat: false, mirrorHeat: false,
@@ -153,7 +155,7 @@ function useControlsModel() {
           const before = next[vehicleId] ?? initial;
           if (action === 'lock-only') next[vehicleId] = { ...before, locked: true };
           if (action === 'climate-on' || action === 'climate-off') next[vehicleId] = { ...before, climate: { ...before.climate, on: action === 'climate-on' } };
-          if (action === 'window-close' || action === 'window-vent') next[vehicleId] = { ...before, window: action === 'window-close' ? 'closed' : 'vent' };
+          if (action === 'window-close' || action === 'window-vent') next[vehicleId] = { ...before, demoWindows: undefined, window: action === 'window-close' ? 'closed' : 'vent' };
           const selected = quickClimatePreset(action);
           if (selected) next[vehicleId] = { ...before, climate: { ...before.climate, ...selected[2], on: true, preset: selected[0] } };
           if (preset && (action === 'prepare' || action === 'prepare-2')) next[vehicleId] = { ...before, ...preparationSettings(before, preset) };
@@ -212,7 +214,7 @@ function useControlsModel() {
     setSheet(null);
     const target = windows[position];
     cmd.ask({ kind: 'window', title: target.command, icon: target.icon,
-      description: '请确认车窗周围无遮挡。', remote: { kind: 'window', position }, apply: () => patch({ window: position }) });
+      description: '请确认车窗周围无遮挡。', remote: { kind: 'window', position }, apply: () => patch({ window: position, demoWindows: undefined }) });
   }
   function shade() {
     cmd.ask({ kind: 'shade', title: shadeOpen ? '关闭遮阳帘' : '打开遮阳帘', icon: shadeOpen ? 'roofShade' : 'roofShadeOpen',
@@ -291,6 +293,7 @@ function useControlsModel() {
   function find() { cmd.ask({ kind: 'find', title: '鸣笛寻车', icon: 'carHorn', description: '车辆将闪灯并鸣笛。', remote: { kind: 'find' } }); }
   const chargeLabel = model.simulated ? demoPlugLabels[model.debug.charging] : chargeLabels[model.current.charging];
   return { ...cmd, availablePresets, demoControlsReady, settings, chargeLabel, sentry, sentryActive, keepSentry, toggleSentry, cancelKeepSentry: () => saveKeepSentry(false), applyPreparation, setDoorLock, setClimatePower, climate, targetTemp, heating, hasComfort, cabinWritable, cabinCommand, sheet, setSheet, locked, lockTitle, climateOn, climateTitle, trunk, trunkTitle,
+    simulateParts: model.simulated ? patch : undefined,
     window, windowOpen, canToggleWindow, shadeOpen, lock, toggleTrunk, setWindow, canChooseWindowMode, windowOptions, shade, toggleClimate, adjustTemperature, powerCommand, climateCommand, presetCommand, preset, seatLevel, charging, find };
 }
 const Controls = createContext<ReturnType<typeof useControlsModel> | null>(null);

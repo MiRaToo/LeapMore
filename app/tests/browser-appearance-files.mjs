@@ -105,6 +105,7 @@ try {
     assert.equal(await b.run('document.querySelector(".appearance-panel-heading .tiny").innerText.includes('
       + JSON.stringify(manifest.modelParam.carType) + ')'), true);
     await shot('import-car');
+    await b.click('summary.scene-heading');
     const contrast = await b.run('getComputedStyle(document.querySelector(".appearance-preview .hud .iconbtn.glass")).color');
     assert.equal(contrast, 'rgb(34, 52, 75)');
     await b.run('void (window.localModelCanvas = document.querySelector("canvas.imported-model"))');
@@ -119,6 +120,7 @@ try {
     await click('夜间', '.scene-picker button');
     await check('!!document.querySelector(".bg-night .imported-backdrop")', '夜间预览');
     await click('日间', '.scene-picker button');
+    await b.click('summary.paint-heading');
     for (const name of paints.includes('星煜紫') ? ['星煜紫', '苍松翠'] : paints.slice(0, 2)) {
       await b.click('.swatches [title="' + name + '"]');
       await check('document.querySelector(".paint-heading span").textContent===' + JSON.stringify(name), name);

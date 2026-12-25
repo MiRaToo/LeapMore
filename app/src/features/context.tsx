@@ -1182,6 +1182,9 @@ function useModel(widgetControl: boolean, setToast: (notice: Notice) => void) {
       },
     },
     activateBackend, restoreBackend, vehicle: cabinVehicle, cabin, cabinReport, vehicles, vehicleId, setVehicleId, name, source, selectRecordSource, usesPhone, usesHA, phoneRecordingAvailable, theme, setTheme, themeAccent, setThemeAccent,
+    // Only a fresh vehicle report may drive the model. Never use a command echo or the offline snapshot.
+    modelReport: live && !expired && scenario === 'normal' && cloudState.data?.vehicleId === currentId &&
+      cloudState.data.freshness === 'fresh' ? cloudState.data : undefined,
     profileScope, autoCheckIn, readVehicleReport, localVehicleName, accountMaskedPhone: cloud?.account.maskedPhone,
     colorScheme, systemColorScheme: preferredTheme, tariff, baseTariff, setTariff,
     batteryPacks, energySettings, powertrainInfo, rangeSource: range.source, rangeReadings: ranges,

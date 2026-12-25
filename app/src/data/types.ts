@@ -69,6 +69,9 @@ export interface CarState {
   locked: boolean | null;
   sentry?: boolean | null;
   trunkOpen: boolean | null;
+  /** Left front, right front, left rear, right rear. Missing signals stay unknown. */
+  doorOpen?: (boolean | null)[];
+  windshieldDefrost?: boolean | null;
   windowOpen: boolean | null;
   windowPercent?: (number | null)[];
   sunshadeOpen: boolean | null;

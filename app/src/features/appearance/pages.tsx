@@ -8,6 +8,7 @@ import { paints, paintHSV } from './demoPaints';
 import { MarketPicker, marketSnapshotQuery } from './MarketPicker';
 import { WrapEditor } from './WrapEditor';
 import { AppearanceFiles } from './AppearanceFiles';
+import { DemoParts, PlateSetting } from './ModelSettings';
 import type { Face, ModelStatus, useVehicleVisual } from './VehicleModel';
 import { ParentPageLink } from '../../ui/pageNavigation';
 import { Seg } from '../../ui/components';
@@ -104,11 +105,12 @@ export function AppearancePage({ active, show, setShow, visual, setPaused, model
       <div className="c3d-sec appearance-choice"><div className="c3d-sec-h">显示模式</div>
         <Seg options={[[ '3d', '3D 车模'], ['2d', '2D 车图']]} current={mode}
           choose={next => { setPaused(false); setMode(next); }} label="显示模式" /></div>
-      {show3DSettings && <div className="c3d-sec"><div className="c3d-sec-h paint-heading">车漆 <span role="status">{shownPaint.name}</span></div>
+      {show3DSettings && <details className="model-option">
+      <summary className="paint-heading">车漆<span role="status"><i style={{ backgroundColor: shownPaint.hex }} />{shownPaint.name}</span></summary>
       <div className="swatches" role="group" aria-label="原厂车漆">{paintList.map(([name, hex]) => <button key={name} className="swatch" title={name} aria-label={name}
         aria-pressed={shownPaint.name === name} onClick={() => visual.setPaint(hex, name)}><i style={{ background: hex }} /><span><Icon name="check" size={12} /></span></button>)}
         <button className="swatch swatch-custom" aria-label="自定义车漆" aria-pressed={shownPaint.name === '自定义'}
-          onClick={() => { setColor(paintHSV(shownPaint.hex)); setShow('paint'); }}><i style={shownPaint.name === '自定义' ? { backgroundColor: shownPaint.hex } : undefined}><Icon name="plus" size={17} /></i></button></div></div>}
+          onClick={() => { setColor(paintHSV(shownPaint.hex)); setShow('paint'); }}><i style={shownPaint.name === '自定义' ? { backgroundColor: shownPaint.hex } : undefined}><Icon name="plus" size={17} /></i></button></div></details>}
       {mode === '2d' && <div className="c3d-sec appearance-choice" data-has-photo={!!files.selection.photo || undefined}><div className="c3d-sec-h">2D 图片来源</div>
         <Seg options={files.selection.photo ? [['auto', '自动获取'], ['market', '商城选图'], ['imported', '本机图片']] : [['auto', '自动获取'], ['market', '商城选图']]}
           current={visual.source} choose={visual.setSource} label="2D 图片来源" />
@@ -117,12 +119,18 @@ export function AppearancePage({ active, show, setShow, visual, setPaused, model
       {picking && <MarketPicker key={[m.profileScope, m.vehicleId, m.vehicle?.vin].join('/')} selection={market} select={visual.setMarket} car={family}
         year={knownYear || metadata.data?.year} energy={m.current.powertrain === 'reev' ? '增程' : '纯电'} />}
       {show3DSettings && <>
-      <div className="c3d-sec"><div className="c3d-sec-h">背景</div><div className="scene-picker" role="group" aria-label="背景">
+      <details className="model-option">
+      <summary className="scene-heading">背景<span><i data-sky={background} style={backgrounds.slice(3).some(([id]) => id === background)
+        ? { backgroundImage: 'url(' + import.meta.env.BASE_URL + 'viewer/thumb-' + background + '.webp)' } : undefined} />
+        {backgrounds.find(([id]) => id === background)?.[1]}</span></summary>
+      <div className="scene-picker" role="group" aria-label="背景">
         {backgrounds.map(([id, label], index) => <button type="button" key={id} aria-pressed={background === id}
           onClick={() => setBackground(id)}><span data-sky={id} style={index < 3 ? undefined : {
             backgroundImage: 'url(' + import.meta.env.BASE_URL + 'viewer/thumb-' + id + '.webp)',
           }} />{label}</button>)}
-      </div></div>
+      </div></details>
+      {!files.usesModel && rendering && <PlateSetting key={files.key} value={visual.plate} save={visual.setPlate} />}
+      {!files.usesModel && rendering && m.simulated && <DemoParts />}
       {!files.usesModel && <div className="c3d-sec"><div className="c3d-sec-h">车衣</div><div className="seg"><button onClick={() => setWrap(() => ({}))} className={!Object.keys(wrap).length ? 'on' : ''}>原厂车漆</button><button onClick={() => setShow('wrap')}>自定义车衣</button></div></div>}
       <div className="c3d-sec"><div className="c3d-sec-h">渲染</div><Seg options={[[ 'high', '高清'], ['power', '省电']]} current={quality} choose={setQuality} label="渲染" /></div>
       </>}

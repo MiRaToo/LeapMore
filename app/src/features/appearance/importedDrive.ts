@@ -69,12 +69,12 @@ export function importedRoad(width: number) {
         float aa=clamp(fwidth(edge),.008,.10);
         float line=1.-smoothstep(.085-aa,.085+aa,edge);
         vec2 uv=vec2(ground.x-offset,ground.y*1.5);
-        float gap=abs(mod(uv.x,2.4)-1.2);
+        float gap=abs(mod(uv.x,4.8)-2.4);
         float blur=clamp(fwidth(ground.x),.025,.26);
         float dash=1.-smoothstep(.70-blur,.70+blur,gap);
         float fade=1.-smoothstep(3.3,8.5,length(ground));
         float grain=.6*texture2D(grit,uv/9.6).r+.4*texture2D(grit,uv/38.4).r;
-        float paint=line*(.08+.92*dash);
+        float paint=line*(.04+.66*dash);
         float surface=.21*(1.-smoothstep(lane+.25,4.,abs(ground.y)));
         float alpha=paint+(1.-paint)*surface;
         float color=mix(grain*.85,1.,paint/max(alpha,.001));

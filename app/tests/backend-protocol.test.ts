@@ -112,6 +112,9 @@ test('a cached snapshot may only serve its own vehicle, with current grants and 
   assert.deepEqual(state, { ...snapshot, latitude: null, longitude: null, odometer: null });
   assert.deepEqual(backendState(snapshot, { ...car, grants: { control: true, location: true, mileage: true } }), snapshot);
   assert.throws(() => backendState({ ...snapshot, vehicleId: 'ref-1' }, car));
+  const doors = [true, null, false, false];
+  assert.deepEqual(backendState({ ...snapshot, doorOpen: doors, windshieldDefrost: true }, car).doorOpen, doors);
+  assert.throws(() => backendState({ ...snapshot, doorOpen: [true] }, car));
   for (const bad of [{ locked: 'false' }, { updatedAt: null }, { receivedAt: 0 }, { tirePressureKpa: false }, { longitude: 185 },
     { mileageAllowed: undefined }, { controlAllowed: undefined }, { locationAllowed: undefined }, { seatLevels: { driver: null } },
     { fridges: { front: { power: 'false' } } }, { rangeReadings: { live: {} } }]) {

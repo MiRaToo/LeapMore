@@ -635,6 +635,8 @@ try {
       return settings.top - preview.top >= 190 && preview.bottom - settings.top <= 14 &&
         tip.bottom <= settings.top && window.appearanceFrame && !document.querySelector('dialog[open]');
     })()`), '浮层上方应完整显示车模操作区及手势提示');
+    assert.equal(await b.run('document.querySelectorAll(".model-option[open]").length'), 0);
+    await b.click('summary.scene-heading');
     for (const label of ['影棚', '极光', '花海', '沙滩', '稻田', '雪地']) {
       await click(label, '[aria-label="背景"] button');
       let ready = false;
@@ -683,6 +685,7 @@ try {
     await route('/appearance');
     await wait(600);
     assert.equal(await b.run('window.appearanceFrame.contentWindow.viewer.camera.view?.enabled'), false, '进入外观时恢复预览镜头');
+    await b.click('summary.paint-heading');
     await b.click('[aria-label=冰川蓝]');
     await match(/冰川蓝/);
     await b.click('[aria-label=自定义车漆]');

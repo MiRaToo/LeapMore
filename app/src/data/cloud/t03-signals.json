@@ -33,6 +33,10 @@
     "1298": [
       "driverDoorLockStatus"
     ],
+    "1277": ["lbcmDriverDoorStatus"],
+    "1278": ["rbcmDriverDoorStatus"],
+    "1279": ["lbcmLeftRearDoorStatus"],
+    "1280": ["rbcmRightRearDoorStatus"],
     "1281": [
       "bbcmBackDoorStatus"
     ],
@@ -120,6 +124,10 @@
   "boolean": [
     "1258",
     "1298",
+    "1277",
+    "1278",
+    "1279",
+    "1280",
     "1281",
     "1693",
     "1694",

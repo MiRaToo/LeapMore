@@ -1,4 +1,5 @@
-// The opaque iframe receives only downloaded viewer assets from its parent.
+// Bootstrap the opaque viewer with local assets. The wrapper subsequently accepts
+// display settings, a rendered plate and normalized part positions from the parent.
 window.addEventListener('message', async function start(event) {
   if (event.source !== parent || event.origin !== new URL(document.baseURI).origin || event.data?.t !== 'viewer-assets') return;
   window.removeEventListener('message', start);

@@ -9,7 +9,9 @@ import { useSetting } from '../../data/preferences';
 import { failureFacts } from '../../data/serviceFailure';
 import { CarModelNotProvided, CarPictureOnly } from '../../data/cloud/LiveClient';
 import { demoPaintPreview } from './demoPaints';
-import { c10Pose, isReviewC10 } from './c10Review';
+import { isReviewC10 } from './c10Review';
+import { modelPose, plateTexture } from './modelParts';
+import { useVehicleControls } from '../vehicle/controls';
 import { tireProjection, type TireProjection, type TireView } from './tireView';
 import { cloud3DQueryKey, dropCloud3D } from '../../data/cloud/modelCache';
 import { startModelTrace } from '../../data/modelDiagnostics';
@@ -112,6 +114,16 @@ export function useVehicleVisual(paused = false, visible = true, diagnostic = fa
   const { mode: preferredMode, setMode, background, scene, setBackground, quality, setQuality, wrap, setWrap, marketByVehicle, setMarketByVehicle, sources, setSources } = useContext(Preferences)!;
   const mode = diagnostic ? '3d' : preferredMode;
   const pictureKey = JSON.stringify([m.profileScope, m.vehicleId, m.vehicle?.vin]);
+  const [plates, setPlates] = useSetting<Record<string, string>>('modelPlates', {});
+  const plate = !m.expired && !diagnostic ? plates[pictureKey] ?? '' : '';
+  function setPlate(value: string) {
+    setPlates(previous => {
+      const next = { ...previous };
+      if (value) next[pictureKey] = value;
+      else delete next[pictureKey];
+      return next;
+    });
+  }
   const files = useVehicleFiles(!diagnostic && m.vehicleId && !m.expired ? pictureKey : '', mode);
   const { usesModel, usesPhoto } = files;
   const cacheId = m.mode === 'backend' ? m.cloudKey : m.vehicleId;
@@ -132,13 +144,15 @@ export function useVehicleVisual(paused = false, visible = true, diagnostic = fa
   const backendPreview = m.mode === 'backend' && !!m.cloudKey && !m.expired && !diagnostic &&
     canUseBackendPreview(m.vehicle, m.vehicleId);
   const reviewC10 = backendPreview && isReviewC10(__LEAPMORE_C10_REVIEW__, m.backendInfo, m.vehicle);
-  const { trunkOpen, windowPercent, speedKmh, driving } = m.current;
-  const [lf, rf, lr, rr] = windowPercent ?? [];
-  const moving = driving === true && !m.expired && m.scenario === 'normal' &&
+  const controls = useVehicleControls();
+  const { speedKmh, driving } = m.current;
+  const current = !diagnostic && !m.expired && m.scenario === 'normal' && !mediaDenied &&
+    (m.simulated ? controls.demoControlsReady : !!m.modelReport);
+  const moving = driving === true && current &&
     (m.current.charging === 'unplugged' || m.current.charging === 'unknown');
-  const pose = useMemo(() => reviewC10 && !usesModel && mode === '3d'
-    ? c10Pose(trunkOpen, [lf, rf, lr, rr], speedKmh, moving) : undefined,
-  [reviewC10, usesModel, mode, trunkOpen, lf, rf, lr, rr, speedKmh, moving]);
+  const demo = m.simulated && current ? controls.settings : undefined;
+  const report = current && !m.simulated ? m.modelReport : undefined;
+  const pose = useMemo(() => modelPose(report, demo, m.current.charging), [report, demo, m.current.charging]);
   useEffect(() => {
     if (!mediaDenied || !m.cloudKey) return;
     for (const part of ['3d', 'picture-manifest', 'car-picture-urls']) {
@@ -266,7 +280,7 @@ export function useVehicleVisual(paused = false, visible = true, diagnostic = fa
     cacheId, mediaDenied, noModel, retryingModel, backendPreview, phase, setPhase, fallback, canRetryModel: read3D && !diagnostic,
     retryModel,
     modelRetryFailed: matchingRetry && modelRetry.isError,
-    reviewC10, pose, motionLevel,
+    reviewC10, pose, motionLevel, plate, setPlate,
     paintOverride: m.hasCustomPaint || m.simulated || reviewC10 ? m.paint.hex : '',
     viewer: !usesModel && !files.pending && !mediaDenied && mode === '3d' && !paused ? cloud.data?.url ?? localViewer : '' };
 }
@@ -405,8 +419,9 @@ export function VehicleModel({ visual, home = false, editingWrap = false, onStat
       slotsOf(items).filter((item): item is Decoration => !!item).map(item => ({ ...item, image: texture(item) }))]));
     return Object.keys(faces).length ? JSON.stringify({ version: 3, faces }) : 'null';
   }, [viewer, visible, wrap]);
-  const appearance = useMemo(() => ({ t: 'appearance', background, paint: paintOverride, quality, wrap: wrapPayload }),
-    [background, paintOverride, quality, wrapPayload]);
+  const plate = useMemo(() => viewer ? plateTexture(visual.plate) : '', [viewer, visual.plate]);
+  const appearance = useMemo(() => ({ t: 'appearance', background, paint: paintOverride, quality, wrap: wrapPayload, plate }),
+    [background, paintOverride, quality, wrapPayload, plate]);
   const latestAppearance = useRef(appearance);
   latestAppearance.current = appearance;
   const latestVisibility = useRef(visible);
@@ -427,7 +442,7 @@ export function VehicleModel({ visual, home = false, editingWrap = false, onStat
       target.postMessage({ t: 'surface', view: latestSurface.current }, origin);
       target.postMessage({ ...latestAppearance.current, floor }, origin);
       target.postMessage({ t: 'motion', level: latestSurface.current === 'home' ? latestMotion.current : 0 }, origin);
-      if (!isolated && latestPose.current) target.postMessage(latestPose.current, origin);
+      target.postMessage(latestPose.current, origin);
     }
     target?.postMessage({ t: 'visibility', visible: latestVisibility.current }, origin);
   }, [isolated]);
@@ -487,8 +502,8 @@ export function VehicleModel({ visual, home = false, editingWrap = false, onStat
       frame.current?.contentWindow?.postMessage({ t: 'motion', level: visual.motionLevel }, isolated ? '*' : location.origin);
   }, [viewer, visible, home, phase, isolated, visual.motionLevel]);
   useEffect(() => {
-    if (viewer && visible && !isolated && phase === 'full' && visual.pose)
-      frame.current?.contentWindow?.postMessage(visual.pose, location.origin);
+    if (viewer && visible && phase === 'full')
+      frame.current?.contentWindow?.postMessage(visual.pose, isolated ? '*' : location.origin);
   }, [viewer, visible, isolated, phase, visual.pose]);
   useEffect(() => {
     const target = frame.current?.contentWindow;

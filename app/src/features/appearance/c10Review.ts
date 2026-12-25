@@ -17,10 +17,14 @@ function opening(percent: number | null | undefined) {
 }
 
 // The viewer accepts normalized positions. Missing samples must not animate a false close.
+export function modelOpenings(trunk: boolean | null, windows: readonly (number | null | undefined)[]) {
+  const [lf, rf, lr, rr] = windows;
+  return { trunk: typeof trunk === 'boolean' ? Number(trunk) : undefined,
+    lf: opening(lf), rf: opening(rf), lr: opening(lr), rr: opening(rr) };
+}
+
 export function c10Pose(trunk: boolean | null, windows: readonly (number | null | undefined)[],
   speed: number | null, moving: boolean) {
-  const [lf, rf, lr, rr] = windows;
-  return { t: 'vehicle', trunk: trunk == null ? undefined : Number(trunk),
-    lf: opening(lf), rf: opening(rf), lr: opening(lr), rr: opening(rr),
+  return { t: 'vehicle', ...modelOpenings(trunk, windows),
     speed: moving && speed != null && Number.isFinite(speed) && speed > 0 ? Math.min(200, speed) : 0 };
 }

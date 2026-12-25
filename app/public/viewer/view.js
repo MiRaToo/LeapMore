@@ -1,5 +1,5 @@
 // App wrapper revision. Keep view.html in sync without modifying the model SDK.
-const WRAPPER_VERSION = 42;
+const WRAPPER_VERSION = 43;
 const q = new URLSearchParams(window.viewerParams||location.search);
 const year = q.get("year");
 let homeView = q.has('home');
@@ -243,7 +243,7 @@ const roadShader=`
   uniform vec4 trackFrame;
   uniform vec3 road; // half lane width, travel in metres, visibility
   // Featureless studio floors still need near-field detail. Both layers
-  // tile every 24 metres (ten dash periods) and fade below pixel size.
+  // tile every 24 metres (five dash periods) and fade below pixel size.
   float roadGrain(vec2 ground,float scale){
     vec2 p=ground*scale;
     vec2 cell=floor(p),f=fract(p);
@@ -263,7 +263,7 @@ const roadShader=`
     float edge=abs(abs(across)-road.x);
     float aa=clamp(fwidth(edge),.008,.10);
     float line=1.-smoothstep(.085-aa,.085+aa,edge);
-    float gap=abs(mod(along,2.4)-1.2);
+    float gap=abs(mod(along,4.8)-2.4);
     float blur=clamp(fwidth(along),.025,.26);
     float dash=1.-smoothstep(.70-blur,.70+blur,gap);
     float fade=1.-smoothstep(3.3,8.5,length(pos));
@@ -271,7 +271,7 @@ const roadShader=`
     float grain=.106*roadGrain(uv,3.)+.145*roadGrain(uv,13.);
     float shoulder=1.-smoothstep(road.x+.35,road.x+2.6,abs(across));
     vec3 surface=ground+fade*shoulder*(grain-.045*ground);
-    return mix(surface,vec3(1.),fade*line*(.08+.92*dash));
+    return mix(surface,vec3(1.),fade*line*(.04+.66*dash));
   }`;
 function roadPanorama(material){
   // Keep the SDK's own UV transforms and day/night blending.
@@ -1116,7 +1116,12 @@ function syncMotion(){
   updateTrackScroll(skyNode()?.material?.uniforms);
   if(canDraw()&&inView)redraw();
 }
-reduced?.addEventListener?.('change',()=>{if(reduced.matches)stopOrbit();syncMotion();if(savedView)setTireView(tireView,true);});
+reduced?.addEventListener?.('change',()=>{
+  if(reduced.matches)stopOrbit();
+  if(pose.snapshot&&pose.demist)applyPose();
+  syncMotion();
+  if(savedView)setTireView(tireView,true);
+});
 document.addEventListener('visibilitychange',()=>{if(document.hidden)stopOrbit();});
 window.addEventListener('resize',()=>{
   cancelAnimationFrame(tireResizeFrame);
@@ -1129,21 +1134,67 @@ window.addEventListener('resize',()=>{
   });
 });
 if(typeof IntersectionObserver==='function')new IntersectionObserver(entries=>{inView=entries.some(e=>e.isIntersecting);syncMotion()}).observe(document.documentElement);
+let plateRequest=0,plateOriginal,plateCustom;
+function applyPlate(data){
+  const request=++plateRequest;
+  const material=window.car?.litLicense_LeapLitMaterial,slot=material?.uniforms?.baseMap;
+  if(!slot?.value)return;
+  if(!plateOriginal)plateOriginal=slot.value;
+  function replace(next){
+    slot.value=next||plateOriginal;
+    material.uniformsNeedUpdate=true;
+    plateCustom?.dispose();plateCustom=next;
+    redraw();
+  }
+  if(!data){if(plateCustom)replace(null);return;}
+  if(typeof data!=='string'||data.length>180000||!data.startsWith('data:image/png;base64,'))return;
+  const image=new Image();
+  image.onload=()=>{
+    if(request!==plateRequest||image.width!==512||image.height!==512)return;
+    const texture=new plateOriginal.constructor(image);
+    texture.flipY=plateOriginal.flipY;
+    texture.needsUpdate=true;
+    replace(texture);
+  };
+  image.onerror=()=>{if(request===plateRequest)replace(null)};
+  image.src=data;
+}
+const parts={
+  lf:'handleDoorLFWindow',rf:'handleDoorRFWindow',lr:'handleDoorLRWindow',rr:'handleDoorRRWindow',
+  doorLF:'handleLFDoor',doorRF:'handleRFDoor',doorLR:'handleLRDoor',doorRR:'handleRRDoor',
+  trunk:'handleTrunk',mirrors:'handleRearViewWarmEffect',demist:'handleDemist',charger:'charger',
+  bonnet:'handleBonnet',lowBeam:'handleLowBeamLight',
+};
 function applyPose(){
   const car=window.car,v=window.viewer;
   if(!full||!car||!v?.controls)return false;
   if(poseCar!==car){poseCar=car;appliedPose={}}
   const enabled=v.controls.enabled;v.controls.enabled=false;let changed=false;
   try{
-    for(const [key,method] of [["lf","handleDoorLFWindow"],["rf","handleDoorRFWindow"],["lr","handleDoorLRWindow"],["rr","handleDoorRRWindow"],["trunk","handleTrunk"]]){
-      const val=pose[key];
-      if(typeof val!=="number"||!Number.isFinite(val)||val<0||val>1||appliedPose[key]===val||typeof car[method]!=="function")continue;
-      // 暂停自动转向；初次直接定态，后续只做部件动画。
-      car[method](key==="trunk"?val===1:val,!released);appliedPose[key]=val;changed=true;
+    for(const [key,method] of Object.entries(parts)){
+      const value=pose[key],windowPart=method.endsWith('Window');
+      const known=Number.isFinite(value)&&(windowPart?value>=0&&value<=1:value===0||value===1);
+      if(!known&&!pose.snapshot)continue;
+      // A missing signal clears only a previously drawn effect, without a closing animation.
+      const val=known&&(key!=='demist'||canDraw()&&!reduced?.matches)?value:0;
+      if((appliedPose[key]??0)===val)continue;
+      const instant=!known||!released||!!reduced?.matches;
+      try{
+        if(key==='charger'){
+          // handleCharge takes over the camera and locks orbit gestures.
+          const plug=car.__charger__,action=val?'charge':'uncharge';
+          if(typeof plug?.[action]!=='function')continue;
+          plug[action](instant);
+        }else{
+          if(typeof car[method]!=='function'||key==='demist'&&!car.fogglass_LeapGlassMaterial)continue;
+          car[method](windowPart?val:val===1,instant);
+        }
+        appliedPose[key]=val;changed=true;
+      }catch{/* Optional effects differ across SDK/trim versions. */}
     }
     if(changed){car.update?.();v.setFPS?.(30,released?4600:120,"ha-state");redraw()}
     return true;
-  }finally{v.controls.enabled=enabled;if(released){setTireView(!!dashboardTires||pose.tires===1);syncMotion();}}
+  }finally{v.controls.enabled=enabled;if(released&&!pose.snapshot){setTireView(!!dashboardTires||pose.tires===1);syncMotion();}}
 }
 let appearance=null, appliedAppearance=null, resolveAppearance;
 const initialAppearance=new Promise(resolve=>{resolveAppearance=resolve});
@@ -1153,6 +1204,7 @@ async function applyAppearance(current, force=false){
   if(force||!was||was.background!==background||background==="night"&&was.floor!==nightFloor)await setBackground(background);
   if(current!==appearance||released&&!canDraw())return;
   if(force||!was||was.paint!==paint)setPaint(paint);
+  if(force||was?.plate!==current?.plate)applyPlate(current?.plate);
   if(force||!was||was.quality!==quality){applyQuality();redraw()}
   if(!current||force||was?.wrap!==current.wrap||wrapApplying){
     const value=current?JSON.parse(current.wrap):wrapConfig;
@@ -1162,6 +1214,7 @@ async function applyAppearance(current, force=false){
   if(current===appearance)appliedAppearance=current;
 }
 function updateVisibility(){
+  if(pose.snapshot&&(pose.demist||appliedPose.demist))applyPose();
   if(!canDraw()){
     stopOrbit();
     if(!hostVisible&&shared&&savedView)finishTireView(window.viewer.controls);
@@ -1227,7 +1280,7 @@ window.addEventListener("message",ev=>{
   }else if(d.t==="appearance"&&appViewer){
     if(typeof d.wrap!=="string"||!Object.hasOwn(bootColors,d.background)||!(d.paint===""||/^#[0-9a-f]{6}$/i.test(d.paint)))return;
     const floor=typeof d.floor==="string"&&/^#[0-9a-f]{6}$/i.test(d.floor)?d.floor:bootColors.night;
-    if(appearance?.background===d.background&&appearance.floor===floor&&appearance.paint===d.paint&&appearance.quality===d.quality&&appearance.wrap===d.wrap)return;
+    if(appearance?.background===d.background&&appearance.floor===floor&&appearance.paint===d.paint&&appearance.quality===d.quality&&appearance.wrap===d.wrap&&appearance.plate===d.plate)return;
     appearance={...d,floor};background=d.background;nightFloor=floor;paint=d.paint;quality=d.quality==="power"?"power":"high";
     document.documentElement.style.setProperty("--boot-bg",background==="night"?nightFloor:bootColors[background]);
     resolveAppearance();

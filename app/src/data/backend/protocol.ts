@@ -102,7 +102,8 @@ export function backendState(state: BackendState, vehicle: Pick<Vehicle, 'id' | 
       state.seatLevels != null && (!record(state.seatLevels) || Object.values(state.seatLevels).some(seat =>
         !record(seat) || ![seat.heat, seat.vent].every(optionalNumber))) ||
       state.foldedSeats != null && (!record(state.foldedSeats) || !Object.values(state.foldedSeats).every(optionalBoolean)) ||
-      ![state.locked, state.sentry, state.trunkOpen, state.windowOpen, state.sunshadeOpen, state.climateOn,
+      state.doorOpen != null && (!Array.isArray(state.doorOpen) || state.doorOpen.length !== 4 || !state.doorOpen.every(optionalBoolean)) ||
+      ![state.locked, state.sentry, state.trunkOpen, state.windowOpen, state.windshieldDefrost, state.sunshadeOpen, state.climateOn,
         state.isDriving, state.stationaryGear, state.parked, state.ready, state.chargeConnectorLocked,
         state.batteryHeating, state.healthCharging, state.steeringHeat, state.mirrorHeat].every(optionalBoolean)) throw unavailable();
   if (state.latitude != null && Math.abs(state.latitude) > 90 || state.longitude != null && Math.abs(state.longitude) > 180) throw unavailable();

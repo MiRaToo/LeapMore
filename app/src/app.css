@@ -1062,6 +1062,6 @@ html[data-theme="dark"] .cabin-stage::before { opacity: .9; }
 .scene-picker button { display: grid; justify-items: center; gap: 5px; padding: 3px 3px 6px; border: 1.5px solid transparent; border-radius: 13px; color: var(--text); background: var(--card-2); font-size: 13px; }
 .scene-picker button[aria-pressed=true] { border-color: var(--accent); background: rgba(var(--accent-rgb),.07); color: var(--accent); font-weight: 600; }
 .scene-picker [data-sky] { width: 100%; aspect-ratio: 2.25; border-radius: 9px; background-size: 120% 202%; background-position: center top; }
-.scene-picker [data-sky=day] { background: linear-gradient(#b0cee9,#eef3f9); }
-.scene-picker [data-sky=night] { background: radial-gradient(circle at 73% 28%, #fbf9de 5%,transparent 6%),linear-gradient(#0b1424,#334967); }
-.scene-picker [data-sky=auto] { background: linear-gradient(120deg,#c6daef 48%,#26384e 49%); }
+:is(.scene-picker,.scene-heading) [data-sky=day] { background: linear-gradient(#b0cee9,#eef3f9); }
+:is(.scene-picker,.scene-heading) [data-sky=night] { background: radial-gradient(circle at 73% 28%, #fbf9de 5%,transparent 6%),linear-gradient(#0b1424,#334967); }
+:is(.scene-picker,.scene-heading) [data-sky=auto] { background: linear-gradient(120deg,#c6daef 48%,#26384e 49%); }
