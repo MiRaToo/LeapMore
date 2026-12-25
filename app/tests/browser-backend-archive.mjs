@@ -237,7 +237,7 @@ async function summary(phone, phase, charges, count) {
   await until(phone, '!document.querySelector(".record-summary-note[role=status]")', 'record history loaded');
   if (charges) {
     // "All" also asks for sessions older than 31 days. This window predates the new seven-day index.
-    await shows(phone, '部分充电记录暂不可用');
+    assert.ok(!await phone.run('document.body.innerText.includes("部分充电记录暂不可用")'));
     const older = phase.calls('charging/records/v1').at(-1);
     assert.equal(older?.coverage, 'partial');
     assert.equal(older.reason, 'range_may_predate_index_start');

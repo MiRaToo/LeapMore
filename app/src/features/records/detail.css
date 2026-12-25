@@ -40,7 +40,12 @@
 .trip-map-layout .location-window { flex: 1; }
 /* Paint the map above the transparent page boxes so taps reach its controls. */
 .trip-map-layout > .location-map { z-index: 0; }
-.trip-map-layout .location-map .amap-record { border-radius: 0; --map-control-opacity: .9; }
+.trip-map-layout .location-map .amap-view { border-radius: 0; --map-control-opacity: .9; }
+.trip-map-layout .trip-map-placeholder { height: 100%; }
+.trip-map-layout .trip-map-status {
+  position: relative; z-index: 1; height: 100%; pointer-events: auto;
+  display: flex; align-items: center; justify-content: center; gap: 8px; color: var(--text2); font-size: 13px;
+}
 .trip-map-layout .amap-speed-legend {
   bottom: calc(var(--map-bottom) + 30px); left: var(--map-side);
   flex-direction: column-reverse; gap: 4px; padding: 7px 6px;
@@ -109,6 +114,11 @@ html[data-theme=dark] .amap-tiles .demo-roads { --map-land: #e8edf1; --map-park:
 .record-detail-content .trip-legs { --leg-gap: 9px; padding: 2px 4px 3px; }
 .record-detail-content .trip-leg { line-height: 20px; gap: 9px; }
 .trip-leg-body strong { display: block; font-size: 14px; font-weight: 580; overflow-wrap: anywhere; }
+/* Geocoding finishes independently for each endpoint. Keep both rows in place. */
+.trip-map-layout .trip-leg-body strong {
+  white-space: nowrap; overflow-x: auto; scrollbar-width: none; overscroll-behavior-x: contain;
+}
+.trip-map-layout .trip-leg-body strong::-webkit-scrollbar { display: none; }
 .record-detail-content .trip-leg time { font-size: 12px; }
 .record-stack { position: relative; isolation: isolate; }
 .record-face { position: relative; z-index: 1; border-radius: var(--r); }
@@ -121,7 +131,7 @@ html[data-theme=dark] .amap-tiles .demo-roads { --map-land: #e8edf1; --map-park:
   content: ''; position: absolute; inset: 7px; border-radius: 50%; background: currentColor; opacity: .08;
 }
 .record-stack .record-face-switch:active::before { opacity: .18; }
-.record-stack:has(.record-face-switch) .record-face-title {
+.trip-map-layout .record-face-title, .record-stack:has(.record-face-switch) .record-face-title {
   padding: 0 calc(var(--tap-size) + 6px) 0 14px; min-height: var(--tap-size);
 }
 .record-stack[data-active=chart] .record-face-switch { top: 10px; }

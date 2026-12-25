@@ -156,13 +156,27 @@ try{
    root.dataset.theme = 'dark'; const dark = brightness();
    root.dataset.theme = theme;
    const bounds = el => [el.offsetTop, el.offsetWidth, el.offsetHeight];
-   return {light, dark, height: placeholder.clientHeight, layout: ['.amap-view','.record-stack','.trip-legs', '.trip-leg:last-child'].map(sel => bounds(document.querySelector(sel)))};
+   return {light, dark, fullScreen: placeholder.clientHeight === innerHeight && placeholder.clientWidth === innerWidth,
+     layout: ['.amap-view','.record-stack','.trip-legs', '.trip-leg:last-child'].map(sel => bounds(document.querySelector(sel)))};
  })()`);
- assert.equal(placeholder.height, 206);
+ assert.ok(placeholder.fullScreen, '轨迹未到达时就使用全屏底图');
  assert.ok(placeholder.light > placeholder.dark, JSON.stringify(placeholder));
  await text(/© 高德地图/);
  assert.equal(await b.run("document.querySelector('.amap-trip .amap-bar')"),null);
  assert.deepEqual(await b.run(`['.amap-view','.record-stack','.trip-legs','.trip-leg:last-child'].map(sel => { const el = document.querySelector(sel); return [el.offsetTop,el.offsetWidth,el.offsetHeight]; })`), placeholder.layout);
+ assert.ok(await b.run(`(() => {
+   const panel = document.querySelector('.trip-map-panel');
+   const labels = [...panel.querySelectorAll('.trip-leg-body strong')];
+   const before = panel.getBoundingClientRect().top;
+   const original = labels.map(label => label.textContent);
+   try {
+     return labels.length === 2 && labels.every(label => {
+       label.textContent = '长地址测试'.repeat(12);
+       label.scrollLeft = 10;
+       return label.scrollLeft > 0 && panel.getBoundingClientRect().top === before;
+     });
+   } finally { labels.forEach((label, index) => { label.textContent = original[index]; }); }
+ })()`), '起终点先后解析成长地址时，面板固定且地址可横向查看');
  assert.ok(await b.run(`(() => {
    const dots = [...document.querySelectorAll('.trip-legs .leg-dot')];
    const markers = [...document.querySelectorAll('.amap-route circle')];
