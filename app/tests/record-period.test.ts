@@ -39,7 +39,8 @@ test('统计上月与近三月行驶图按自然月计算，保留闰日和月�
 });
 
 test('统计卡片库覆盖三种尺寸，图表单独安装', () => {
-  assert.equal(new Set(catalogOrder).size, 25);
+  assert.equal(new Set(catalogOrder).size, 26);
+  assert.equal(energyCards.sinceChargeSoc.size, 'small');
   assert.deepEqual(catalogOrder.filter(key => energyCards[key].size === 'chart'),
     ['trend', 'composition', 'breakdown', 'breakdownRing', 'monthDriveMap', 'cost']);
   for (const size of ['small', 'wide']) assert.ok(catalogOrder.some(key => energyCards[key].size === size));

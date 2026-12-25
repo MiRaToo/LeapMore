@@ -11,7 +11,7 @@ import type { EnergyDay } from '../../data/types';
 import { localDay, numberOf } from '../../data/ha/measurements';
 import { drivingCalendar, energyWindow, previousEnergyWeek, previousEnergyMonth, type EnergyWeek } from '../../data/energyComposition';
 import { weeklyRangeAchievement } from '../../data/tripSampleMetrics';
-import { chargeCycleMetrics } from '../../data/chargeCycleMetrics';
+import { chargeCycleMetrics, chargeCycleSoc } from '../../data/chargeCycleMetrics';
 import { dailyReading } from '../../data/recordEnergy';
 import { cloudDay } from '../../data/cloud/records';
 import { transientVehicleStateFailure } from '../../data/cloud/polling';
@@ -296,12 +296,17 @@ function EnergyPage({ active }: { active: boolean }) {
   const weeklyRange = useMemo(() => showWeeklyRange ? weeklyRangeAchievement(m.records.trips, today, timeZone) : null,
     [showWeeklyRange, m.records.trips, today, timeZone]);
   const showCycle = active && mileage && (cards.includes('sinceChargeKm') || cards.includes('sinceChargeKwh'));
+  const showCycleSoc = active && mileage && cards.includes('sinceChargeSoc');
+  const needsCharges = showCycle || showCycleSoc;
   const { loadCharges } = m.cloudRecords;
   const readCharges = m.live && (m.mode !== 'backend' || m.ha.autoSync || m.usesPhone);
   const waitingForCharges = readCharges && m.cloudRecords.awaitingOfficialCharges;
   useEffect(() => {
-    if (showCycle && readCharges) void loadCharges().catch(() => {});
-  }, [showCycle, readCharges, loadCharges]);
+    if (needsCharges && readCharges) void loadCharges().catch(() => {});
+  }, [needsCharges, readCharges, loadCharges]);
+  const { soc, charging, reportedAt } = m.current;
+  const cycleSoc = useMemo(() => showCycleSoc ? chargeCycleSoc(m.records.charges, { soc, charging, reportedAt }) : null,
+    [showCycleSoc, m.records.charges, soc, charging, reportedAt]);
   const liveTrip = (m.usesPhone && m.cloudRecords.activeTrip) || (m.usesHA && m.ha.activeTrip) || undefined;
   const cycle = useMemo(() => showCycle ? chargeCycleMetrics(m.records.charges, m.records.trips,
     liveTrip ? { ...liveTrip.record, distanceKm: liveTrip.distanceKm } : undefined, [
@@ -386,6 +391,13 @@ function EnergyPage({ active }: { active: boolean }) {
     if (key === 'weekRangeAchievement') return <MetricCard icon={info.icon} label={info.label} pending={m.tripsLoading}
       reading={weeklyRange?.percent == null ? '—' : value(weeklyRange.percent, 1) + '%'}
       note={weeklyRange?.count ? weeklyRange.count + ' 段行程' : m.tripsLoading ? '正在读取行程' : '暂无可比行程'} />;
+    if (key === 'sinceChargeSoc') {
+      const pending = charging !== 'charging' && (m.chargesLoading || waitingForCharges);
+      const failed = m.cloudRecords.error || m.usesHA && m.ha.chargeUnavailable;
+      const note = pending ? '正在读取记录' : failed && !m.records.charges.length ? '充电记录读取失败' : cycleSoc?.note;
+      return <MetricCard icon={info.icon} label={info.label} unit="%" pending={pending}
+        reading={value(cycleSoc?.value, 1)} note={note} />;
+    }
     if (key === 'sinceChargeKm' || key === 'sinceChargeKwh') {
       const km = key === 'sinceChargeKm', reading = km ? cycle?.km : cycle?.kwh;
       let note = reading?.note;

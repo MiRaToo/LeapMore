@@ -359,7 +359,7 @@ try {
   await groupTab(3);
   await b.click('[data-card-option=cost]'); await until('!document.querySelector(".card-library")');
   assert.equal((await order()).at(-1), 'cost');
-  const addedMetrics = ['dayKm','dayKwh','weekRangeAchievement','monthKmSmall','monthKwh','sinceChargeKm','sinceChargeKwh','dayKmWide','dayKwhWide','weekKmWide','weekKwhWide','monthKwhWide'];
+  const addedMetrics = ['dayKm','dayKwh','weekRangeAchievement','monthKmSmall','monthKwh','sinceChargeKm','sinceChargeKwh','sinceChargeSoc','dayKmWide','dayKwhWide','weekKmWide','weekKwhWide','monthKwhWide'];
   await b.click('.card-edit-toolbar button'); await until('!!document.querySelector(".card-library")');
   assert.deepEqual(await b.run("[...document.querySelectorAll('[aria-label=卡片类别] button')].map(e => e.textContent)"),
     ['小号 1×1','横向 1×3','图表与明细']);
@@ -379,13 +379,13 @@ try {
   const card = '[data-energy-card=composition]';
   assert.equal(await b.run(`document.querySelector('${card} input[type=date]')`), null);
   const reading = key => b.run(`parseFloat(document.querySelector('[data-energy-card="${key}"] strong').textContent.replaceAll(',', ''))`);
-  for (const [key, unit] of [['sinceChargeKm', 'km'], ['sinceChargeKwh', 'kWh']]) {
+  for (const [key, unit] of [['sinceChargeKm', 'km'], ['sinceChargeKwh', 'kWh'], ['sinceChargeSoc', '%']]) {
     assert.ok(await b.run(`document.querySelector('[data-energy-card="${key}"]').classList.contains('compact-metric')
       && document.querySelector('[data-energy-card="${key}"] .energy-unit').textContent.includes('${unit}')`));
     assert.ok(await b.run(`(() => {
       const card = document.querySelector('[data-energy-card="${key}"]');
       return card.querySelector('strong').textContent !== '—' ||
-        /暂无已完成充电|缺少里程数据|缺少能耗数据/.test(card.querySelector('.stat-foot span')?.textContent ?? '');
+        /暂无已完成充电|缺少里程数据|缺少能耗数据|缺少充电结束电量|缺少当前电量|等待车况更新|充电中/.test(card.querySelector('.stat-foot span')?.textContent ?? '');
     })()`));
   }
   assert.ok(await b.run(`(() => {

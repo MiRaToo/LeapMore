@@ -4,7 +4,7 @@ import { combineCharges, combineTrips } from '../src/data/combinedRecords.ts';
 import { haTripRange } from '../src/data/ha/measurements.ts';
 import type { Charge, Frame, Trip } from '../src/data/ha/measurements.ts';
 import { tripSampleMetrics, weeklyRangeAchievement } from '../src/data/tripSampleMetrics.ts';
-import { chargeCycleMetrics } from '../src/data/chargeCycleMetrics.ts';
+import { chargeCycleMetrics, chargeCycleSoc } from '../src/data/chargeCycleMetrics.ts';
 
 const minute = 60_000;
 const base = 1_800_000_000_000;
@@ -16,6 +16,20 @@ const trip = (id: string, source: Trip['source'], from: number, to: number | nul
 const charge = (id: string, source: Charge['source'], from: number, to: number, type: Charge['type']): Charge => ({
   id, source, type, startedAt: base + from * minute, endedAt: base + to * minute,
   kwh: source === 'ha' ? 20 : 18, gridKwh: null, socStart: 27, socEnd: 68, cost: null, partial: false, powers: [],
+});
+
+test('SOC consumption uses the latest finished charge, not summed trips or an older baseline', () => {
+  const last = charge('last', 'ha', 10, 20, 'ac');
+  const older = { ...charge('old', 'live', 0, 5, 'dc'), socEnd: 99 };
+  const current = { soc: 51.4, reportedAt: base + 21 * minute, charging: 'idle' };
+  assert.deepEqual(chargeCycleSoc([last, older], current), { value: 16.6, note: '68% → 51.4%' });
+  assert.equal(chargeCycleSoc([last], { ...current, soc: 68 }).value, 0);
+  assert.equal(chargeCycleSoc([last], { ...current, soc: 0 }).value, 68);
+  assert.equal(chargeCycleSoc([last], { ...current, soc: 70 }).value, -2);
+  assert.equal(chargeCycleSoc([last], { ...current, charging: 'charging' }).value, null);
+  assert.equal(chargeCycleSoc([last], { ...current, reportedAt: base }).value, null);
+  assert.equal(chargeCycleSoc([{ ...last, socEnd: null }, older], current).value, null);
+  assert.equal(chargeCycleSoc([], current).value, null);
 });
 
 test('charge cycle uses the latest completed charge and counts a live drive only once', () => {

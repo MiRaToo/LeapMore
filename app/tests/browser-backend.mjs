@@ -567,13 +567,13 @@ async function checkRecordRecovery(kind, recordsOnly = false) {
 async function checkStatistics(kind) {
   await goto('/energy');
   await until(() => count('statistics/energy') > 0 && count('statistics/mileage-summary') > 0);
-  await until('document.querySelectorAll(".energy-card").length === 25');
+  await until('document.querySelectorAll(".energy-card").length === 26');
   await until(exists('.trend-card .plot-series'));
   await until(exists('.expense-plot .plot-series'));
   await until(exists('.rank-progress'));
   // Mileage since the last charge and range attainment also wait for the
   // local history database. The other charts can render ahead of those rows.
-  const loaded = 'document.querySelectorAll("[data-energy-card]:has(.dm-source)").length === 25';
+  const loaded = 'document.querySelectorAll("[data-energy-card]:has(.dm-source)").length === 26';
   await until(loaded, 'all statistics readings ready');
   const range = (at - 2400) * 1000 >= monday - 8 * 3600_000 ? '85.0%' : '—';
   const values = () => b.run(`Object.fromEntries([...document.querySelectorAll('[data-energy-card]')].map(el =>
@@ -581,7 +581,7 @@ async function checkStatistics(kind) {
   const readings = await values();
   assert.deepEqual(readings, {
     dayKm: '47.6', dayKwh: '8.3', weekKm: '47.6', weekRangeAchievement: range, efficiency: '17.4',
-    monthKmSmall: '132.4', monthKwh: '8.3', sinceChargeKm: '47.6', sinceChargeKwh: '8.3',
+    monthKmSmall: '132.4', monthKwh: '8.3', sinceChargeKm: '47.6', sinceChargeKwh: '8.3', sinceChargeSoc: '—',
     totalKm: '3,000', totalKwh: '411.3', totalDays: '71', rank: '48%',
     dayKmWide: '47.6', dayKwhWide: '8.3', weekKmWide: '47.6', weekKwhWide: '8.3', monthKm: '132.4', monthKwhWide: '8.3',
     trend: '22.3', composition: '8.3', breakdown: '20.0', breakdownRing: '20.0', monthDriveMap: '69.9', cost: '¥20.67',
@@ -614,7 +614,7 @@ async function checkStatistics(kind) {
   await until('document.querySelector(".trend-card .dm-source").textContent === "4.3"');
   await b.click('.drive-grid [data-day="' + priorMonday + '"]');
   await until('document.querySelector(".drive-map-date .dm-source").textContent === "22.3"');
-  console.log('PASS', kind, '25 statistics cards, trend switch and driving calendar');
+  console.log('PASS', kind, '26 statistics cards, trend switch and driving calendar');
 }
 async function checkPairedMedia(kind) {
   // This fixture serves an inline picture, including when the 3D model is unavailable.

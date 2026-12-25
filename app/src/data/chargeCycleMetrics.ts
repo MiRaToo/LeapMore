@@ -1,4 +1,5 @@
 import { numberOf } from './ha/measurements.ts';
+import { socPercent, tripSocUsed } from './vehicleEnergy.ts';
 import type { Charge, Frame, Trip } from './ha/measurements.ts';
 
 type Metric = { value: number | null; note?: string };
@@ -27,12 +28,32 @@ function meterDelta(stream: Stream, field: Meter, start: number, end: number, th
   return baseline !== null && latest !== null && at > end && at >= through ? { value: latest - baseline, at } : null;
 }
 
-export function chargeCycleMetrics(charges: readonly Charge[], trips: readonly Trip[], live: Trip | undefined, streams: Stream[]) {
+function latestCompletedCharge(charges: readonly Charge[]) {
   let last: Charge | undefined;
   for (const charge of charges) {
     if (!charge.active && charge.endedAt != null && Number.isFinite(charge.endedAt) && charge.endedAt >= charge.startedAt &&
         charge.endedAt > (last?.endedAt ?? -Infinity)) last = charge;
   }
+  return last;
+}
+
+// Use the net change in the dashboard SOC, including consumption while parked.
+// A new charging session invalidates the previous baseline until it finishes.
+export function chargeCycleSoc(charges: readonly Charge[], current: {
+  soc: number | null; reportedAt?: number | null; charging: string | null;
+}): Metric {
+  if (current.charging === 'charging') return { value: null, note: '充电中，结束后更新' };
+  const last = latestCompletedCharge(charges);
+  if (last?.endedAt == null) return { value: null, note: '暂无已完成充电' };
+  const start = socPercent(last.socEnd), end = socPercent(current.soc);
+  if (start === null) return { value: null, note: '缺少充电结束电量' };
+  if (end === null) return { value: null, note: '缺少当前电量' };
+  if (current.reportedAt != null && current.reportedAt < last.endedAt) return { value: null, note: '等待车况更新' };
+  return { value: tripSocUsed(start, end), note: `${+start.toFixed(1)}% → ${+end.toFixed(1)}%` };
+}
+
+export function chargeCycleMetrics(charges: readonly Charge[], trips: readonly Trip[], live: Trip | undefined, streams: Stream[]) {
+  const last = latestCompletedCharge(charges);
   if (!last || last.endedAt == null) {
     const empty: Metric = { value: null, note: '暂无已完成充电' };
     return { chargeEndedAt: null, km: empty, kwh: empty };

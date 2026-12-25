@@ -14,6 +14,7 @@ export const energyCards = {
   monthKwh: { label: '本月能耗', icon: 'bolt', size: 'small', period: 'month', metric: 'kwh' },
   sinceChargeKm: { label: '上次充电后里程', icon: 'route', size: 'small' },
   sinceChargeKwh: { label: '上次充电后能耗', icon: 'bolt', size: 'small' },
+  sinceChargeSoc: { label: '上次充电后耗电', icon: 'batterybar', size: 'small' },
   totalKm: { label: '累计里程', icon: 'gauge', size: 'small' },
   totalKwh: { label: '累计能耗', icon: 'battery', size: 'small' },
   totalDays: { label: '累计天数', icon: 'calendar', size: 'small' },
