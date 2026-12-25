@@ -1,5 +1,5 @@
 // App wrapper revision. Keep view.html in sync without modifying the model SDK.
-const WRAPPER_VERSION = 40;
+const WRAPPER_VERSION = 41;
 const q = new URLSearchParams(window.viewerParams||location.search);
 const year = q.get("year");
 let homeView = q.has('home');
@@ -237,31 +237,84 @@ function loadPlate(name){
   plateImage={name,ready};
   return ready;
 }
-// Anchor the impressions to the axles once, independent of the orbit camera.
+// Shared by the SDK panorama and our seasonal plates. Road markings live on
+// the ground plane so orbiting the camera preserves perspective and occlusion.
+const roadShader=`
+  uniform vec4 trackFrame;
+  uniform vec3 road; // half lane width, dash offset, visibility
+  vec3 roadColor(vec3 ground,vec2 pos){
+    if(road.z<.5)return ground;
+    vec2 axis=trackFrame.zw;
+    vec2 delta=pos-trackFrame.xy;
+    float along=dot(delta,axis);
+    float edge=abs(abs(dot(delta,vec2(-axis.y,axis.x)))-road.x);
+    float aa=clamp(fwidth(edge),.008,.10);
+    float line=1.-smoothstep(.085-aa,.085+aa,edge);
+    float gap=abs(mod(along-road.y,2.4)-1.2);
+    float blur=clamp(fwidth(along),.025,.26);
+    float dash=1.-smoothstep(.70-blur,.70+blur,gap);
+    float fade=1.-smoothstep(3.3,8.5,length(pos));
+    float light=smoothstep(.34,.78,dot(ground,vec3(.21,.72,.07)));
+    vec3 ink=mix(vec3(.86,.91,.98),vec3(.33,.43,.56),light);
+    return mix(ground,ink,fade*line*(.08+.62*dash));
+  }`;
+function roadPanorama(material){
+  // Keep the SDK's own UV transforms and day/night blending.
+  return {
+    vertex:`#define main sdkVertex
+      ${material.vertexShader}
+      #undef main
+      varying vec3 roadRay;
+      void main(){
+        sdkVertex();
+        roadRay=(modelMatrix*vec4(position,1.)).xyz-cameraPosition;
+      }`,
+    fragment:`#define main sdkFragment
+      ${material.fragmentShader}
+      #undef main
+      varying vec3 roadRay;
+      ${roadShader}
+      void main(){
+        sdkFragment();
+        if(road.z>.5){
+          vec3 d=normalize(roadRay);
+          vec2 pos=cameraPosition.xz+d.xz*(max(.01,cameraPosition.y)/max(.001,-d.y));
+          gl_FragColor.rgb=roadColor(gl_FragColor.rgb,pos);
+        }
+      }`,
+  };
+}
+// Anchor the impressions and lane edges to the axles, independent of the orbit camera.
 function setWheelTracks(uniforms,name){
   const profile=uniforms.trackProfile.value;
   profile.fill(0);
-  if(name!=='winter'&&name!=='summer')return;
+  uniforms.trackFrame.value.set([0,0,1,0]);
+  uniforms.road.value[0]=1.75;
   const [lf,rf,lr,rr]=wheelPoints();
   if(!lf||!rf||!lr||!rr)return;
   const front=lf.clone().lerp(rf,.5),rear=lr.clone().lerp(rr,.5);
   const dx=rear.x-front.x,dz=rear.z-front.z,base=Math.hypot(dx,dz);
-  if(!(base>0))return;
+  if(!(base>1&&base<5))return;
   uniforms.trackFrame.value.set([rear.x,rear.z,dx/base,dz/base]);
-  profile.set([lf.distanceTo(rf)*.5,lr.distanceTo(rr)*.5,base,name==='winter'?1:-1]);
+  const frontHalf=lf.distanceTo(rf)*.5,rearHalf=lr.distanceTo(rr)*.5;
+  uniforms.road.value[0]=bound(Math.max(frontHalf,rearHalf)+.88,1.55,2.1);
+  if(name==='winter'||name==='summer')profile.set([frontHalf,rearHalf,base,name==='winter'?1:-1]);
 }
 function setPlate(node,environment,image,name){
   const m=node.material;
   if(!plateShader){
-    plateShader={fragment:m.fragmentShader,vertex:m.vertexShader};
+    plateShader=roadPanorama(m);
+    m.fragmentShader=plateShader.fragment;m.vertexShader=plateShader.vertex;m.needsUpdate=true;
     m.uniforms.stage={value:new Float32Array(4)};
     m.uniforms.panoramaSize={value:new Float32Array(4)};
     m.uniforms.trackFrame={value:new Float32Array(4)};
     m.uniforms.trackProfile={value:new Float32Array(4)};
     m.uniforms.trackScroll={value:new Float32Array(2)};
+    m.uniforms.road={value:new Float32Array(3)};
   }
   setWheelTracks(m.uniforms,environment?name:null);
   if(!environment){
+    updateTrackScroll(m.uniforms);
     if(m.fragmentShader!==plateShader.fragment){
       m.fragmentShader=plateShader.fragment;m.vertexShader=plateShader.vertex;m.needsUpdate=true;
     }
@@ -286,7 +339,7 @@ function setPlate(node,environment,image,name){
     uniform sampler2D dayTexture;
     uniform vec4 stage;
     uniform vec4 panoramaSize;
-    uniform vec4 trackFrame;   // rear axle centre, direction of travel into the distance
+    ${roadShader}
     uniform vec4 trackProfile; // front/rear half track, wheelbase, snow or sand
     uniform vec2 trackScroll; // floor tile cycles, tread phase in metres
     vec3 wheelTracks(vec3 ground,vec2 pos){
@@ -360,7 +413,7 @@ function setPlate(node,environment,image,name){
       if(stage.x<0.){
         vec3 floorColor=texture2D(dayTexture,vec2(.5,clamp(.31-dist*.055,.001,.31))).rgb;
         floorColor+=vec3(.105,.137,.165)*exp(-dist*dist*.052)+vec3(.04,.06,.085)*smoothstep(5.,r,dist);
-        gl_FragColor=vec4(mix(floorColor,sky,smoothstep(-.009,.009,above)),1.);
+        gl_FragColor=vec4(mix(roadColor(floorColor,floorPos),sky,smoothstep(-.009,.009,above)),1.);
         return;
       }
       // Keep square texels on the ground, despite the shallow source strip.
@@ -381,6 +434,7 @@ function setPlate(node,environment,image,name){
       float gloss=r<8. ? .21 : r>11. ? .28 : .055;
       ground=mix(ground,ring(turn,abs(lift)),gloss*smoothstep(1.,r,dist));
       if(trackProfile.w!=0.)ground=wheelTracks(ground,floorPos);
+      else ground=roadColor(ground,floorPos);
       gl_FragColor=vec4(mix(ground,sky,smoothstep(-.006,.006,above)),1.);
     }`;
   m.needsUpdate=true;
@@ -441,8 +495,13 @@ function carBounds(){
     box.applyMatrix4(node.matrixWorld);if(bounds)bounds.union(box);else bounds=box;
   });wrapCar=car;wrapBounds=bounds;return bounds;
 }
-function wheelPoints(){
-  const car=window.car;return ['LF','RF','LR','RR'].map(key=>{const node=car?.['wheel'+key+'2']||car?.['wheel'+key]||car?.getObjectByName?.('Wheel_'+key+'_Main');return node?.getWorldPosition?.(node.position.clone())||null});
+function wheelNodes(){
+  const car=window.car;
+  return ['LF','RF','LR','RR'].map(key=>car?.['wheel'+key+'2']||
+    car?.getObjectByName?.('Wheel_'+key+'_Main2')||car?.['wheel'+key]||car?.getObjectByName?.('Wheel_'+key+'_Main'));
+}
+function wheelPoints(nodes=wheelNodes()){
+  return nodes.map(node=>node?.getWorldPosition?.(node.position.clone())||null);
 }
 function wrapFrame(side,box){
   const points=wheelPoints(),up=box.min.clone().set(0,1,0);
@@ -987,25 +1046,28 @@ function setTireView(on,force=false){
 // Rotate only the SDK's inner rolling pivots. Steering, brake calipers and
 // the shadow remain attached to the body. Skip unfamiliar model hierarchies.
 function rollingWheels(){
-  if(!['C10','B10'].includes(cfg.carType))return null;
-  const nodes=['LF','RF','LR','RR'].map(key=>window.car?.['wheel'+key+'2']);
-  if(nodes.some(node=>!node?.rotateZ)||new Set(nodes).size!==4)return null;
-  const points=wheelPoints();
-  if(points.some(p=>!p||!(p.y>.25&&p.y<.5)))return null;
-  const forward=points[0].clone().sub(points[2]).normalize();
+  const nodes=wheelNodes();
+  if(nodes.some(node=>!node?.rotateOnAxis)||new Set(nodes).size!==4)return null;
+  const points=wheelPoints(nodes);
+  if(points.some(p=>!p||!(p.y>.2&&p.y<.6)))return null;
+  const forward=points[0].clone().add(points[1]).sub(points[2]).sub(points[3]);
+  if(!(forward.length()>2&&forward.length()<10))return null;
+  forward.normalize();
   const axle=forward.clone().set(0,1,0).cross(forward).normalize();
-  const wheels=nodes.map((node,i)=>{
-    const axis=axle.clone().set(0,0,1).transformDirection(node.matrixWorld);
-    const alignment=axis.dot(axle);
-    const sign=Math.sign(alignment*node.matrixWorld.determinant());
-    return {node,alignment,rate:sign/points[i].y};
+  const result=nodes.map((node,i)=>{
+    // Transform the same axle into each wheel's local frame, including mirrored exports.
+    const axis=axle.clone().transformDirection(node.matrixWorld.clone().invert());
+    const sign=Math.sign(node.matrixWorld.determinant());
+    return {node,axis,rate:sign/points[i].y};
   });
-  return wheels.every(w=>Math.abs(w.alignment)>.95&&w.rate)?wheels:null;
+  return result.every(w=>w.axis.lengthSq()>.99&&w.rate)?result:null;
 }
 let driveLevel=0,driveFrame=0,driveTime=0,driveSpeed=0,driveDistance=0,wheels;
 function updateTrackScroll(u){
   if(!u?.trackScroll)return;
   const scroll=u.trackScroll.value;
+  u.road.value[1]=driveDistance%2.4;
+  u.road.value[2]=driveFrame&&!u.trackProfile.value[3]?1:0;
   if(!u.trackProfile.value[3]){scroll.fill(0);return;}
   // Wrap the two periodic signals separately to preserve shader precision.
   const [back,,front,radius]=u.stage.value;
@@ -1022,18 +1084,21 @@ function driveTick(now){
   driveSpeed+=(driveLevel*.09-driveSpeed)*(1-Math.exp(-dt*6));
   const step=driveSpeed*dt;
   driveDistance+=step;
-  for(const wheel of wheels)wheel.node.rotateZ(step*wheel.rate);
+  for(const wheel of wheels)wheel.node.rotateOnAxis(wheel.axis,step*wheel.rate);
   updateTrackScroll(skyNode()?.material?.uniforms);
   redraw();
 }
 function syncMotion(){
   if(driveLevel&&full&&released&&canDraw()&&inView&&!reduced?.matches&&
      (shared?desiredSurface==='home':homeView)&&!savedView&&!dashboardTires&&!tireView){
-    if(wheels===undefined)wheels=rollingWheels();
-    if(wheels&&!driveFrame){driveTime=performance.now();driveFrame=requestAnimationFrame(driveTick);}
+    if(wheels===undefined)wheels=rollingWheels()||[];
+    if(!driveFrame){driveTime=performance.now();driveFrame=requestAnimationFrame(driveTick);}
     return;
   }
+  if(!driveFrame)return;
   cancelAnimationFrame(driveFrame);driveFrame=0;driveSpeed=0;
+  updateTrackScroll(skyNode()?.material?.uniforms);
+  if(canDraw()&&inView)redraw();
 }
 reduced?.addEventListener?.('change',()=>{if(reduced.matches)stopOrbit();syncMotion();if(savedView)setTireView(tireView,true);});
 document.addEventListener('visibilitychange',()=>{if(document.hidden)stopOrbit();});

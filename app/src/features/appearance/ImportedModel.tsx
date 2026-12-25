@@ -6,6 +6,7 @@ import {
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { applyLocalPaint, disposeLocalScene, parseLocalScene, sceneBounds } from './importedScene';
 import { frameImported, importedWheels, projectImportedWheels } from './importedTireView';
+import { importedRoad, importedRollers } from './importedDrive';
 import type { TireProjection, TireView } from './tireView';
 
 export { disposeLocalScene, parseLocalScene } from './importedScene';
@@ -19,6 +20,7 @@ type Props = {
   home: boolean;
   visible: boolean;
   quality: string;
+  motionLevel: number;
   tireView?: TireView;
   onTireProjection?: (position: TireProjection | null) => void;
   onReady: () => void;
@@ -93,6 +95,9 @@ export function ImportedModel(props: Props) {
     let wheels: Vector3[] | null | undefined;
     let view: TireView | undefined, previousFrame: number | undefined;
     let progress = 0;
+    let road: ReturnType<typeof importedRoad> | undefined;
+    let rollers: ReturnType<typeof importedRollers> = [];
+    let distance = 0, speed = 0, lastDrive = 0;
     rotation.current = 0;
     turningLocked.current = false;
     reported.current = '';
@@ -103,6 +108,7 @@ export function ImportedModel(props: Props) {
       disposed = true;
       cancelAnimationFrame(frameId);
       observer?.disconnect();
+      reduced?.removeEventListener?.('change', visibilityChanged);
       document.removeEventListener('visibilitychange', visibilityChanged);
       surface?.removeEventListener('webglcontextlost', fail);
       redraw.current = () => {};
@@ -124,6 +130,11 @@ export function ImportedModel(props: Props) {
       if (!width || !height) return;
       try {
         const options = latest.current;
+        const driving = options.home && options.motionLevel > 0 && !reduced?.matches && !options.tireView && !progress;
+        if (driving && lastDrive && now - lastDrive < 1000 / (options.quality === 'power' ? 15 : 30) - 1) {
+          schedule();
+          return;
+        }
         const ratio = Math.min(window.devicePixelRatio || 1, options.quality === 'high' ? 2 : 1.25);
         if (surface.width !== Math.floor(width * ratio) || surface.height !== Math.floor(height * ratio)) {
           renderer.setDrawingBufferSize(width, height, ratio);
@@ -133,9 +144,29 @@ export function ImportedModel(props: Props) {
           applied = options.paint;
         }
         const request = options.tireView;
-        if (request && wheels === undefined) {
+        if ((request || driving) && wheels === undefined) {
           car.rotation.y = 0;
           wheels = importedWheels(car, size);
+        }
+        if (driving && !road) {
+          car.rotation.y = 0;
+          car.updateMatrixWorld(true);
+          rollers = importedRollers(car, wheels ?? null);
+          road = importedRoad(size.z);
+          car.add(road);
+        }
+        if (road) road.visible = driving;
+        if (driving && road) {
+          const dt = lastDrive ? Math.min(.08, (now - lastDrive) / 1000) : 0;
+          lastDrive = now;
+          speed += (options.motionLevel * .09 - speed) * (1 - Math.exp(-dt * 6));
+          distance += speed * dt;
+          for (const roll of rollers) roll(distance);
+          road.material.uniforms.offset.value = distance % 2.4;
+          road.material.uniforms.dark.value = ['night', 'aurora', 'blueprint'].includes(options.background);
+          schedule();
+        } else {
+          lastDrive = speed = 0;
         }
         const span = request ? request.bottom - request.top : 0;
         const target = wheels && Number.isFinite(span) && span > 0 ? 1 : 0;
@@ -147,7 +178,7 @@ export function ImportedModel(props: Props) {
         turningLocked.current = progress > 0;
         car.rotation.y = frameImported(camera, size, width, height, options.home, rotation.current, view, progress);
         renderer.render(scene, camera);
-        if (progress !== target) schedule();
+        if (progress !== target || (!progress && !request && options.motionLevel && !driving && options.home && !reduced?.matches)) schedule();
         else if (request && options.onTireProjection) {
           const key = [width, height, request.top, request.bottom].join('/');
           if (reported.current !== key) {
@@ -168,6 +199,7 @@ export function ImportedModel(props: Props) {
     }
     function visibilityChanged() {
       previousFrame = undefined;
+      lastDrive = 0;
       schedule();
     }
 
@@ -188,6 +220,7 @@ export function ImportedModel(props: Props) {
       environment = studio(renderer, scene);
       surface.addEventListener('webglcontextlost', fail);
       document.addEventListener('visibilitychange', visibilityChanged);
+      reduced?.addEventListener?.('change', visibilityChanged);
       observer = new ResizeObserver(schedule);
       observer.observe(surface);
       redraw.current = schedule;
@@ -196,7 +229,7 @@ export function ImportedModel(props: Props) {
     return cleanup;
   }, [bytes, config, format, visible]);
 
-  useEffect(() => redraw.current(), [home, quality, paint]);
+  useEffect(() => redraw.current(), [home, quality, paint, props.motionLevel, props.background]);
   useEffect(() => {
     pointer.current = null;
     if (!tireView) reported.current = '';

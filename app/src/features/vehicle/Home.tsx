@@ -144,7 +144,7 @@ export function Home({ active, modelSlot, basicState, tires, toggleTires, driveR
       {__LEAPMORE_DRIVE_REVIEW__ && model.demo && driveReview && <section className="card" aria-label="模拟行驶"
         style={{ display: 'grid', gap: 8, padding: 12 }}>
         <div className="seg">
-          {['C10', 'B10'].map(car => <button key={car} className={model.vehicle?.model === car ? 'on' : ''}
+          {(__LEAPMORE_LOCAL_LAFA5__ ? ['C10', 'B10', 'Lafa5'] : ['C10', 'B10']).map(car => <button key={car} className={model.vehicle?.model === car ? 'on' : ''}
             onClick={() => { driveReview.setMode('3d'); model.setVehicleId('demo-' + car.toLowerCase()); }}>{car}</button>)}
           {Object.entries({ winter: '雪地', summer: '沙地', day: '白天' }).map(([id, name]) =>
             <button key={id} className={driveReview.scene === id ? 'on' : ''}

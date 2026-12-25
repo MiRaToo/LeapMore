@@ -9,6 +9,8 @@ export default defineConfig(({ mode }) => {
   const b10 = env.LEAPMORE_LOCAL_3D_DEMO === '1' && env.LEAPMORE_DRIVE_REVIEW === '1'
     ? env.LEAPMORE_B10_MODEL_DIR : undefined;
   if (b10 && !existsSync(resolve(b10, 'B10_2025_full_car.fbx'))) throw new Error('未找到 B10 2025 审核模型');
+  const lafa5 = b10 && env.LEAPMORE_LAFA5_MODEL_DIR;
+  if (lafa5 && !existsSync(resolve(lafa5, 'Lafa5_2026_full_car.fbx'))) throw new Error('未找到 Lafa5 2026 审核模型');
   const { version, buildNumber } = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8'));
   const sha = process.env.GITHUB_SHA ?? '';
   const commit = env.LEAPMORE_SHOW_BUILD_COMMIT === '1' && /^[0-9a-f]{40}$/i.test(sha) ? sha.slice(0, 7) : '';
@@ -22,6 +24,7 @@ export default defineConfig(({ mode }) => {
       __LEAPMORE_LOCAL_ASSETS__: JSON.stringify(env.LEAPMORE_LOCAL_CAR_ASSETS === '1'),
       __LEAPMORE_LOCAL_3D__: JSON.stringify(env.LEAPMORE_LOCAL_3D_DEMO === '1'),
       __LEAPMORE_DRIVE_REVIEW__: JSON.stringify(!!b10),
+      __LEAPMORE_LOCAL_LAFA5__: JSON.stringify(!!lafa5),
       __LEAPMORE_C10_REVIEW__: JSON.stringify(env.LEAPMORE_LOCAL_3D_DEMO === '1' && env.LEAPMORE_LOCAL_CAR_ASSETS === '1'
         ? env.LEAPMORE_C10_REVIEW_ORIGIN ?? '' : ''),
     },
@@ -44,9 +47,12 @@ export default defineConfig(({ mode }) => {
             filter: source => !/[/\\](\.DS_Store|skybox_night_starry\.jpg)$/.test(source),
           });
         }
-        if (b10) cpSync(resolve(b10), resolve(import.meta.dirname, 'dist/car3d-demo/B10_2025'), {
-          recursive: true, filter: file => file === resolve(b10) || /\/B10_[^/]+\.(fbx|csv|jpg|png)$/.test(file),
-        });
+        for (const [folder, source] of Object.entries({ B10_2025: b10, Lafa5_2026: lafa5 })) {
+          if (!source) continue;
+          cpSync(resolve(source), resolve(import.meta.dirname, 'dist/car3d-demo', folder), {
+            recursive: true, filter: file => file === resolve(source) || /\/(B10|Lafa5)_[^/]+\.(fbx|csv|jpg|png)$/.test(file),
+          });
+        }
       },
     }],
     build: { copyPublicDir: false, rollupOptions: { input: {

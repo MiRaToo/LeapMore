@@ -80,6 +80,11 @@ type Demobar = { scenario: Scenario; updated?: number; driving: boolean; chargin
 const normalDemo: Demobar = { scenario: 'normal', charging: 'unplugged', driving: __LEAPMORE_DRIVE_REVIEW__, powertrain: 'bev', account: 'normal',
   grants: allGrants, updateAvailable: false };
 const systemTheme = matchMedia('(prefers-color-scheme: dark)');
+const sampleVehicles: Vehicle[] = __LEAPMORE_LOCAL_LAFA5__ ? [
+  { id: 'demo-lafa5', vin: 'DEMO••0505', nickname: '我的 Lafa5', model: 'Lafa5', carType: 'B05',
+    year: 2026, declaredPowertrain: 'bev', source: 'fixture', boundOwner: true, seatLayout: 0 },
+  ...demoVehicles,
+] : demoVehicles;
 const subscribeToSystemTheme = (onChange: () => void) => {
   systemTheme.addEventListener('change', onChange);
   return () => systemTheme.removeEventListener('change', onChange);
@@ -291,7 +296,7 @@ function useModel(widgetControl: boolean, setToast: (notice: Notice) => void) {
       void rememberBackendVehicles(backend, accessible).catch(() => {});
     }
   }, [mode, cloud, backend, backendClient, backendIssue, cloudVehicles.data, accessible, hasBackendReport]);
-  const vehicles = live ? accessible ?? cloudVehicles.data ?? cloud?.vehicles ?? [] : mode === 'ha' ? [haVehicle] : debug.account === 'empty' ? [] : demoVehicles;
+  const vehicles = live ? accessible ?? cloudVehicles.data ?? cloud?.vehicles ?? [] : mode === 'ha' ? [haVehicle] : debug.account === 'empty' ? [] : sampleVehicles;
   const vehicle = vehicles.find(v => v.id === vehicleId);
   const currentId = vehicle?.id ?? '';
   const sharedBase = vehicle?.shared === true;
@@ -1046,7 +1051,7 @@ function useModel(widgetControl: boolean, setToast: (notice: Notice) => void) {
     setCloud(next === 'cloud' ? session ?? null : null);
     setCloudExpired(false);
     setMode(next);
-    const nextVehicles = next === 'cloud' ? session?.vehicles ?? [] : next === 'ha' ? [haVehicle] : demoVehicles;
+    const nextVehicles = next === 'cloud' ? session?.vehicles ?? [] : next === 'ha' ? [haVehicle] : sampleVehicles;
     if (!nextVehicles.some(v => v.id === vehicleId)) setVehicleId(next === 'ha' ? haVehicle.id : '');
     if (next === 'ha') setSource('ha');
     else if (next === 'demo') setDebug(normalDemo);

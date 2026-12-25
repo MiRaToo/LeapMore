@@ -2,6 +2,7 @@
 declare const __LEAPMORE_LOCAL_ASSETS__: boolean;
 declare const __LEAPMORE_LOCAL_3D__: boolean;
 declare const __LEAPMORE_DRIVE_REVIEW__: boolean;
+declare const __LEAPMORE_LOCAL_LAFA5__: boolean;
 declare const __LEAPMORE_C10_REVIEW__: string;
 declare const __LEAPMORE_BUILD__: string;
 declare const __LEAPMORE_COMMIT__: string;

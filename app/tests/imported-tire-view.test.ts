@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { BoxGeometry, CylinderGeometry, Group, Mesh, PerspectiveCamera, Vector3 } from 'three';
 import { sceneBounds } from '../src/features/appearance/importedScene.ts';
+import { importedRollers } from '../src/features/appearance/importedDrive.ts';
 import { frameImported, importedWheels, projectImportedWheels } from '../src/features/appearance/importedTireView.ts';
 
 function fixture() {
@@ -26,6 +27,26 @@ function fixture() {
 function near(value: number, expected: number) {
   assert.ok(Math.abs(value - expected) < 1e-9, value + ' != ' + expected);
 }
+
+test('Local wheels roll about their own axle without moving the body or guessing missing wheels', () => {
+  const { car, axles, size } = fixture();
+  const centers = importedWheels(car, size);
+  const rollers = importedRollers(car, centers);
+  assert.equal(rollers.length, 4);
+  const body = car.children[0].matrixWorld.clone();
+  const before = axles.children.map(node => node.matrixWorld.clone());
+  for (const roll of rollers) roll(.35 * Math.PI / 2);
+  car.updateMatrixWorld();
+  assert.ok(car.children[0].matrixWorld.equals(body));
+  axles.children.forEach((wheel, i) => {
+    const p = new Vector3().setFromMatrixPosition(before[i]);
+    near(wheel.getWorldPosition(new Vector3()).distanceTo(p), 0);
+    const top = p.clone().add(new Vector3(0, .35, 0)).applyMatrix4(before[i].invert()).applyMatrix4(wheel.matrixWorld);
+    assert.ok(Math.abs(top.x - (p.x - .35)) < 1e-6);
+  });
+  axles.children[0].visible = false;
+  assert.equal(importedRollers(car, centers).length, 0);
+});
 
 test('Local tire view follows actual unnamed axles and the CSS viewport from every initial yaw', () => {
   const { car, size, camera } = fixture();
