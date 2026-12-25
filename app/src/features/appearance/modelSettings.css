@@ -17,13 +17,16 @@
 .model-option > summary i[data-sky] { width: 40px; height: 25px; border-radius: 7px; background-position: center top; background-size: 120% 202%; }
 .model-option[open] { padding-bottom: 10px; }
 .model-plate-input, .model-demo label { display: flex; align-items: center; gap: 12px; }
-.model-plate-input { margin: 10px 0; }
+.plate-editor { display: grid; gap: 12px; }
+.plate-footer { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.model-plate-preview { display: block; width: min(78%, 290px); margin: 2px auto; border-radius: 7px; }
+.model-plate-input > button:first-of-type:not(:only-of-type) { flex: 1; }
 .model-plate-input input { min-width: 0; flex: 1; font-size: 16px; border-radius: 12px; padding: 11px; background: var(--card-2); border: 1px solid var(--line); color: var(--text); }
 .model-plate-input .btn { width: auto; margin: 0; }
 .model-demo { display: grid; gap: 10px; font-size: 14px; }
 .model-demo input { min-width: 0; flex: 1; accent-color: var(--accent); }
 .model-demo output { min-width: 43px; text-align: right; font-variant-numeric: tabular-nums; }
 .model-toggles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
-.model-toggles:last-child { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.model-toggles.model-effects { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .model-toggles button { color: var(--text); border: 0; border-radius: 11px; min-height: 42px; padding: 4px; background: var(--card-2); font-size: 13px; }
 .model-toggles button[aria-pressed=true] { color: var(--accent); background: rgba(var(--accent-rgb),.12); font-weight: 600; }

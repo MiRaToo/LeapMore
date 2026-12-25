@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { modelPose, validPlate, normalizePlate } from '../src/features/appearance/modelParts.ts';
+import { modelPose } from '../src/features/appearance/modelParts.ts';
+import { validPlate, legacyPlate } from '../src/features/appearance/plate.ts';
 
 test('Only reported parts enter the viewer. A missing report clears the previous snapshot.', () => {
   const pose = modelPose({ charging: 'plugged', doorOpen: [true, false, null, true], trunkOpen: false,
@@ -24,7 +25,22 @@ test('Demo window presets, individual opening and display-only effects', () => {
   assert.deepEqual([changed.bonnet, changed.lowBeam, changed.trunk, changed.charger], [1, 1, 1, 0]);
 });
 
-test('Display plates support both lengths without accepting arbitrary text', () => {
-  for (const plate of ['京a·12345', '粤B D12345']) assert.ok(validPlate(normalizePlate(plate)));
-  for (const plate of ['京123456', '京A1234567', '京A<script>', '']) assert.equal(validPlate(plate), false);
+test('Plug state and current flow are independent. Missing reports show neither.', () => {
+  for (const charging of ['unknown', 'unplugged', 'plugged', 'charging', 'done'] as const) {
+    const pose = modelPose({ charging, trunkOpen: null });
+    assert.equal(pose.charger, charging === 'unknown' ? undefined : Number(charging !== 'unplugged'));
+    assert.equal(pose.charging, charging === 'unknown' ? undefined : Number(charging === 'charging'));
+  }
+});
+
+test('Both colors accept free text and legacy plates retain their colors', () => {
+  for (const kind of ['green', 'blue'] as const) {
+    for (const text of ['酷', '我的车', 'Hi-小白 🚗', '1234567', '自由文字不限制位数', 'a.b_C 01']) {
+      assert.ok(validPlate({ kind, text }));
+    }
+    assert.ok(!validPlate({ kind, text: '   ' }));
+  }
+  assert.deepEqual(legacyPlate('京A12345'), { kind: 'blue', text: '京A12345' });
+  assert.deepEqual(legacyPlate('粤AD12345'), { kind: 'green', text: '粤AD12345' });
+  assert.ok(!validPlate({ kind: 'image', image: 'https://example.org/test.png' }));
 });

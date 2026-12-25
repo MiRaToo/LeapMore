@@ -1,5 +1,5 @@
 // App wrapper revision. Keep view.html in sync without modifying the model SDK.
-const WRAPPER_VERSION = 43;
+const WRAPPER_VERSION = 44;
 const q = new URLSearchParams(window.viewerParams||location.search);
 const year = q.get("year");
 let homeView = q.has('home');
@@ -1105,6 +1105,7 @@ function driveTick(now){
   redraw();
 }
 function syncMotion(){
+  syncChargeFlow();
   if(driveLevel&&full&&released&&canDraw()&&inView&&!reduced?.matches&&
      (shared?desiredSurface==='home':homeView)&&!savedView&&!dashboardTires&&!tireView){
     if(wheels===undefined)wheels=rollingWheels()||[];
@@ -1135,6 +1136,33 @@ window.addEventListener('resize',()=>{
 });
 if(typeof IntersectionObserver==='function')new IntersectionObserver(entries=>{inView=entries.some(e=>e.isIntersecting);syncMotion()}).observe(document.documentElement);
 let plateRequest=0,plateOriginal,plateCustom;
+// The visible license face occupies only the middle strip of the square atlas.
+// Exclude UVs on the holder and bevels when fitting the rectangular artwork.
+function plateAtlas(image,material){
+  let left=1,right=0,top=1,bottom=0;
+  window.car.traverseVisible(node=>{
+    const uv=node.material===material&&node.geometry?.attributes?.uv;
+    if(!uv)return;
+    for(let i=0;i<uv.count;i++){
+      const x=uv.getX(i),y=uv.getY(i);
+      if(y<.27||y>.73)continue;
+      left=Math.min(left,x);right=Math.max(right,x);
+      top=Math.min(top,1-y);bottom=Math.max(bottom,1-y);
+    }
+  });
+  if(right-left<.7||bottom-top<.23){left=.04;right=.96;top=.33;bottom=.67;}
+  left=Math.max(0,left);right=Math.min(1,right);
+  const atlas=document.createElement('canvas');
+  atlas.width=atlas.height=512;
+  const ctx=atlas.getContext('2d');
+  ctx.scale(512,512);
+  ctx.drawImage(image,0,0,image.width,1,0,0,1,top);
+  ctx.drawImage(image,0,image.height-1,image.width,1,0,bottom,1,1-bottom);
+  ctx.drawImage(image,0,0,1,image.height,0,top,left,bottom-top);
+  ctx.drawImage(image,image.width-1,0,1,image.height,right,top,1-right,bottom-top);
+  ctx.drawImage(image,left,top,right-left,bottom-top);
+  return atlas;
+}
 function applyPlate(data){
   const request=++plateRequest;
   const material=window.car?.litLicense_LeapLitMaterial,slot=material?.uniforms?.baseMap;
@@ -1147,17 +1175,37 @@ function applyPlate(data){
     redraw();
   }
   if(!data){if(plateCustom)replace(null);return;}
-  if(typeof data!=='string'||data.length>180000||!data.startsWith('data:image/png;base64,'))return;
+  if(typeof data!=='string'||data.length>1600000||!data.startsWith('data:image/png;base64,'))return;
   const image=new Image();
   image.onload=()=>{
-    if(request!==plateRequest||image.width!==512||image.height!==512)return;
-    const texture=new plateOriginal.constructor(image);
+    if(request!==plateRequest||image.width!==960||image.height!==280)return;
+    const texture=new plateOriginal.constructor(plateAtlas(image,material));
     texture.flipY=plateOriginal.flipY;
     texture.needsUpdate=true;
     replace(texture);
   };
   image.onerror=()=>{if(request===plateRequest)replace(null)};
   image.src=data;
+}
+// The SDK's insert animation always ramps up additiveIntensity. Gate its glow
+// independently so a connected, idle cable retains its ordinary base color.
+const cableColors=new WeakMap();
+let chargeAnimating=false;
+function syncChargeFlow(){
+  const viewer=window.viewer;
+  const color=window.car?.__charger__?.lineMaterial?.uniforms?.additiveColor;
+  const active=appliedPose.charger===1&&pose.charging===1;
+  if(color?.value?.clone){
+    if(!cableColors.has(color))cableColors.set(color,{lit:color.value,off:color.value.clone().multiplyScalar(0)});
+    const colors=cableColors.get(color);
+    const next=active?colors.lit:colors.off;
+    if(color.value!==next){color.value=next;if(released&&canDraw())redraw();}
+  }
+  const animate=!!color&&active&&full&&released&&canDraw()&&inView&&!reduced?.matches&&!savedView&&!dashboardTires;
+  if(animate!==chargeAnimating){
+    chargeAnimating=animate;
+    viewer?.setFPS?.(15,animate?Infinity:0,'LeapChargeFlow');
+  }
 }
 const parts={
   lf:'handleDoorLFWindow',rf:'handleDoorRFWindow',lr:'handleDoorLRWindow',rr:'handleDoorRRWindow',
@@ -1192,6 +1240,7 @@ function applyPose(){
         appliedPose[key]=val;changed=true;
       }catch{/* Optional effects differ across SDK/trim versions. */}
     }
+    syncChargeFlow();
     if(changed){car.update?.();v.setFPS?.(30,released?4600:120,"ha-state");redraw()}
     return true;
   }finally{v.controls.enabled=enabled;if(released&&!pose.snapshot){setTireView(!!dashboardTires||pose.tires===1);syncMotion();}}

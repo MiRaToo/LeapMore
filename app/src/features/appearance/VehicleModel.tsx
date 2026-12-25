@@ -4,13 +4,14 @@ import { createContext, lazy, Suspense, useCallback, useContext, useEffect, useM
 import { useVehicleFiles } from './useVehicleFiles';
 import type { ReactNode } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { readDataset, readSetting, updateDataset } from '../../data/localDatabase';
+import { readDataset, readSetting, saveDataset, saveSetting, updateDataset } from '../../data/localDatabase';
 import { useSetting } from '../../data/preferences';
 import { failureFacts } from '../../data/serviceFailure';
 import { CarModelNotProvided, CarPictureOnly } from '../../data/cloud/LiveClient';
 import { demoPaintPreview } from './demoPaints';
 import { isReviewC10 } from './c10Review';
-import { modelPose, plateTexture } from './modelParts';
+import { modelPose } from './modelParts';
+import { legacyPlate, plateTexture, type Plate } from './plate';
 import { useVehicleControls } from '../vehicle/controls';
 import { tireProjection, type TireProjection, type TireView } from './tireView';
 import { cloud3DQueryKey, dropCloud3D } from '../../data/cloud/modelCache';
@@ -114,15 +115,22 @@ export function useVehicleVisual(paused = false, visible = true, diagnostic = fa
   const { mode: preferredMode, setMode, background, scene, setBackground, quality, setQuality, wrap, setWrap, marketByVehicle, setMarketByVehicle, sources, setSources } = useContext(Preferences)!;
   const mode = diagnostic ? '3d' : preferredMode;
   const pictureKey = JSON.stringify([m.profileScope, m.vehicleId, m.vehicle?.vin]);
-  const [plates, setPlates] = useSetting<Record<string, string>>('modelPlates', {});
-  const plate = !m.expired && !diagnostic ? plates[pictureKey] ?? '' : '';
-  function setPlate(value: string) {
-    setPlates(previous => {
-      const next = { ...previous };
-      if (value) next[pictureKey] = value;
-      else delete next[pictureKey];
-      return next;
-    });
+  const plateKey = 'model-plate:' + pictureKey;
+  const canReadPlate = !!m.vehicleId && !m.expired && !diagnostic && mode === '3d';
+  const savedPlate = useQuery({ queryKey: [plateKey], enabled: canReadPlate, staleTime: Infinity,
+    queryFn: async () => {
+      const saved = await readDataset<Plate | null>(plateKey);
+      return saved === undefined ? legacyPlate(readSetting<Record<string, string>>('modelPlates', {})[pictureKey]) : saved;
+    } });
+  const plate = canReadPlate ? savedPlate.data ?? null : null;
+  async function setPlate(value: Plate | null) {
+    await saveDataset(plateKey, value);
+    qc.setQueryData([plateKey], value);
+    const legacy = readSetting<Record<string, string>>('modelPlates', {});
+    if (Object.hasOwn(legacy, pictureKey)) {
+      delete legacy[pictureKey];
+      saveSetting('modelPlates', legacy);
+    }
   }
   const files = useVehicleFiles(!diagnostic && m.vehicleId && !m.expired ? pictureKey : '', mode);
   const { usesModel, usesPhoto } = files;

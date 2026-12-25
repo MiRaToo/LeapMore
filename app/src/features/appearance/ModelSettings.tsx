@@ -1,32 +1,88 @@
-import { useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
+import { Seg } from '../../ui/components';
 import { useDemoPlug, useVehicleControls } from '../vehicle/controls';
 import { useModelContext } from '../context';
-import { demoWindows, normalizePlate, validPlate } from './modelParts';
+import { demoWindows } from './modelParts';
+import { imagePlate, plateTexture, validPlate, type Plate } from './plate';
+import { photoData } from './localPhoto';
 import './modelSettings.css';
 
-export function PlateSetting({ value, save }: { value: string; save: (value: string) => void }) {
-  const [draft, setDraft] = useState(value);
-  const plate = normalizePlate(draft);
-  const valid = validPlate(plate);
-  return <details className="model-option" onToggle={event => { if (!event.currentTarget.open) setDraft(value); }}>
-    <summary>车牌<span>{value ? value.slice(0, 2) + ' · •••' + value.slice(-2) : '原厂铭牌'}</span></summary>
-    <form onSubmit={event => {
-      event.preventDefault();
-      if (!valid) return;
-      save(plate);
-      setDraft(plate);
-      event.currentTarget.closest('details')?.removeAttribute('open');
-    }}>
-      <p className="tiny muted">仅保存在本机，用于当前车辆的 3D 车模。可填写虚拟车牌。</p>
-      <div className="model-plate-input">
-        <input value={draft} onChange={event => setDraft(event.target.value)} maxLength={12} autoComplete="off"
-          spellCheck={false} aria-label="车牌号码" placeholder="如 京AD12345" />
-        <button disabled={!valid || value === plate} type="submit" className="btn primary sm">保存</button>
-      </div>
-      {plate && !valid && <p className="tiny muted">请输入 7 位或 8 位车牌，首位为省份简称，第二位为字母。</p>}
-      {value && <button type="button" className="link" onClick={() => { setDraft(''); save(''); }}>恢复原厂铭牌</button>}
-    </form>
+type PlateProps = { value: Plate | null; save: (value: Plate | null) => Promise<void> };
+const styles = { blue: '蓝牌', green: '绿牌', image: '自定义图片' };
+
+export function PlateSetting({ value, save }: PlateProps) {
+  const [open, setOpen] = useState(false);
+  const details = useRef<HTMLDetailsElement>(null);
+  return <details ref={details} className="model-option" onToggle={event => setOpen(event.currentTarget.open)}>
+    <summary>车牌<span>{value ? styles[value.kind] : '原厂铭牌'}</span></summary>
+    {open && <PlateEditor value={value} save={async next => {
+      await save(next);
+      if (details.current) details.current.open = false;
+    }} />}
   </details>;
+}
+
+function PlateEditor({ value, save }: PlateProps) {
+  const [kind, setKind] = useState<Plate['kind']>(value?.kind ?? 'green');
+  const [text, setText] = useState(value && value.kind !== 'image' ? value.text : '');
+  const [source, setSource] = useState<HTMLImageElement>();
+  const [crop, setCrop] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const file = useRef<HTMLInputElement>(null);
+  const draft = useMemo<Plate | null>(() => {
+    if (kind !== 'image') return { kind, text };
+    return source ? imagePlate(source, crop) : value?.kind === 'image' ? value : null;
+  }, [kind, source, crop, value, text]);
+  const preview = useMemo(() => plateTexture(draft), [draft]);
+  async function select(image: File) {
+    setBusy(true);
+    setError('');
+    try {
+      const img = new Image();
+      img.src = await photoData(image);
+      await img.decode();
+      setSource(img);
+      setCrop(false);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '无法打开图片，请重新选择。');
+    } finally { setBusy(false); }
+  }
+  async function commit(next: Plate | null) {
+    if (busy) return;
+    setBusy(true);
+    try { await save(next); }
+    catch { setError('车牌保存失败，请检查本机剩余空间。'); }
+    finally { setBusy(false); }
+  }
+  return <form className="plate-editor" onSubmit={event => {
+    event.preventDefault();
+    if (validPlate(draft)) void commit(draft);
+  }}>
+    <Seg label="车牌样式" options={[['blue', '蓝牌'], ['green', '绿牌'], ['image', '图片']]} current={kind}
+      disabled={busy} choose={next => { setKind(next); setError(''); }} />
+    {preview && <img className="model-plate-preview" src={preview} alt="车牌预览" />}
+    <div className="model-plate-input">
+      {kind === 'image' ? <>
+        <input hidden type="file" ref={file} accept="image/*" aria-label="导入车牌图片" onChange={event => {
+          const selected = event.target.files?.[0];
+          event.target.value = '';
+          if (selected) void select(selected);
+        }} />
+        <button type="button" className="btn secondary sm" disabled={busy} onClick={() => file.current?.click()}>
+          {preview ? '更换图片' : '选择图片'}
+        </button>
+      </> : <input value={text} onChange={event => setText(event.target.value)} autoComplete="off"
+        autoCapitalize="off" autoCorrect="off" spellCheck={false} aria-label="车牌文字" placeholder="输入任意文字" />}
+      <button disabled={busy || !preview} type="submit" className="btn primary sm">保存</button>
+    </div>
+    {kind === 'image' && source && <Seg label="图片适配" options={[[0, '完整显示'], [1, '居中铺满']]}
+      current={crop ? 1 : 0} choose={next => setCrop(next === 1)} />}
+    {error && <p role="alert" className="tiny">{error}</p>}
+    <div className="plate-footer"><span className="tiny muted">仅保存在本机，按车辆设置</span>
+      {value && <button type="button" className="link" disabled={busy} onClick={() => void commit(null)}>恢复原厂铭牌</button>}
+    </div>
+  </form>;
 }
 
 const corners = ['左前', '右前', '左后', '右后'];
@@ -60,16 +116,18 @@ export function DemoParts() {
           simulateParts({ demoWindows: next, window: max === 0 ? 'closed' : max <= 20 ? 'vent' : max <= 70 ? 'half' : 'full' });
         }} /><output>{percent}%</output>
       </label>)}
-      <div className="model-toggles">
+      <div className="model-toggles model-effects">
         {effects.map(([field, label]) => <button key={field} aria-pressed={!!settings[field]} onClick={() => {
           if ((field === 'trunk' || field === 'demoBonnet') && !settings[field]) park();
           simulateParts({ [field]: !settings[field] });
         }}>{label}</button>)}
-        <button aria-pressed={plug.state !== 'unplugged'} onClick={() => {
-          if (plug.state === 'unplugged') park();
-          plug.choose(plug.state === 'unplugged' ? 'plugged' : 'unplugged');
-        }}>充电枪</button>
       </div>
+      <b>充电枪</b>
+      <Seg label="模拟充电枪状态" options={[['unplugged', '未插枪'], ['plugged', '已插枪'], ['charging', '充电中'], ['done', '已充满']]}
+        current={plug.state === 'stopped' ? 'plugged' : plug.state} choose={next => {
+          if (next !== 'unplugged') park();
+          plug.choose(next);
+        }} />
     </div>
   </details>;
 }
