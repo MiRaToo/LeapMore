@@ -129,6 +129,8 @@ public abstract class LeapWidget extends AppWidgetProvider {
         private final int accent;
         private final int power;
         private final Bitmap map;
+        private final float upperScale;
+        private int upper(float value) { return Math.max(8, Math.round(value * upperScale)); }
         private static final float PIN_X = .74f, PIN_Y = .60f;
 
         private static Bitmap decodeMap(JSONObject snapshot) {
@@ -161,6 +163,8 @@ public abstract class LeapWidget extends AppWidgetProvider {
             this.snapshot = snapshot;
             this.map = decodeMap(snapshot);
             this.preview = preview;
+            double scale = snapshot.optDouble("upperScale", 1);
+            upperScale = Double.isFinite(scale) ? (float) Math.max(.85, Math.min(1.15, scale)) : 1f;
             boolean systemDark = (context.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
             dark = "dark".equals(snapshot.optString("colorScheme", systemDark ? "dark" : "light"));
             ink = context.getColor(dark ? R.color.widget_ink_dark : R.color.widget_ink_light);
@@ -207,19 +211,20 @@ public abstract class LeapWidget extends AppWidgetProvider {
             String feedback = stale ? "" : snapshot.optString("directFeedback");
             String status = stale ? "缓存车况" : feedback.isEmpty() ? snapshot.optString("state") : feedback;
             String reportTime = snapshot.isNull("reportTime") ? "" : snapshot.optString("reportTime").trim();
-            float bodyWidth = width - 2 * layout.contentSide;
+            int side = Math.max(9, Math.round(layout.contentSide / upperScale));
+            float bodyWidth = width - 2 * side;
             boolean showStatus = !status.isEmpty() && (!sentry || !"已驻车".equals(status) || bodyWidth >= 206);
             boolean showTime = !small && !layout.tight && !(layout.tier == 0 && sentry)
                 && !reportTime.isEmpty() && feedback.isEmpty() && bodyWidth >= (sentry ? 248 : 188);
-            int nameSize = layout.label + (small || layout.tight ? 1 : 3);
-            int statusSize = small ? layout.label - 1 : layout.label;
+            int nameSize = upper(layout.label + (small || layout.tight ? 1 : 3));
+            int statusSize = upper(small ? layout.label - 1 : layout.label);
             int bottom = layout.tight ? 2 : small ? 3 : 4 + 2 * layout.tier;
 
             RemoteViews view = layout(R.layout.leap_widget);
             background(view, R.id.widget_root, dark ? R.drawable.leap_widget_bg_dark : R.drawable.leap_widget_bg);
             // Some launchers paint child backgrounds even when clipToOutline is set on the root.
             background(view, R.id.widget_panel, dark ? R.drawable.leap_widget_panel_dark : R.drawable.leap_widget_panel);
-            view.setViewPadding(R.id.widget_overview, dp(layout.contentSide), dp(layout.top), dp(layout.contentSide), dp(bottom));
+            view.setViewPadding(R.id.widget_overview, dp(side), dp(layout.top), dp(side), dp(bottom));
             text(view, R.id.widget_name, vehicle, ink);
             text(view, R.id.widget_report_time, bodyWidth >= (sentry ? 286 : 244) ? reportTime + " 更新" : reportTime, muted);
             view.setContentDescription(R.id.widget_report_time, "车况上报时间 " + reportTime);
@@ -227,7 +232,7 @@ public abstract class LeapWidget extends AppWidgetProvider {
             view.setTextViewTextSize(R.id.widget_name, TypedValue.COMPLEX_UNIT_DIP, nameSize);
             view.setTextViewTextSize(R.id.widget_sentry, TypedValue.COMPLEX_UNIT_DIP, statusSize);
             view.setTextViewTextSize(R.id.widget_status, TypedValue.COMPLEX_UNIT_DIP, statusSize);
-            view.setTextViewTextSize(R.id.widget_report_time, TypedValue.COMPLEX_UNIT_DIP, layout.label);
+            view.setTextViewTextSize(R.id.widget_report_time, TypedValue.COMPLEX_UNIT_DIP, upper(layout.label));
             text(view, R.id.widget_status, status, muted);
             visible(view, R.id.widget_status, showStatus);
             visible(view, R.id.widget_status_dot, showStatus);
@@ -266,8 +271,8 @@ public abstract class LeapWidget extends AppWidgetProvider {
             if (!preview) view.setOnClickPendingIntent(R.id.widget_location, canLocate ? openLocation(context) : null);
             if (canLocate) {
                 background(view, R.id.widget_place, dark ? R.drawable.leap_widget_action_dark : R.drawable.leap_widget_action);
-                view.setTextViewTextSize(R.id.widget_place_name, TypedValue.COMPLEX_UNIT_DIP, layout.label);
-                view.setTextViewTextSize(R.id.widget_place_description, TypedValue.COMPLEX_UNIT_DIP, layout.label - 1);
+                view.setTextViewTextSize(R.id.widget_place_name, TypedValue.COMPLEX_UNIT_DIP, upper(layout.label));
+                view.setTextViewTextSize(R.id.widget_place_description, TypedValue.COMPLEX_UNIT_DIP, upper(layout.label - 1));
                 text(view, R.id.widget_place_name, demo ? "世纪公园  ›" : map != null ? "高德地图  ›" : "车辆位置  ›", ink);
                 visible(view, R.id.widget_place_description, map == null);
                 text(view, R.id.widget_place_description, demo ? "演示位置" : "在 App 中查看", muted);
@@ -316,8 +321,8 @@ public abstract class LeapWidget extends AppWidgetProvider {
                 caption = "电 " + electric.replace(" km", "") + " · 油 " + fuel.replace(" km", "");
             }
             boolean compactFuel = !fuelLevel.isEmpty() && height < 53;
-            int label = compactFuel || height < 42 || right < 65 ? 9 : layout.label;
-            int number = (int) Math.min(layout.range, Math.min((left - 2) / rangeUnits(total), (height - label * 1.3f) / 1.23f));
+            int label = upper(compactFuel || height < 42 || right < 65 ? 9 : layout.label);
+            int number = (int) Math.min(upper(layout.range), Math.min((left - 2) / rangeUnits(total), (height - label * 1.3f) / 1.23f));
             text(view, R.id.widget_caption, caption, muted);
             view.setTextViewTextSize(R.id.widget_caption, TypedValue.COMPLEX_UNIT_DIP,
                 Math.max(8, Math.min(label, (left - 2) / (caption.length() * .66f))));
@@ -326,7 +331,7 @@ public abstract class LeapWidget extends AppWidgetProvider {
             view.setContentDescription(R.id.widget_range, snapshot.optString("rangeLabel", "剩余续航") + " " + total);
 
             String soc = snapshot.optString("soc", "—");
-            int socSize = Math.max(10, Math.min(label + (small || compactFuel ? 3 : 5), (int) ((right - 23) / (soc.length() * .7f))));
+            int socSize = Math.max(10, Math.min(label + Math.round((small || compactFuel ? 3 : 5) * upperScale), (int) ((right - 23) / (soc.length() * .7f))));
             visible(view, R.id.widget_energy_battery, right >= 23 + soc.length() * socSize * .7f);
             icon(view, R.id.widget_energy_battery, R.drawable.leap_widget_icon_battery, power);
             text(view, R.id.widget_energy_soc, soc, ink);
@@ -355,8 +360,8 @@ public abstract class LeapWidget extends AppWidgetProvider {
 
         private RemoteViews metric(String label, CharSequence value, int size) {
             RemoteViews view = layout(R.layout.leap_widget_metric);
-            view.setTextViewTextSize(R.id.widget_label, TypedValue.COMPLEX_UNIT_DIP, size <= 10 ? 9 : size == 16 ? 12 : 11);
-            view.setTextViewTextSize(R.id.widget_detail, TypedValue.COMPLEX_UNIT_DIP, size);
+            view.setTextViewTextSize(R.id.widget_label, TypedValue.COMPLEX_UNIT_DIP, upper(size <= 10 ? 9 : size == 16 ? 12 : 11));
+            view.setTextViewTextSize(R.id.widget_detail, TypedValue.COMPLEX_UNIT_DIP, upper(size));
             text(view, R.id.widget_label, label, muted);
             text(view, R.id.widget_detail, value, ink);
             return view;
@@ -364,12 +369,13 @@ public abstract class LeapWidget extends AppWidgetProvider {
 
         private RemoteViews pressures(JSONArray bars, boolean alert, int warning, int labelSize) {
             RemoteViews view = layout(R.layout.leap_widget_pressures);
-            view.setTextViewTextSize(R.id.widget_label, TypedValue.COMPLEX_UNIT_DIP, labelSize);
+            view.setTextViewTextSize(R.id.widget_label, TypedValue.COMPLEX_UNIT_DIP, upper(labelSize));
             text(view, R.id.widget_label, alert ? "胎压异常 · bar" : "胎压 · bar", alert ? warning : muted);
             int[] wheels = { R.id.widget_front_left, R.id.widget_front_right, R.id.widget_rear_left, R.id.widget_rear_right };
             String[] names = { "左前", "右前", "左后", "右后" };
             for (int i = 0; i < wheels.length; i++) {
                 String value = bars == null || bars.isNull(i) ? "" : bars.optString(i);
+                view.setTextViewTextSize(wheels[i], TypedValue.COMPLEX_UNIT_DIP, upper(12));
                 text(view, wheels[i], names[i] + " " + (value.isEmpty() ? "—" : value), ink);
             }
             return view;

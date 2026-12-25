@@ -4,6 +4,7 @@ struct WidgetSnapshot: Decodable {
     var vehicleName: String? = nil
     var cacheIdentity: String? = nil
     var vehicleArt: String? = nil
+    var upperScale: Double? = nil
     var reportTime: String? = nil
     var tireBars: [String]? = nil
     var tireAlert: Bool? = nil
@@ -167,14 +168,27 @@ struct WidgetSummaryStore {
             guard original.issue == nil, let result = defaults.data(forKey: feedbackKey),
                   let feedback = try? PropertyListDecoder().decode(Record.self, from: result),
                   feedback.at == record.at else { return original }
-            var updated = WidgetReading.decode(feedback.data, at: feedback.at)
+            let updated = WidgetReading.decode(feedback.data, at: feedback.at)
             guard updated.issue == nil, updated.value.directTarget == original.value.directTarget,
                   updated.value.vehicleName == original.value.vehicleName else {
                 return WidgetReading.decode(record.data, at: record.at, allowActions: false)
             }
-            updated.cache = original.cache
-            return updated
+            // Feedback can arrive after the user resizes the card. It owns
+            // command state, while the primary snapshot owns presentation.
+            var shown = updated.value
+            shown.upperScale = original.value.upperScale
+            return WidgetReading(value: shown, at: updated.at, data: updated.data, issue: nil, cache: original.cache)
         } catch { return .missing(.unreadable) }
+    }
+
+    // Compare the entire payload, including reportPeriod and identity fields
+    // that the display-only WidgetSnapshot decoder intentionally ignores.
+    private func sameReport(_ previous: Data, _ incoming: Data) -> Bool {
+        guard var old = try? JSONSerialization.jsonObject(with: previous) as? [String: Any],
+              var new = try? JSONSerialization.jsonObject(with: incoming) as? [String: Any] else { return false }
+        old.removeValue(forKey: "upperScale")
+        new.removeValue(forKey: "upperScale")
+        return (old as NSDictionary).isEqual(to: new)
     }
 
     @discardableResult
@@ -185,8 +199,17 @@ struct WidgetSummaryStore {
         let previous = try? primary()
         if let previous, previous.data == data, previous.at <= now,
            FileManager.default.fileExists(atPath: file.path) { return previous.at }
-        let cache = WidgetEnergyCache(previous: previous, replacing: incoming.value, now: now)
-        let record = Record(at: now, data: data, cache: cache)
+        let record: Record
+        let appearanceOnly: Bool
+        if let previous, sameReport(previous.data, data) {
+            // A visual edit must never extend the 15-minute authorization
+            // window or roll the last confirmed control state back.
+            record = Record(at: previous.at, data: data, cache: previous.cache)
+            appearanceOnly = true
+        } else {
+            record = Record(at: now, data: data, cache: WidgetEnergyCache(previous: previous, replacing: incoming.value, now: now))
+            appearanceOnly = false
+        }
         let encoded = try PropertyListEncoder().encode(record)
         try encoded.write(to: file, options: .atomic)
         var url = file
@@ -194,7 +217,7 @@ struct WidgetSummaryStore {
         values.isExcludedFromBackup = true
         try? url.setResourceValues(values)
         removeLegacy()
-        defaults.removeObject(forKey: feedbackKey)
+        if !appearanceOnly { defaults.removeObject(forKey: feedbackKey) }
         return record.at
     }
 

@@ -5,7 +5,7 @@ const { version, buildNumber } = JSON.parse(readFileSync('package.json', 'utf8')
 const overlay = 'native/harmony';
 const ets = entry + '/ets';
 for (const [file, folder] of [['LeapNative.ets', 'plugins'], ['CheckIn.ets', 'plugins'], ['WidgetCard.ets', 'widget'],
-  ['WidgetAbility.ets', 'widget'], ['WidgetDirect.ets', 'widget'], ['WidgetBackend.ets', 'widget'], ['WidgetWorker.d.ts', 'widget']]) {
+  ['WidgetValues.ets', 'widget'], ['WidgetBody.ets', 'widget'], ['WidgetAbility.ets', 'widget'], ['WidgetDirect.ets', 'widget'], ['WidgetBackend.ets', 'widget'], ['WidgetWorker.d.ts', 'widget']]) {
   mkdirSync(ets + '/' + folder, { recursive: true });
   copyFileSync(overlay + '/' + file, ets + '/' + folder + '/' + file);
 }
@@ -35,6 +35,18 @@ edit(ets + '/pages/Index.ets', source => source.includes("from '../plugins/Check
   .replace("import { MainPage", "import { CheckInSurface, LeapCheckIn } from '../plugins/CheckIn';\nimport { MainPage")
   .replace("{ pluginName: 'LeapNet', pluginObject: new LeapNet() },", "{ pluginName: 'LeapNet', pluginObject: new LeapNet() },\n      { pluginName: 'LeapCheckIn', pluginObject: new LeapCheckIn(context) },")
   .replace('    RelativeContainer() {', '    RelativeContainer() {\n      CheckInSurface()'));
+// ArkUI snapshots require a component-local @Builder bound to the live UIContext.
+edit(ets + '/pages/Index.ets', source => source.includes('drawWidgetPreview(') ? source : source
+  .replace('import { MainPage', "import { WidgetBody } from '../widget/WidgetBody';\nimport { WidgetValues } from '../widget/WidgetValues';\nimport { MainPage")
+  .replace('  aboutToAppear(): void {', `  @Builder drawWidgetPreview(data: WidgetValues, width: number, height: number) {
+    Stack() {
+      WidgetBody({ data: data, initialWidth: width, initialHeight: height })
+    }.width(width).height(height).hitTestBehavior(HitTestMode.None)
+  }
+  aboutToAppear(): void {`)
+  .replace('new LeapWidget(context)', `new LeapWidget(context, (data: WidgetValues, width: number, height: number) =>
+        this.getUIContext().getComponentSnapshot().createFromBuilder(
+          () => this.drawWidgetPreview(data, width, height), 100, true, { waitUntilRenderFinished: true }))`));
 edit(ets + '/entryability/EntryAbility.ets', source => {
   if (source.includes('acceptWidgetAction')) return source;
   return source.replace("const DOMAIN", "import { acceptWidgetAction } from '../plugins/LeapNative';\n\nconst DOMAIN")

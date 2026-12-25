@@ -344,10 +344,16 @@ final class LeapAuthPlugin: CAPPlugin, CAPBridgedPlugin {
 final class LeapWidgetPlugin: CAPPlugin, CAPBridgedPlugin {
     let identifier = "LeapWidgetPlugin"
     let jsName = "LeapWidget"
-    let pluginMethods: [CAPPluginMethod] = ["update", "clear", "take", "publishQuick", "takeDemo", "controlCenterStatus", "directAvailable", "hasLargeWidget", "widgetStatus"].map {
+    let pluginMethods: [CAPPluginMethod] = ["update", "preview", "clear", "take", "publishQuick", "takeDemo", "controlCenterStatus", "directAvailable", "hasLargeWidget", "widgetStatus"].map {
         CAPPluginMethod(name: $0, returnType: CAPPluginReturnPromise)
     }
     private var storage: UserDefaults? { LeapWidgetStorage.defaults }
+
+    @objc func preview(_ call: CAPPluginCall) {
+        Task { @MainActor in
+            WidgetPreview.render(call)
+        }
+    }
 
     @objc func widgetStatus(_ call: CAPPluginCall) {
         let extensionPresent = Bundle.main.builtInPlugInsURL.flatMap {

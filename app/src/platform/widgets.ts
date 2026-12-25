@@ -1,7 +1,13 @@
 import type { PreparationPreset } from '../data/cloud/preparation';
 import { Capacitor, registerPlugin } from '@capacitor/core';
 
+export type WidgetImage = { image: string; width: number; height: number; actual: boolean };
+export type WidgetRender = {
+  summary: DesktopState; size: 'small' | 'medium' | 'large'; columns: number;
+  width: number; height: number; custom: boolean; fontScale: number;
+};
 interface DesktopState {
+  upperScale: number;
   vehicle: string;
   vehicleName: string;
   vehicleArt?: 'c10' | 'b10';
@@ -59,6 +65,7 @@ type QuickCatalog = { targets: QuickTarget[]; tiles: Record<string, QuickTarget>
 type WidgetLaunch = { action?: string; target?: string };
 export type DemoQuickEffect = { action: string; vehicleId: string; preset?: PreparationPreset };
 const plugin = registerPlugin<{
+  preview(options: WidgetRender): Promise<WidgetImage>;
   hasLargeWidget(): Promise<{ active: boolean }>;
   widgetStatus(): Promise<WidgetStatus>;
   pin(options: { size: string; columns: number }): Promise<{ requested: boolean }>;
@@ -73,6 +80,7 @@ const plugin = registerPlugin<{
   directAvailable(): Promise<{ available: boolean }>;
 }>('LeapWidget');
 export const widgetBridge = {
+  preview: (options: WidgetRender) => plugin.preview(options),
   status: () => plugin.widgetStatus(),
   async hasLargeWidget() { return (await plugin.hasLargeWidget()).active; },
   async pin(size: string, columns: number) {

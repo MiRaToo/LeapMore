@@ -8,6 +8,7 @@ import { Row, Section, Seg, Sheet, Switch, asset, clock, hasLocalCarAssets, stam
 import { Icon } from '../../ui/Icon';
 import { useModelContext } from '../context';
 import { useVehicleControls } from './controls';
+import { NativeWidgetPreview, WidgetScale } from './NativeWidgetPreview';
 import { widgetBridge } from '../../platform/widgets';
 import type { WidgetControlRequest } from '../../platform/widgets';
 import { hasSurfacePin, removeSurfacePin, saveSurfacePin, surfacePinQueryKey, validOperationPin } from '../../platform/operationAuth';
@@ -78,10 +79,8 @@ function useSurfacePin(surface: ControlSurface, scope: string) {
   return useQuery({ queryKey: surfacePinQueryKey(surface, scope), queryFn: () => hasSurfacePin(surface, scope), enabled: !!scope });
 }
 
-export function PublishWidget() {
-  const { current, range, state, model, commands, controls, rangeLabel, power, details } = useWidgetData();
-  const pin = useSurfacePin('widget', widgetDirectScope(model));
-  const direct = !!model.vehicle?.vin && !!widgetDirectScope(model) && pin.data === true;
+function useWidgetSummary(data: ReturnType<typeof useWidgetData>, direct: boolean, previewMap = false) {
+  const { current, range, state, model, commands, controls, rangeLabel, power, details } = data;
   const location = current.location;
   const point = model.booted && model.vehicle && !model.expired && !model.simulated && model.canSee('location')
     && location && location.coordinate !== 'unknown' && ['android', 'ios'].includes(Capacitor.getPlatform())
@@ -90,15 +89,16 @@ export function PublishWidget() {
     queryKey: ['large-widget-installed'], queryFn: widgetBridge.hasLargeWidget, enabled: !!point,
     refetchInterval: 60000, refetchOnWindowFocus: 'always', retry: false,
   });
-  const { appleMaps, ready: mapReady } = useAmapKey(!!point && !!installed);
+  const { appleMaps, ready: mapReady } = useAmapKey(!!point && (!!installed || previewMap));
   const lat = Number(point?.lat.toFixed(4)), lon = Number(point?.lon.toFixed(4));
-  const canMap = !!point && !!installed && mapReady && Number.isFinite(lat) && Number.isFinite(lon);
+  const canMap = !!point && (!!installed || previewMap) && mapReady && Number.isFinite(lat) && Number.isFinite(lon);
   const { data: mapImage } = useQuery({
     queryKey: ['widget-map', widgetVehicle(model), lat, lon, appleMaps, model.colorScheme],
     queryFn: () => widgetMapSnapshot(lat, lon, appleMaps, model.colorScheme === 'dark'),
     enabled: canMap, staleTime: 600000, gcTime: 0, retry: 1,
   });
-  const summary = model.vehicle && !model.expired ? {
+  return model.vehicle && !model.expired ? {
+    upperScale: model.widgetScale,
     vehicle: widgetVehicle(model),
     vehicleName: model.name.trim() || '我的车辆',
     ...details,
@@ -126,6 +126,14 @@ export function PublishWidget() {
     simulated: model.simulated, canLock: controls[0].enabled, canControl: controls[1].enabled,
     canTrunk: controls[2].enabled, canFind: controls[3].enabled,
   } : null;
+}
+
+export function PublishWidget() {
+  const data = useWidgetData();
+  const { current, model, commands } = data;
+  const pin = useSurfacePin('widget', widgetDirectScope(model));
+  const direct = !!model.vehicle?.vin && !!widgetDirectScope(model) && pin.data === true;
+  const summary = useWidgetSummary(data, direct);
   const serialized = JSON.stringify(summary);
   // Keep the VIN out of the shared display cache. The iOS bridge stores only a digest.
   const cacheScope = Capacitor.getPlatform() === 'ios' && model.live && summary && model.operationScope
@@ -404,7 +412,11 @@ export function WidgetPreview() {
   const [width, setWidth] = useState<4 | 5>(4);
   const [params] = useSearchParams();
   const guide = useMatch('/widgets/guide');
-  const { current, range, state, model, commands, controls, rangeLabel, power, details } = useWidgetData();
+  const data = useWidgetData();
+  const { current, range, state, model, commands, controls, rangeLabel, power, details } = data;
+  const native = ['android', 'ios', 'openharmony'].includes(platform);
+  const summary = useWidgetSummary(data, false, native && !guide && size === 'large');
+  const [scale, setScale] = useState(model.widgetScale);
   const sizing = useWidgetSizing(size, width, phone === 'android', !!guide);
   const { lab, setLab, layout, small, large } = sizing;
   const theme = lab?.theme ?? model.colorScheme;
@@ -450,6 +462,13 @@ export function WidgetPreview() {
   return <SettingsPage title={title} back={fromMine ? '/mine' : '/home'} className="widget-page">
     <figure className="widget-desktop" data-phone={phone} data-columns={size === 'small' ? 2 : columns}>
       <div className="widget-space" ref={sizing.container}>
+      {native && summary ? <NativeWidgetPreview space={sizing.space}
+        options={{ size, columns: small ? 2 : columns, width: Math.round(sizing.width), height: Math.round(sizing.height),
+          custom: !!lab, fontScale: (lab?.font ?? 100) / 100,
+          summary: { ...summary, vehicle: 'preview', upperScale: scale, colorScheme: theme,
+            ...(sample && { vehicleName: reev ? '增程示例' : '纯电示例', range: total, rangeLabel: caption,
+              electricRange: dual ? electric : undefined, fuelRange: dual ? gas : undefined, fuel: reev ? fuel : '' }) } }}
+        key={JSON.stringify([model.profileScope, model.vehicleId, summary.canLocate, model.canSee('mileage'), size, columns])} /> :
       <div className="widget-frame" style={sizing.frame}>
       <section className={'widget widget-' + size} style={{ ...colors, ...sizing.style } as CSSProperties}
         data-widget-theme={theme} data-tier={layout.tier} data-art={vehicleArt} data-tight={layout.tight || undefined} aria-label="桌面预览">
@@ -505,7 +524,7 @@ export function WidgetPreview() {
           <button key={c.id} className={'widget-action' + (c.active ? ' on' : '')} disabled data-unavailable={!c.enabled || undefined} aria-label={c.title}>
             <i><Icon name={c.icon} size={layout.icon} /></i><span>{c.label}</span></button>)}</div>
       </section>
-      </div></div>
+      </div>}</div>
       <figcaption>{lab ? sizeCaption(sizing) : 'LeapMore'}</figcaption>
     </figure>
     <div className="widget-picker" role="group" aria-label="卡片尺寸">
@@ -517,9 +536,10 @@ export function WidgetPreview() {
     </div>
     {phone === 'android' && size !== 'small' && <div className="widget-columns">桌面宽度
       <Seg current={width} options={[[4, '4 列'], [5, '5 列']]} choose={setWidth} label="桌面宽度" /></div>}
+    {native && <WidgetScale scale={scale} change={setScale} save={model.setWidgetScale} />}
     {widgetVehicleArt(model) && <Row list icon="car" title="显示车辆图片" sub="中号和大号空间充足时显示"
       right={<Switch checked={model.showWidgetArt} label="显示车辆图片" action={() => model.setShowWidgetArt(!model.showWidgetArt)} />} />}
-    {canPreviewSizes && <WidgetSizingPanel showMap={showMap} sizing={sizing} theme={model.colorScheme} reev={current.powertrain === 'reev'} />}
+    {canPreviewSizes && <WidgetSizingPanel showMap={!native && showMap} sizing={sizing} theme={model.colorScheme} reev={current.powertrain === 'reev'} />}
     {platform === 'android' && <button type="button" className="btn accent widget-pin" onClick={pin}>
       添加 {size === 'small' ? '2×2' : columns + (large ? '×4' : '×2')} 到桌面
     </button>}

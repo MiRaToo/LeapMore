@@ -1,12 +1,14 @@
 import { CapacitorPlugin, PluginCall } from 'harmony-capacitor';
 import { abilityAccessCtrl, bundleManager, common, ConfigurationConstant, Permissions } from '@kit.AbilityKit';
 import { util, url } from '@kit.ArkTS';
+import { image } from '@kit.ImageKit';
+import { WidgetValues } from '../widget/WidgetValues';
 import { BusinessError, deviceInfo } from '@kit.BasicServicesKit';
 import { asset } from '@kit.AssetStoreKit';
 import { connection, http, socket } from '@kit.NetworkKit';
 import { rcp } from '@kit.RemoteCommunicationKit';
 import { preferences } from '@kit.ArkData';
-import { formBindingData, formProvider } from '@kit.FormKit';
+import { formBindingData, formInfo, formProvider } from '@kit.FormKit';
 import { fileIo, picker } from '@kit.CoreFileKit';
 import { userAuth } from '@kit.UserAuthenticationKit';
 import { cryptoFramework } from '@kit.CryptoArchitectureKit';
@@ -651,6 +653,7 @@ export class LeapNet extends CapacitorPlugin {
 }
 
 export interface VehicleSummary {
+  upperScale?: number;
   vehicleName?: string; vehicleArt?: string; reportTime?: string; tireBars?: string[]; tireAlert?: boolean;
   electricRange?: string; fuelRange?: string;
   range?: string; rangeLabel?: string; soc?: string; fuel?: string; charging?: string; chargeStatus?: string;
@@ -659,9 +662,8 @@ export interface VehicleSummary {
   lockAction?: string; simulated?: boolean; canLocate?: boolean; canLock?: boolean; canControl?: boolean; canTrunk?: boolean; canFind?: boolean;
   directTarget?: string; directActions?: Record<string, string>; directFeedback?: string;
 }
-interface CardData extends VehicleSummary {
-  dimension: number; fontScale: number; stale: boolean; directLock: string; directClimate: string; directTrunk: string; directFind: string;
-}
+interface PreviewResult { image: string; width: number; height: number; actual: boolean; }
+type PreviewSnapshot = (data: WidgetValues, width: number, height: number) => Promise<image.PixelMap>;
 interface WidgetAction { action?: string; }
 let pendingWidget: string | undefined;
 export function acceptWidgetAction(action: string): void {
@@ -673,17 +675,26 @@ export function widgetPrefs(context: common.Context): preferences.Preferences {
 export function widgetSummary(prefs: preferences.Preferences): VehicleSummary {
   const at = prefs.getSync('updated', 0) as number;
   const key = at > 0 && at === prefs.getSync('direct-result-at', 0) ? 'direct-result' : 'summary';
-  return JSON.parse(prefs.getSync(key, '{}') as string) as VehicleSummary;
+  const value = JSON.parse(prefs.getSync(key, '{}') as string) as VehicleSummary;
+  // A pending direct-action result and the last report share the same presentation.
+  value.upperScale = prefs.getSync('upper-scale', value.upperScale ?? 1) as number;
+  return value;
 }
 export function widgetData(prefs: preferences.Preferences, dimension: number, systemMode?: ConfigurationConstant.ColorMode,
   fontScale: number = 1): formBindingData.FormBindingData {
   const value = widgetSummary(prefs);
   const updated = prefs.getSync('updated', 0) as number;
+  return formBindingData.createFormBindingData(widgetValues(value, dimension, updated, systemMode, fontScale));
+}
+
+function widgetValues(value: VehicleSummary, dimension: number, updated: number, systemMode: ConfigurationConstant.ColorMode | undefined,
+  fontScale: number): WidgetValues {
   const stale = Date.now() - updated > 900_000;
   // Older and partial snapshots must keep the combined range intact.
   const distance = /^\d+(?:[.,]\d+)? km$/;
   const splitRange = distance.test(value.electricRange ?? '') && distance.test(value.fuelRange ?? '');
-  const data: CardData = {
+  return {
+    upperScale: value.upperScale ?? 1,
     dimension: dimension,
     fontScale: fontScale > 0 ? fontScale : 1,
     stale: stale,
@@ -696,8 +707,8 @@ export function widgetData(prefs: preferences.Preferences, dimension: number, sy
     tireBars: value.tireBars ?? [],
     tireAlert: value.tireAlert === true,
     range: value.range ?? '— km',
-    electricRange: splitRange ? value.electricRange : '',
-    fuelRange: splitRange ? value.fuelRange : '',
+    electricRange: splitRange ? value.electricRange ?? '' : '',
+    fuelRange: splitRange ? value.fuelRange ?? '' : '',
     rangeLabel: value.rangeLabel ?? '续航',
     colorScheme: value.colorScheme ?? (systemMode === ConfigurationConstant.ColorMode.COLOR_MODE_DARK ? 'dark' : 'light'),
     climateOn: value.climateOn === true,
@@ -723,13 +734,16 @@ export function widgetData(prefs: preferences.Preferences, dimension: number, sy
     directTrunk: value.directActions?.['trunk'] ?? '',
     directFind: value.directActions?.['find'] ?? '',
   };
-  return formBindingData.createFormBindingData(data);
 }
+
 export class LeapWidget extends CapacitorPlugin {
   private context: common.UIAbilityContext;
-  constructor(context: common.UIAbilityContext) {
+  private snapshot: PreviewSnapshot;
+  constructor(context: common.UIAbilityContext, snapshot: PreviewSnapshot) {
     super();
     this.context = context;
+    this.snapshot = snapshot;
+    this.registerMethod('preview', call => { this.preview(call); });
     this.registerMethod('update', call => { this.store(call, false); });
     this.registerMethod('clear', call => { this.store(call, true); });
     this.registerMethod('take', call => {
@@ -738,11 +752,71 @@ export class LeapWidget extends CapacitorPlugin {
       call.resolve(result);
     });
   }
+  private async preview(call: PluginCall): Promise<void> {
+    let pixels: image.PixelMap | undefined;
+    let packer: image.ImagePacker | undefined;
+    try {
+      const size = call.getString('size');
+      const family = size === 'small' ? 2 : size === 'medium' ? 3 : size === 'large' ? 4 : 0;
+      if (!family) throw new Error();
+      const custom = call.getBoolean('custom');
+      let width = call.getNumber('width'), height = call.getNumber('height');
+      let actual = false;
+      if (!custom) {
+        // API 20 reports launcher dimensions in vp. Ignore its x/y coordinates.
+        const forms = await formProvider.getPublishedRunningFormInfos().catch((): formInfo.RunningFormInfo[] => []);
+        for (const form of forms) {
+          if (form.formName !== 'LeapMoreVehicle' || form.dimension !== family) continue;
+          const rect = await formProvider.getFormRect(form.formId).catch(() => undefined);
+          if (rect && rect.width >= 60 && rect.height >= 60 && rect.width <= 640 && rect.height <= 640) {
+            width = rect.width;
+            height = rect.height;
+            actual = true;
+            break;
+          }
+        }
+      }
+      if (!(width >= 60 && width <= 640 && height >= 60 && height <= 640)) throw new Error();
+      const config = this.context.config;
+      const font = custom ? call.getNumber('fontScale') : config.fontSizeScale ?? 1;
+      const summary = call.getObject('summary') as VehicleSummary;
+      const values = widgetValues(summary, family, Date.now(), config.colorMode, font);
+      pixels = await this.snapshot(values, width, height);
+      packer = image.createImagePacker();
+      const bytes = await packer.packToData(pixels, { format: 'image/png', quality: 100 });
+      const result: PreviewResult = {
+        image: 'data:image/png;base64,' + new util.Base64Helper().encodeToStringSync(new Uint8Array(bytes)),
+        width: width, height: height, actual: actual,
+      };
+      call.resolve(result);
+    } catch {
+      reject(call, '无法生成小组件预览');
+    } finally {
+      if (packer) await packer.release().catch(() => {});
+      if (pixels) await pixels.release().catch(() => {});
+    }
+  }
+
   private async store(call: PluginCall, clear: boolean): Promise<void> {
     try {
       const prefs = widgetPrefs(this.context);
-      prefs.putSync('summary', clear ? '{}' : JSON.stringify(call.getObject('summary')));
-      prefs.putSync('updated', clear ? 0 : Date.now());
+      if (clear) {
+        prefs.putSync('summary', '{}');
+        prefs.putSync('updated', 0);
+        prefs.deleteSync('upper-scale');
+      } else {
+        const summary = call.getObject('summary') as VehicleSummary;
+        const scale = summary.upperScale ?? 1;
+        summary.upperScale = undefined;
+        const report = JSON.stringify(summary);
+        // Resizing cannot turn an expired snapshot into a fresh control grant
+        // or discard feedback from a direct action made after the last report.
+        prefs.putSync('upper-scale', scale);
+        if (report !== prefs.getSync('summary', '')) {
+          prefs.putSync('summary', report);
+          prefs.putSync('updated', Date.now());
+        }
+      }
       await prefs.flush();
       const catalog = prefs.getAllSync();
       for (const key of Object.keys(catalog)) if (key.startsWith('widget-')) {

@@ -12,6 +12,8 @@ import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
+import org.json.JSONException;
+import org.json.JSONObject;
 
 @CapacitorPlugin(name = "LeapWidget")
 public class LeapWidgetPlugin extends Plugin {
@@ -20,12 +22,34 @@ public class LeapWidgetPlugin extends Plugin {
     }
 
     @PluginMethod
+    public void preview(PluginCall call) {
+        WidgetPreview.render(this, call);
+    }
+
+    @PluginMethod
     public void update(PluginCall call) {
         JSObject value = call.getObject("summary");
         if (value == null) { call.reject("缺少车况"); return; }
-        storage(getContext()).edit().putString("snapshot", value.toString()).putLong("at", System.currentTimeMillis()).apply();
+        SharedPreferences prefs = storage(getContext());
+        String snapshot = value.toString();
+        SharedPreferences.Editor edit = prefs.edit().putString("snapshot", snapshot);
+        // Changing typography is not a new report and must not extend direct control.
+        if (!onlyScaleChanged(prefs.getString("snapshot", "{}"), snapshot)) {
+            edit.putLong("at", System.currentTimeMillis());
+        }
+        edit.apply();
         LeapWidget.refreshAll(getContext());
         call.resolve();
+    }
+
+    private static boolean onlyScaleChanged(String previous, String current) {
+        try {
+            JSONObject before = new JSONObject(previous), after = new JSONObject(current);
+            if (before.optDouble("upperScale", 1) == after.optDouble("upperScale", 1)) return false;
+            before.remove("upperScale");
+            after.remove("upperScale");
+            return before.toString().equals(after.toString());
+        } catch (JSONException e) { return false; }
     }
 
     @PluginMethod

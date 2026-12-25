@@ -3,7 +3,7 @@ import SwiftUI
 import WidgetKit
 import UIKit
 
-private struct VehicleEntry: TimelineEntry {
+struct VehicleEntry: TimelineEntry {
     let date: Date
     let reading: WidgetReading
     var value: WidgetSnapshot { reading.display(at: date) }
@@ -11,63 +11,17 @@ private struct VehicleEntry: TimelineEntry {
     var updated: Date? { reading.at }
     var stale: Bool { !reading.isFresh(at: date) }
 }
-private struct Provider: TimelineProvider {
-    func placeholder(in context: Context) -> VehicleEntry {
-        let value = WidgetSnapshot(vehicleName: "我的 C10", reportTime: "07:17", tireBars: ["2.31", "2.29", "2.30", "2.31"], soc: "42%", range: "195 km", rangeLabel: "剩余续航",
-                             state: "已驻车", charging: "未插枪", inside: "24℃", locked: "已锁", odometer: "12,345 km",
-                             simulated: true, canLocate: true, canLock: true, canControl: true, canTrunk: true, canFind: true)
-        let now = Date.now
-        return VehicleEntry(date: now, reading: WidgetReading(value: value, at: now, data: nil, issue: nil))
-    }
-
-    func getSnapshot(in context: Context, completion: @escaping (VehicleEntry) -> Void) {
-        completion(context.isPreview ? placeholder(in: context) : read(date: .now))
-    }
-
-    func getTimeline(in context: Context, completion: @escaping (Timeline<VehicleEntry>) -> Void) {
-        let now = Date.now
-        let entry = read(date: now)
-        let size: WidgetSummaryStore.Size = context.family == .systemSmall ? .small : context.family == .systemLarge ? .large : .medium
-        LeapWidgetStorage.summaries?.markRead(entry.reading, size: size)
-        // Retry local storage even when the app's first reload raced with the
-        // extension. WidgetKit chooses the actual refresh time. No network.
-        let missing = WidgetSnapshot.missing(entry.value.range)
-        let retry = now.addingTimeInterval(entry.reading.issue == nil && !missing ? 3600 : 900)
-        let dates = [entry.updated, entry.reading.cache?.range?.at, entry.reading.cache?.soc?.at]
-            .compactMap { $0?.addingTimeInterval(901) }.filter { $0 > now && $0 <= retry }
-        let entries = [entry] + Set(dates).sorted().map { VehicleEntry(date: $0, reading: entry.reading) }
-        completion(Timeline(entries: entries, policy: .after(retry)))
-    }
-
-    private func read(date: Date) -> VehicleEntry {
-        VehicleEntry(date: date, reading: WidgetTap.snapshot())
-    }
-}
-
-private struct Card: View {
-    let entry: VehicleEntry
-    @Environment(\.widgetFamily) private var family
-    @ScaledMetric(relativeTo: .body) private var fontScale: CGFloat = 1
-
-    var body: some View {
-        GeometryReader { bounds in
-            let layout = WidgetLayout(small: family == .systemSmall, large: family == .systemLarge,
-                                      width: bounds.size.width, height: bounds.size.height, fontScale: fontScale)
-            CardContent(entry: entry, family: family, layout: layout, fontScale: fontScale, width: bounds.size.width, height: bounds.size.height)
-                .frame(width: bounds.size.width, height: bounds.size.height)
-        }
-    }
-}
-
-private struct CardContent: View {
+struct CardContent: View {
     let entry: VehicleEntry
     let family: WidgetFamily
     let layout: WidgetLayout
     let fontScale: CGFloat
     let width: CGFloat
     let height: CGFloat
-    private var shortDetails: Bool { compact || height < 310 }
-    private var bodyWidth: CGFloat { max(0, width - 2 * layout.contentSide) }
+    var preview = false
+    private var upperScale: CGFloat { CGFloat(min(1.15, max(0.85, item.upperScale ?? 1))) }
+    private var shortDetails: Bool { compact || height / upperScale < 310 }
+    private var bodyWidth: CGFloat { max(0, width - 2 * layout.contentSide) / upperScale }
     private var compact: Bool { layout.tier == 0 }
     private var detailLabel: CGFloat { compact ? 10 : layout.tier == 2 ? 12 : 11 }
     private var detailValue: CGFloat { compact ? 12 : layout.tier == 2 ? 16 : 14 }
@@ -119,15 +73,23 @@ private struct CardContent: View {
             .foregroundStyle(active ? accent : ink)
             .frame(maxWidth: .infinity, minHeight: layout.actionHeight)
             .contentShape(Rectangle())
-        if #available(iOSApplicationExtension 17.0, *), permitted == true, !entry.stale,
+        if preview {
+            // Detached rendering cannot host controls. Draw the same label only.
+            label.opacity(permitted == true && (!small || supportsSmallActions) ? 1 : 0.52)
+        } else if #available(iOS 17.0, iOSApplicationExtension 17.0, *), permitted == true, !entry.stale,
            let action = item.directActions?[key], !action.isEmpty, let target = item.directTarget {
             Button(intent: DirectWidgetIntent(slot: key, action: action, target: target)) { label }.buttonStyle(.plain)
-        } else if small, #available(iOSApplicationExtension 17.0, *), permitted == true, !entry.stale {
+        } else if small, #available(iOS 17.0, iOSApplicationExtension 17.0, *), permitted == true, !entry.stale {
             Button(intent: VehicleActionIntent(key)) { label }.buttonStyle(.plain)
         } else if !small, permitted == true, !entry.stale,
                   let url = URL(string: "com.leapmore.app://widget/action?action=" + key) {
             Link(destination: url) { label }
         } else { label.opacity(0.52) }
+    }
+
+    private var supportsSmallActions: Bool {
+        if #available(iOS 17.0, iOSApplicationExtension 17.0, *) { return true }
+        return false
     }
 
     private var actions: some View {
@@ -269,21 +231,24 @@ private struct CardContent: View {
         }
     }
 
-    private var location: some View {
+    @ViewBuilder private var location: some View {
         let example = item.simulated == true
-        return Link(destination: URL(string: "com.leapmore.app://widget/action?action=location")!) {
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 4) {
-                    Text(example ? "世纪公园" : item.mapSource ?? "车辆位置").font(.system(size: 11, weight: .semibold))
-                    Image(systemName: "chevron.right").font(.system(size: 8))
-                }
-                if item.mapImage == nil { Text(example ? "演示位置" : "在 App 中查看").font(.system(size: 10)).foregroundStyle(muted) }
+        let label = VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 4) {
+                Text(example ? "世纪公园" : item.mapSource ?? "车辆位置").font(.system(size: 11, weight: .semibold))
+                Image(systemName: "chevron.right").font(.system(size: 8))
             }
-            .padding(.horizontal, 7).padding(.vertical, 5)
-            .background(background.opacity(0.96), in: RoundedRectangle(cornerRadius: 7))
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
-            .contentShape(Rectangle())
-        }.accessibilityLabel("查看车辆位置")
+            if item.mapImage == nil { Text(example ? "演示位置" : "在 App 中查看").font(.system(size: 10)).foregroundStyle(muted) }
+        }
+        .padding(.horizontal, 7).padding(.vertical, 5)
+        .background(background.opacity(0.96), in: RoundedRectangle(cornerRadius: 7))
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+        .contentShape(Rectangle())
+        if preview { label }
+        else {
+            Link(destination: URL(string: "com.leapmore.app://widget/action?action=location")!) { label }
+                .accessibilityLabel("查看车辆位置")
+        }
     }
 
     private var art: String? {
@@ -345,8 +310,8 @@ private struct CardContent: View {
                     distance(item.range ?? "—")
                 }
             }.frame(maxWidth: .infinity, alignment: .leading)
-            if let art, !small, bodyWidth >= 232 {
-                carImage(art).frame(width: bodyWidth * 0.27)
+            if let art, !small, width - 2 * layout.contentSide >= 232 {
+                carImage(art).frame(width: bodyWidth * 0.27 * upperScale)
             }
             chargeReading.frame(width: bodyWidth * (small ? 0.43 : width < 260 ? 0.34 : 0.29), alignment: .trailing)
         }
@@ -381,14 +346,20 @@ private struct CardContent: View {
 
     private var vehicle: some View {
         VStack(spacing: 0) {
-            VStack(spacing: 0) {
-                header
-                if large {
-                    summary.frame(height: shortDetails ? 48 : 66)
-                    details.padding(.top, shortDetails ? 2 : 6)
-                } else {
-                    summary
+            // Lay out in inverse-scaled bounds first. Both the card margins and
+            // the action row retain their original geometry at every scale.
+            GeometryReader { area in
+                VStack(spacing: 0) {
+                    header
+                    if large {
+                        summary.frame(height: shortDetails ? 48 : 66)
+                        details.padding(.top, shortDetails ? 2 : 6)
+                    } else {
+                        summary
+                    }
                 }
+                .frame(width: area.size.width / upperScale, height: area.size.height / upperScale)
+                .scaleEffect(upperScale, anchor: .topLeading)
             }
             .padding(.horizontal, layout.contentSide)
             .padding(.top, layout.top)
@@ -397,7 +368,7 @@ private struct CardContent: View {
             .background {
                 if large && item.canLocate == true { mapBackground(mapImage) }
             }
-            .background(color("overview"))
+            .background(color("overview")).clipped()
             actions.padding(.horizontal, layout.side)
                 .padding(.top, small || compact ? 0 : 3)
                 .padding(.bottom, layout.tight ? 1 : small || compact ? 3 : 5)
@@ -426,48 +397,39 @@ private struct CardContent: View {
         }
         .foregroundStyle(ink)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        // Clip the entire rendered stack, including the map and the two background fills.
-        .clipShape(ContainerRelativeShape())
-        .widgetURL(URL(string: "com.leapmore.app://widget/action?action=open"))
-        if #available(iOSApplicationExtension 17.0, *) {
-            content.containerBackground(for: .widget) { ContainerRelativeShape().fill(background) }
-        } else { content.background(background, in: ContainerRelativeShape()) }
-    }
-}
-
-struct LeapMoreWidget: Widget {
-    var body: some WidgetConfiguration {
-        StaticConfiguration(kind: "LeapMoreVehicle", provider: Provider()) { entry in Card(entry: entry) }
-            .configurationDisplayName("LeapMore 车辆")
-            .description("在桌面查看续航、充电与车况。")
-            .supportedFamilies([.systemSmall, .systemMedium, .systemLarge])
-            .contentMarginsDisabled()
-    }
-}
-
-@main
-struct LeapMoreWidgets: WidgetBundle {
-    var body: some Widget {
-        LeapMoreWidget()
-        if #available(iOSApplicationExtension 18.0, *) {
-            PrepareVehicleControl()
-            StartClimateControl()
-            StopClimateControl()
-            LockVehicleControl()
-            FindVehicleControl()
-            AdditionalVehicleControls().body
+        if preview {
+            // WidgetKit provides the container shape only inside a real widget.
+            content.background(background)
+                .clipShape(RoundedRectangle(cornerRadius: min(large ? 29 : 26, height * 0.2), style: .continuous))
+        } else {
+            let widget = content.clipShape(ContainerRelativeShape())
+                .widgetURL(URL(string: "com.leapmore.app://widget/action?action=open"))
+            if #available(iOS 17.0, iOSApplicationExtension 17.0, *) {
+                widget.containerBackground(for: .widget) { ContainerRelativeShape().fill(background) }
+            } else { widget.background(background, in: ContainerRelativeShape()) }
         }
     }
 }
 
-@available(iOSApplicationExtension 18.0, *)
-private struct AdditionalVehicleControls: WidgetBundle {
-    var body: some Widget {
-        CoolVehicleControl()
-        HeatVehicleControl()
-        VentVehicleControl()
-        DefrostVehicleControl()
-        WindowCloseVehicleControl()
-        WindowVentVehicleControl()
+// WidgetCenter reports families but not dimensions. The timeline provider
+// records only the last real logical size for each family, never preview data.
+enum WidgetBounds {
+    private static func key(_ family: WidgetSummaryStore.Size) -> String {
+        "widget-display-size-" + family.rawValue
+    }
+
+    static func remember(_ size: CGSize, for family: WidgetSummaryStore.Size) {
+        guard let defaults = LeapWidgetStorage.defaults, valid(size), measured(family) != size else { return }
+        defaults.set([Double(size.width), Double(size.height)], forKey: key(family))
+    }
+
+    static func measured(_ family: WidgetSummaryStore.Size) -> CGSize? {
+        guard let values = LeapWidgetStorage.defaults?.array(forKey: key(family)) as? [Double], values.count == 2 else { return nil }
+        let size = CGSize(width: values[0], height: values[1])
+        return valid(size) ? size : nil
+    }
+
+    static func valid(_ size: CGSize) -> Bool {
+        (90...650).contains(size.width) && (90...650).contains(size.height)
     }
 }

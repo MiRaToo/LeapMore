@@ -21,10 +21,12 @@ public final class WidgetDirectReceiver extends BroadcastReceiver {
     static JSONObject snapshot(SharedPreferences prefs) {
         try {
             long at = prefs.getLong("at", 0);
+            JSONObject base = new JSONObject(prefs.getString("snapshot", "{}"));
             if (at > 0 && at == prefs.getLong("direct-result-at", 0)) {
-                return new JSONObject(prefs.getString("direct-result", "{}"));
+                JSONObject feedback = new JSONObject(prefs.getString("direct-result", "{}"));
+                return feedback.put("upperScale", base.optDouble("upperScale", 1));
             }
-            return new JSONObject(prefs.getString("snapshot", "{}"));
+            return base;
         } catch (Exception e) { return new JSONObject(); }
     }
 

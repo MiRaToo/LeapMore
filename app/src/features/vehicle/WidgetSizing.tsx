@@ -44,7 +44,7 @@ export function useWidgetSizing(size: WidgetSize, columns: number, android: bool
     '--widget-badge': layout.badge + 'px', '--widget-hit': layout.actionHeight + 'px',
     '--widget-label': Math.min(12, labelWidth, layout.label * font) + 'px',
   } as CSSProperties;
-  return { container, lab, setLab, width, height, layout, frame, style, small, large };
+  return { container, lab, setLab, width, height, layout, frame, style, small, large, space };
 }
 
 export function WidgetSizingPanel({ sizing, theme, reev, showMap }: {
