@@ -1,5 +1,5 @@
 // App wrapper revision. Keep view.html in sync without modifying the model SDK.
-const WRAPPER_VERSION = 41;
+const WRAPPER_VERSION = 42;
 const q = new URLSearchParams(window.viewerParams||location.search);
 const year = q.get("year");
 let homeView = q.has('home');
@@ -241,22 +241,37 @@ function loadPlate(name){
 // the ground plane so orbiting the camera preserves perspective and occlusion.
 const roadShader=`
   uniform vec4 trackFrame;
-  uniform vec3 road; // half lane width, dash offset, visibility
+  uniform vec3 road; // half lane width, travel in metres, visibility
+  // Featureless studio floors still need near-field detail. Both layers
+  // tile every 24 metres (ten dash periods) and fade below pixel size.
+  float roadGrain(vec2 ground,float scale){
+    vec2 p=ground*scale;
+    vec2 cell=floor(p),f=fract(p);
+    vec2 x=mod(cell.x+vec2(0.,1.),24.*scale);
+    vec4 h=fract(x.xyxy*.1031+(cell.y+vec4(0.,0.,1.,1.))*.11369);
+    h=fract(h*(h+33.33)*(h+h));
+    f=f*f*(3.-2.*f);
+    vec2 rows=mix(h.xz,h.yw,f.x);
+    return (mix(rows.x,rows.y,f.y)-.5)*(1.-smoothstep(.5,1.6,length(fwidth(p))));
+  }
   vec3 roadColor(vec3 ground,vec2 pos){
     if(road.z<.5)return ground;
     vec2 axis=trackFrame.zw;
     vec2 delta=pos-trackFrame.xy;
-    float along=dot(delta,axis);
-    float edge=abs(abs(dot(delta,vec2(-axis.y,axis.x)))-road.x);
+    float along=dot(delta,axis)-road.y;
+    float across=dot(delta,vec2(-axis.y,axis.x));
+    float edge=abs(abs(across)-road.x);
     float aa=clamp(fwidth(edge),.008,.10);
     float line=1.-smoothstep(.085-aa,.085+aa,edge);
-    float gap=abs(mod(along-road.y,2.4)-1.2);
+    float gap=abs(mod(along,2.4)-1.2);
     float blur=clamp(fwidth(along),.025,.26);
     float dash=1.-smoothstep(.70-blur,.70+blur,gap);
     float fade=1.-smoothstep(3.3,8.5,length(pos));
-    float light=smoothstep(.34,.78,dot(ground,vec3(.21,.72,.07)));
-    vec3 ink=mix(vec3(.86,.91,.98),vec3(.33,.43,.56),light);
-    return mix(ground,ink,fade*line*(.08+.62*dash));
+    vec2 uv=vec2(along,across*1.5);
+    float grain=.106*roadGrain(uv,3.)+.145*roadGrain(uv,13.);
+    float shoulder=1.-smoothstep(road.x+.35,road.x+2.6,abs(across));
+    vec3 surface=ground+fade*shoulder*(grain-.045*ground);
+    return mix(surface,vec3(1.),fade*line*(.08+.92*dash));
   }`;
 function roadPanorama(material){
   // Keep the SDK's own UV transforms and day/night blending.
@@ -314,6 +329,7 @@ function setPlate(node,environment,image,name){
   }
   setWheelTracks(m.uniforms,environment?name:null);
   if(!environment){
+    m.uniforms.stage.value.fill(0);
     updateTrackScroll(m.uniforms);
     if(m.fragmentShader!==plateShader.fragment){
       m.fragmentShader=plateShader.fragment;m.vertexShader=plateShader.vertex;m.needsUpdate=true;
@@ -418,19 +434,19 @@ function setPlate(node,environment,image,name){
       }
       // Keep square texels on the ground, despite the shallow source strip.
       // Crossfade staggered strips from opposite halves on the world plane.
-      vec2 plane=clamp(floorPos/r,vec2(-1.),vec2(1.));
-      if(trackProfile.w!=0.){
-        vec2 axis=trackFrame.zw;
-        plane=clamp(vec2(dot(floorPos,vec2(-axis.y,axis.x)),dot(floorPos,axis))/r,vec2(-1.),vec2(1.));
-      }
+      vec2 axis=trackFrame.zw;
+      vec2 plane=clamp(vec2(dot(floorPos,vec2(-axis.y,axis.x)),dot(floorPos,axis))/r,vec2(-1.),vec2(1.));
       float start=max(stage.z,stage.x)+.024;
       float travel=plane.y*.39*panoramaSize.w/(.985-start)-trackScroll.x;
       vec2 row=mix(vec2(start),vec2(.985),fract(vec2(travel,travel+.5)));
       vec3 nearFloor=texture2D(dayTexture,vec2(.5+.39*plane.x,1.-.5*row.x)).rgb;
       vec3 farFloor=texture2D(dayTexture,vec2(.56+.39*plane.x,.5-.5*row.y)).rgb;
       vec3 ground=mix(nearFloor,farFloor,smoothstep(.07,.43,abs(fract(travel)-.5)));
-      // The frozen lake has large coloured reflections. Keep these continuous.
-      if(r>11.)ground=texture2D(dayTexture,vec2(.15+.11*plane.x,.55-.033*plane.y)).rgb;
+      // The ice moves beneath the broad, stationary reflection of the sky.
+      if(r>11.){
+        vec3 reflection=texture2D(dayTexture,vec2(.15+.11*floorPos.x/r,.55-.033*floorPos.y/r)).rgb;
+        ground=mix(reflection,ground,.24);
+      }
       float gloss=r<8. ? .21 : r>11. ? .28 : .055;
       ground=mix(ground,ring(turn,abs(lift)),gloss*smoothstep(1.,r,dist));
       if(trackProfile.w!=0.)ground=wheelTracks(ground,floorPos);
@@ -1066,11 +1082,11 @@ let driveLevel=0,driveFrame=0,driveTime=0,driveSpeed=0,driveDistance=0,wheels;
 function updateTrackScroll(u){
   if(!u?.trackScroll)return;
   const scroll=u.trackScroll.value;
-  u.road.value[1]=driveDistance%2.4;
+  u.road.value[1]=driveDistance%24;
   u.road.value[2]=driveFrame&&!u.trackProfile.value[3]?1:0;
-  if(!u.trackProfile.value[3]){scroll.fill(0);return;}
   // Wrap the two periodic signals separately to preserve shader precision.
   const [back,,front,radius]=u.stage.value;
+  if(!radius||back<0){scroll.fill(0);return;}
   const cycles=.39*u.panoramaSize.value[3]/(radius*(.985-Math.max(front,back)-.024));
   scroll[0]=(driveDistance*cycles)%1;
   scroll[1]=driveDistance%(2*Math.PI);

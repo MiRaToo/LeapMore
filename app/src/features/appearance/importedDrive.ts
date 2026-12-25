@@ -1,4 +1,5 @@
-import { Box3, Group, Matrix4, Mesh, PlaneGeometry, ShaderMaterial, Vector3 } from 'three';
+import { Box3, DataTexture, Group, LinearFilter, LinearMipmapLinearFilter, Matrix4, Mesh, PlaneGeometry,
+  RepeatWrapping, ShaderMaterial, Vector3 } from 'three';
 
 // Run once at the normalized pose (front = -X). An estimated tire position
 // alone cannot authorize moving a mesh. Require four separate round tires.
@@ -37,10 +38,24 @@ export function importedRollers(car: Group, centers: Vector3[] | null) {
 // Imported vehicles use a transparent stage without an SDK ground shader.
 // Draw both dashed edges in one pass, inside the same rotating frame as the car.
 export function importedRoad(width: number) {
+  // The backdrop is a still panorama. Move a tiled, mipmapped surface in
+  // front of it so the horizon and the contact shadow stay fixed.
+  const pixels = new Uint8Array(128 * 128 * 4);
+  let seed = 42;
+  for (let i = 0; i < pixels.length; i += 4) {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    pixels[i] = seed >>> 24;
+  }
+  const grit = new DataTexture(pixels, 128, 128);
+  grit.wrapS = grit.wrapT = RepeatWrapping;
+  grit.generateMipmaps = true;
+  grit.minFilter = LinearMipmapLinearFilter;
+  grit.magFilter = LinearFilter;
+  grit.needsUpdate = true;
   const material = new ShaderMaterial({
     transparent: true, depthWrite: false, toneMapped: false,
     uniforms: { lane: { value: Math.min(2.1, Math.max(1.55, width / 2 + .78)) },
-      offset: { value: 0 }, dark: { value: false } },
+      offset: { value: 0 }, grit: { value: grit } },
     vertexShader: `varying vec2 ground;
       void main(){
         ground=position.xy;
@@ -48,19 +63,26 @@ export function importedRoad(width: number) {
       }`,
     fragmentShader: `varying vec2 ground;
       uniform float lane,offset;
-      uniform bool dark;
+      uniform sampler2D grit;
       void main(){
         float edge=abs(abs(ground.y)-lane);
         float aa=clamp(fwidth(edge),.008,.10);
         float line=1.-smoothstep(.085-aa,.085+aa,edge);
-        float gap=abs(mod(ground.x-offset,2.4)-1.2);
+        vec2 uv=vec2(ground.x-offset,ground.y*1.5);
+        float gap=abs(mod(uv.x,2.4)-1.2);
         float blur=clamp(fwidth(ground.x),.025,.26);
         float dash=1.-smoothstep(.70-blur,.70+blur,gap);
         float fade=1.-smoothstep(3.3,8.5,length(ground));
-        gl_FragColor=vec4(dark?vec3(.86,.91,.98):vec3(.33,.43,.56),fade*line*(.08+.62*dash));
+        float grain=.6*texture2D(grit,uv/9.6).r+.4*texture2D(grit,uv/38.4).r;
+        float paint=line*(.08+.92*dash);
+        float surface=.21*(1.-smoothstep(lane+.25,4.,abs(ground.y)));
+        float alpha=paint+(1.-paint)*surface;
+        float color=mix(grain*.85,1.,paint/max(alpha,.001));
+        gl_FragColor=vec4(vec3(color),fade*alpha);
       }`,
   });
-  const road = new Mesh(new PlaneGeometry(17, 4.8), material);
+  material.addEventListener('dispose', () => grit.dispose());
+  const road = new Mesh(new PlaneGeometry(17, 8), material);
   road.rotation.x = -Math.PI / 2;
   return road;
 }

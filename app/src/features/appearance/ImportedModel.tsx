@@ -162,8 +162,7 @@ export function ImportedModel(props: Props) {
           speed += (options.motionLevel * .09 - speed) * (1 - Math.exp(-dt * 6));
           distance += speed * dt;
           for (const roll of rollers) roll(distance);
-          road.material.uniforms.offset.value = distance % 2.4;
-          road.material.uniforms.dark.value = ['night', 'aurora', 'blueprint'].includes(options.background);
+          road.material.uniforms.offset.value = distance % 38.4;
           schedule();
         } else {
           lastDrive = speed = 0;
