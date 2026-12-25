@@ -31,7 +31,22 @@ export function RecordFaces({ title, chart, children, face }: {
 }) {
   const data = face.view !== 'chart' || !chart;
   const id = useId();
-  return <div className="record-stack" data-active={data ? 'data' : 'chart'}>
+  const stack = useRef<HTMLDivElement>(null);
+  const previousData = useRef(data);
+  // The same DOM moves from the swipe preview to the active tab. Only a
+  // face change should animate, never the attachment of a retained card.
+  useLayoutEffect(() => {
+    if (previousData.current === data) return;
+    previousData.current = data;
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const panel = stack.current?.querySelector<HTMLElement>('.record-face:not([hidden])');
+    const animation = panel?.animate?.([
+      { opacity: .55, transform: 'translateY(5px) scale(.985)' },
+      { opacity: 1, transform: 'none' },
+    ], { duration: 220, easing: 'cubic-bezier(.23, 1, .32, 1)' });
+    return () => animation?.cancel();
+  }, [data]);
+  return <div ref={stack} className="record-stack" data-active={data ? 'data' : 'chart'}>
     {chart && face.view !== 'initial' && <div className="record-face" hidden={data}>{chart}</div>}
     <div className="record-face" hidden={!data} id={id}
       onFocusCapture={face.showData} onClickCapture={face.showData}>

@@ -13,7 +13,7 @@ function swipeDirection(dx: number, dy: number) {
 
 export function useTabSwipe(view: RefObject<HTMLDivElement>, route: string, scope: string, neighbors: readonly [string | undefined, string | undefined], select: (route: string) => void,
   [selectedTab, previousTab, nextTab]: readonly [number, number, number],
-  mountPreview?: (route: string, container: HTMLElement) => (() => void) | undefined) {
+  mountPreview?: (route: string, container: HTMLElement) => (() => void) | undefined, cacheCurrent = true) {
   const start = useRef<{ id: number; x: number; y: number; route: string } | null>(null);
   const suppress = useRef(false);
   const cache = useRef(new Map<string, ReturnType<typeof capturePage>>());
@@ -122,12 +122,14 @@ export function useTabSwipe(view: RefObject<HTMLDivElement>, route: string, scop
     function settle(destination?: string, direction = 0) {
       if (modalOpen() || document.hidden) { reset(); return; }
       if (reduced.matches || (!displacement && !preview)) { reset(); if (destination) onSelect.current(destination); return; }
-      if (destination) {
+      // Recent records have a live retained preview. A clone would restore
+      // the previous scroll offset, then jump to zero when navigation commits.
+      if (destination && (cacheCurrent || !preview)) {
         const saved = capturePage(root!, viewport, 'tab-swipe-snapshot');
         saved.page.classList.remove('tab-swipe-active', 'tab-swipe-dragging');
         saved.page.querySelector<HTMLElement>('.app-view')?.style.removeProperty('translate');
         cache.current.delete(route);
-        cache.current.set(route, saved);
+        if (cacheCurrent) cache.current.set(route, saved);
         if (cache.current.size > 5) {
           const oldest = cache.current.keys().next();
           if (!oldest.done) cache.current.delete(oldest.value);
@@ -220,7 +222,7 @@ export function useTabSwipe(view: RefObject<HTMLDivElement>, route: string, scop
       viewport.removeEventListener('touchend', end);
       viewport.removeEventListener('touchcancel', cancel);
     };
-  }, [view, route, enabled, previous, next, scope, selectedTab, previousTab, nextTab, mountPreview]);
+  }, [view, route, enabled, previous, next, scope, selectedTab, previousTab, nextTab, mountPreview, cacheCurrent]);
 
   return {
     onPointerDown(event: PointerEvent<HTMLDivElement>) {

@@ -1257,16 +1257,17 @@ function useNavigationState(model: Model) {
   const control = model.canSee('control'), mileage = model.canSee('mileage'), location = model.canSee('location');
   const server = model.backendInfo?.kind === 'server';
   const simulateUpdate = model.demo && model.debug.updateAvailable;
+  const recentRecords = model.recordPeriod === 'recent';
   const haUrl = model.ha.config?.url, haVin = model.ha.vin;
   const haExpired = !model.recordsViaBackend && model.ha.connected && model.ha.expired &&
     (mode === 'ha' || mode === 'cloud' && model.usesHA);
   return useMemo(() => ({
     mode, booted, resumeIssue, retryHandoff, expired, vehicleId, cloudKey, profileScope, colorScheme,
     theme, themeAccent, tripScope, source, recordVehicleScope, setToast, vehicleRefresh,
-    activeId, media, control, mileage, location, server, simulateUpdate, haUrl, haVin, haExpired,
+    activeId, media, control, mileage, location, server, simulateUpdate, haUrl, haVin, haExpired, recentRecords,
   }), [mode, booted, resumeIssue, retryHandoff, expired, vehicleId, cloudKey, profileScope, colorScheme,
     theme, themeAccent, tripScope, source, recordVehicleScope, setToast, vehicleRefresh,
-    activeId, media, control, mileage, location, server, simulateUpdate, haUrl, haVin, haExpired]);
+    activeId, media, control, mileage, location, server, simulateUpdate, haUrl, haVin, haExpired, recentRecords]);
 }
 
 const NavigationContext = createContext<ReturnType<typeof useNavigationState> | null>(null);

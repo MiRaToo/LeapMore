@@ -205,7 +205,3 @@ html[data-theme=dark] .amap-tiles .demo-roads { --map-land: #e8edf1; --map-park:
   .sample-switch button { padding-inline: 5px; }
   .sample-reading b { font-size: 23px; }
 }
-@media (prefers-reduced-motion:no-preference) {
-  .record-face:not([hidden]) { animation: face-appear 220ms var(--ease-out); }
-  @keyframes face-appear { from { opacity: .55; transform: translateY(5px) scale(.985); } }
-}

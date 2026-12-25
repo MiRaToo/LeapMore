@@ -239,9 +239,10 @@ function Screen() {
     setRecordPreview({ container, tab: route === '/records?tab=charges' ? 1 : 0 });
     return () => setRecordPreview(current => current?.container === container ? undefined : current);
   }, []);
-  const tabSwipe = useTabSwipe(body, tabRoute, snapshotScope,
+  const { recentRecords } = m;
+  const tabSwipe = useTabSwipe(body, tabRoute, recentRecords ? snapshotScope + ':recent' : snapshotScope,
     [previousPage, nextPage], next => navigate(next, { replace: true }), [tab, navIndex(previousPage), navIndex(nextPage)],
-    path === '/records' && hasRecordTabs ? mountRecordPreview : undefined);
+    path === '/records' && hasRecordTabs ? mountRecordPreview : undefined, !(atRecords && recentRecords));
   const swipeBack = !main;
   useSwipeBack(screen, body, path + location.search, snapshotScope, swipeBack);
   const expiredAccount = m.mode === 'backend' ? null : m.expired ? 'cloud' :

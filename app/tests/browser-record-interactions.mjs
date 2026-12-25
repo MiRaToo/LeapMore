@@ -479,6 +479,20 @@ try {
   assert.equal(await b.run("document.querySelector('[aria-label=行程时间范围] [aria-pressed=true]').textContent"), '本周');
   await b.click('.record-range-toggle');
   await period('行程','最近一次');
+  const recentGeometry = preview => b.run(`(() => {
+    const el = document.querySelector('${preview ? '.tab-swipe-snapshot' : '.app-screen > .app-view'} .record-face:not([hidden])');
+    const rect = el.getBoundingClientRect();
+    return [rect.top, rect.width, rect.height, el.closest('.app-view').scrollTop, getComputedStyle(el).transform];
+  })()`);
+  for (const tab of ['charges', 'trips', 'charges', 'trips']) {
+    let before;
+    await tabDrag(tab === 'charges' ? 'left' : 'right', '/records?tab=' + tab, async () => {
+      before = await recentGeometry(true);
+      assert.equal(before.at(-1), 'none');
+    });
+    assert.deepEqual(await recentGeometry(false), before, '最近一次的预览和实际卡片在滑动结束时保持一致');
+    if (tab === 'charges') await b.run("document.querySelector('.app-screen > .app-view').scrollTop = 28");
+  }
   assert.ok(await b.run("!!document.querySelector('.record-meta time') && !document.querySelector('.records-actions .record-view')"));
   assert.equal(await b.run("document.querySelectorAll('.amap-trip .amap-route').length"),1);
   assert.ok(await b.run('!!document.querySelector(".record-stack[data-active=data]") && !document.querySelector(".sample-card")'));
@@ -490,7 +504,7 @@ try {
   assert.equal(await b.run("document.querySelector('.range-menu')"),null);
   await b.click('.sample-switch [aria-label=电池温度]');
   assert.ok(await b.run("!!document.querySelector('.sample-lane[data-series=temp] .sample-curves')"));
-  assert.equal(await b.run("document.querySelector('.trip-metrics-extra').getBoundingClientRect().height"), 0);
+  assert.equal(await b.run("!!document.querySelector('.trip-metrics-extra')"), false);
   assert.ok(await b.run("!!document.querySelector('.record-face:not([hidden]) .sample-card') && !!document.querySelector('.record-face[hidden] .trip-info')"));
   await b.run("document.querySelector('.sample-timeline').dispatchEvent(new KeyboardEvent('keydown',{key:'Home',bubbles:true}))");
   assert.match(await b.run("document.querySelector('.sample-timeline').getAttribute('aria-valuetext')"), /电池温度 15\.5 °C/);

@@ -285,8 +285,9 @@ export function RecordsPage({ tab, active, view, changeView, readings }: {
   const latestCharge = recent && (currentCharge?.active ? currentCharge : charges[0]);
   const cloudRecords = m.live && m.usesPhone;
   const permitted = m.canSee('mileage');
-  const canExport = active && permitted && m.canSee('location') && !tab;
-  const exporting = canExport && exportId ? m.findTrip(exportId) : undefined;
+  // The inert swipe preview needs the same button geometry as the active tab.
+  const canExport = permitted && m.canSee('location') && !tab;
+  const exporting = active && canExport && exportId ? m.findTrip(exportId) : undefined;
   const exportingCharge = active && permitted && tab && exportId ? charges.find(row => row.id === exportId) : undefined;
   const selected = active && permitted && !recent && pendingDelete?.scope === m.tripScope &&
     ('kwh' in pendingDelete.row) === !!tab ? pendingDelete.row : undefined;
@@ -375,7 +376,7 @@ export function RecordsPage({ tab, active, view, changeView, readings }: {
             </> : m.tripsLoading || m.ha.rangeLoading ? <p className="muted" role="status">正在读取行程…</p> : <EmptyRecords kind="行程" /> :
               latestCharge ? <>
                 <RecordMeta status={currentCharge?.active ? '正在记录充电' : undefined} row={latestCharge} />
-                <ChargeDetailContent key={latestCharge.id} charge={latestCharge} visible={active} />
+                <ChargeDetailContent key={latestCharge.id} charge={latestCharge} />
               </> : m.chargesLoading || m.ha.rangeLoading ? <p className="muted" role="status">正在读取充电记录…</p> : <EmptyRecords kind="充电" />}
           </> :
           tab === 0 ? <>
@@ -743,8 +744,8 @@ export function ChargeDetail({ restoringSession = false }: { restoringSession?: 
       <Hint>未找到这次充电记录。</Hint> : <ChargeDetailContent key={id} charge={restoringSession ? undefined : charge} loading={loadingCharge} standalone />}</div></>;
 }
 
-function ChargeDetailContent({ charge, loading = false, visible = true, standalone = false }: {
-  charge?: Charge; loading?: boolean; visible?: boolean; standalone?: boolean;
+function ChargeDetailContent({ charge, loading = false, standalone = false }: {
+  charge?: Charge; loading?: boolean; standalone?: boolean;
 }) {
   const m = useModelContext();
   const [selectedAt, selectSample] = useState<number | null>(null);
@@ -770,7 +771,7 @@ function ChargeDetailContent({ charge, loading = false, visible = true, standalo
   const editable = charge && !charge.active;
   const breakdown = <div className="charge-breakdown">
     <div className="charge-cost-actions"><h3>费用明细</h3>
-      {charge && visible && <TariffButton />}
+      {charge && <TariffButton />}
       {charge && m.live && <ChildPageLink className="link" to="/vehicle-manage/energy">修改充电效率<Icon name="chevron" size={14} /></ChildPageLink>}
     </div>
     <DetailMetrics items={[
