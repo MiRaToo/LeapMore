@@ -73,6 +73,7 @@ export function VehicleSurfaces({ view, nightSky }: { view: 'home' | 'appearance
   return <div className="vehicle-surfaces" data-view={view} data-night-sky={nightSky || undefined}
     data-icons={iconsOnly || undefined} ref={root} hidden={!view}>
     <div hidden={!atHome}><Home active={atHome} modelSlot={homeSlot} basicState={basicState}
+      driveReview={__LEAPMORE_DRIVE_REVIEW__ ? visual : undefined}
       toggleTires={() => setTiresOpen(open => !open)}
       tires={showingTires && <Tires area={tireArea} wheels={schematic ? null : wheels} />} /></div>
     <div className="appearance-route" hidden={view !== 'appearance'}>

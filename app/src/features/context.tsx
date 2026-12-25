@@ -75,9 +75,9 @@ function sameCloudCredentials(a: LiveVehicles, b: LiveVehicles) {
 }
 type RemovedNotice = { scope: string; label: '行程' | '充电'; restore: () => Promise<void> };
 type Demobar = { scenario: Scenario; updated?: number; driving: boolean; charging: Exclude<ChargeState, 'unknown'> | 'stopped';
-  chargeSoc?: number; chargeUnlocked?: boolean;
+  chargeSoc?: number; chargeUnlocked?: boolean; speedKmh?: number;
   powertrain: Powertrain; account: 'normal' | 'expired' | 'empty'; grants: Record<Grant, boolean>; updateAvailable: boolean };
-const normalDemo: Demobar = { scenario: 'normal', charging: 'unplugged', driving: false, powertrain: 'bev', account: 'normal',
+const normalDemo: Demobar = { scenario: 'normal', charging: 'unplugged', driving: __LEAPMORE_DRIVE_REVIEW__, powertrain: 'bev', account: 'normal',
   grants: allGrants, updateAvailable: false };
 const systemTheme = matchMedia('(prefers-color-scheme: dark)');
 const subscribeToSystemTheme = (onChange: () => void) => {
@@ -114,7 +114,7 @@ function useModel(widgetControl: boolean, setToast: (notice: Notice) => void) {
   const recordTab = viewingRecords ? (new URLSearchParams(route.search).get('tab') === 'charges' ? 'charges' : 'trips')
     : route.pathname.startsWith('/charges/') ? 'charges' : route.pathname.startsWith('/trips/') ? 'trips' : route.pathname === '/energy' ? 'energy' : null;
   const qc = useQueryClient();
-  const [mode, setMode] = useSetting<Mode | null>('mode', null);
+  const [mode, setMode] = useSetting<Mode | null>('mode', __LEAPMORE_DRIVE_REVIEW__ ? 'demo' : null);
   const [cloud, setCloud] = useState<LiveVehicles | null>(null);
   const [backend, setBackend] = useState<BackendConnection | null>(null);
   const live = mode === 'cloud' || mode === 'backend';
@@ -781,7 +781,7 @@ function useModel(widgetControl: boolean, setToast: (notice: Notice) => void) {
     steeringHeat: liveState?.steeringHeat ?? null,
     mirrorHeat: liveState?.mirrorHeat ?? null,
     driving: simulated ? debug.driving : mode === 'ha' && ha.currentReading ? drivingOf(ha.currentReading) : liveState?.isDriving ?? null,
-    speedKmh: simulated ? debug.driving ? 48 : 0 : mode === 'ha' ? numberOf(ha.currentReading?.speed) : liveState?.speedKmh ?? null,
+    speedKmh: simulated ? debug.driving ? debug.speedKmh ?? 48 : 0 : mode === 'ha' ? numberOf(ha.currentReading?.speed) : liveState?.speedKmh ?? null,
     tires: simulated ? demoTires : liveState?.tirePressureKpa ?? [],
     odometer: backend && !grants.mileage ? null : simulated ? 12345 : liveState?.odometer ?? null,
     at: simulated ? undefined : statusTime,

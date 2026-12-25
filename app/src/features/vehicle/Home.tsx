@@ -62,7 +62,8 @@ const HomeMap = memo(function HomeMap({ active, lat, lon, illustrated }: { activ
   return <div className="home-mini-map"><VehicleMap active={active} lat={lat} lon={lon} height="100%" preview illustrated={illustrated} /></div>;
 });
 
-export function Home({ active, modelSlot, basicState, tires, toggleTires }: {
+export function Home({ active, modelSlot, basicState, tires, toggleTires, driveReview }: {
+  driveReview?: { scene: string; setBackground: (scene: string) => void; setMode: (mode: '3d') => void };
   active: boolean; modelSlot: RefObject<HTMLDivElement>; basicState: boolean;
   tires: ReactNode; toggleTires: () => void;
 }) {
@@ -140,6 +141,21 @@ export function Home({ active, modelSlot, basicState, tires, toggleTires }: {
       <VehicleShortcuts visible={active} />
     </div>
     <div className="home-cards">
+      {__LEAPMORE_DRIVE_REVIEW__ && model.demo && driveReview && <section className="card" aria-label="模拟行驶"
+        style={{ display: 'grid', gap: 8, padding: 12 }}>
+        <div className="seg">
+          {['C10', 'B10'].map(car => <button key={car} className={model.vehicle?.model === car ? 'on' : ''}
+            onClick={() => { driveReview.setMode('3d'); model.setVehicleId('demo-' + car.toLowerCase()); }}>{car}</button>)}
+          {Object.entries({ winter: '雪地', summer: '沙地', day: '白天' }).map(([id, name]) =>
+            <button key={id} className={driveReview.scene === id ? 'on' : ''}
+              onClick={() => driveReview.setBackground(id)}>{name}</button>)}
+        </div>
+        <div className="seg" aria-label="模拟车速">
+          {[0, 10, 48, 100].map(speed => <button key={speed} className={v.speedKmh === speed ? 'on' : ''}
+            onClick={() => model.setDebug(state => ({ ...state, driving: speed > 0, speedKmh: speed || undefined,
+              scenario: 'normal', charging: 'unplugged' }))}>{speed ? speed + ' km/h' : '驻车'}</button>)}
+        </div>
+      </section>}
       {!(model.stateRecovering && model.scenario === 'offline') && <ControlNotice />}
       <div className="grid2">
         <HomeClimate active={active} />

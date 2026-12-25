@@ -1,5 +1,5 @@
 // App wrapper revision. Keep view.html in sync without modifying the model SDK.
-const WRAPPER_VERSION = 39;
+const WRAPPER_VERSION = 40;
 const q = new URLSearchParams(window.viewerParams||location.search);
 const year = q.get("year");
 let homeView = q.has('home');
@@ -258,6 +258,7 @@ function setPlate(node,environment,image,name){
     m.uniforms.panoramaSize={value:new Float32Array(4)};
     m.uniforms.trackFrame={value:new Float32Array(4)};
     m.uniforms.trackProfile={value:new Float32Array(4)};
+    m.uniforms.trackScroll={value:new Float32Array(2)};
   }
   setWheelTracks(m.uniforms,environment?name:null);
   if(!environment){
@@ -272,6 +273,7 @@ function setPlate(node,environment,image,name){
   const texelsPerRadian=image.width*rows*(1-overlap)/(2*Math.PI);
   m.uniforms.stage.value.set([back,heading,front,radius]);
   m.uniforms.panoramaSize.value.set([scale,scale*texelsPerRadian*rows/image.height,overlap,image.width*rows/image.height]);
+  updateTrackScroll(m.uniforms);
   if(m.fragmentShader!==plateShader.fragment)return;
   m.vertexShader=`
     varying vec3 ray;
@@ -286,6 +288,7 @@ function setPlate(node,environment,image,name){
     uniform vec4 panoramaSize;
     uniform vec4 trackFrame;   // rear axle centre, direction of travel into the distance
     uniform vec4 trackProfile; // front/rear half track, wheelbase, snow or sand
+    uniform vec2 trackScroll; // floor tile cycles, tread phase in metres
     vec3 wheelTracks(vec3 ground,vec2 pos){
       vec2 delta=pos-trackFrame.xy,axis=trackFrame.zw;
       float along=dot(delta,axis);
@@ -300,7 +303,7 @@ function setPlate(node,environment,image,name){
       float fade=smoothstep(-.08,.08,along+trackProfile.z)*(1.-smoothstep(2.6,6.4,along));
       if(fade<=0.||abs(offset)>.24)return ground;
       float snow=step(0.,trackProfile.w);
-      float phase=along+sign(lateral)*.43;
+      float phase=along-trackScroll.y+sign(lateral)*.43;
       float rough=sin(phase*18.)*.005+sin(phase*41.)*.003;
       float width=.113+rough;
       float edge=abs(offset)-width;
@@ -363,8 +366,12 @@ function setPlate(node,environment,image,name){
       // Keep square texels on the ground, despite the shallow source strip.
       // Crossfade staggered strips from opposite halves on the world plane.
       vec2 plane=clamp(floorPos/r,vec2(-1.),vec2(1.));
+      if(trackProfile.w!=0.){
+        vec2 axis=trackFrame.zw;
+        plane=clamp(vec2(dot(floorPos,vec2(-axis.y,axis.x)),dot(floorPos,axis))/r,vec2(-1.),vec2(1.));
+      }
       float start=max(stage.z,stage.x)+.024;
-      float travel=plane.y*.39*panoramaSize.w/(.985-start);
+      float travel=plane.y*.39*panoramaSize.w/(.985-start)-trackScroll.x;
       vec2 row=mix(vec2(start),vec2(.985),fract(vec2(travel,travel+.5)));
       vec3 nearFloor=texture2D(dayTexture,vec2(.5+.39*plane.x,1.-.5*row.x)).rgb;
       vec3 farFloor=texture2D(dayTexture,vec2(.56+.39*plane.x,.5-.5*row.y)).rgb;
@@ -685,7 +692,7 @@ async function setWrap(value) {
   }
   return updateWrap(values, centerBase, box);
 }
-let tireView=false,savedView=null,motionSpeed=-1,inView=true,tireFrame=0,tireTransition=false;
+let tireView=false,savedView=null,inView=true,tireFrame=0,tireTransition=false;
 let tireLayoutKey='',tireLabels=null,tireOpacity=0,tireResizeFrame=0;
 // Dashboard geometry is independent of live body poses and carries no vehicle data.
 let dashboardTires=null;
@@ -945,7 +952,7 @@ function finishTireView(c){
   c.minPolarAngle=restore.minPolar;c.maxDistance=restore.maxDistance;
   c.minAzimuthAngle=restore.minAzimuth;c.maxAzimuthAngle=restore.maxAzimuth;
   c.enableDamping=restore.damping;c.autoRotate=restore.autoRotate;c.enabled=restore.enabled;
-  savedView=null;redraw();
+  savedView=null;redraw();syncMotion();
 }
 function restoreTireView(c,start){
   if(savedView)transitionCamera(c,start,savedView,()=>finishTireView(c));
@@ -977,14 +984,56 @@ function setTireView(on,force=false){
   tireView=true;tireLayoutKey=key;
   transitionCamera(c,start,end,()=>{redraw();projectTires();},labels);
 }
+// Rotate only the SDK's inner rolling pivots. Steering, brake calipers and
+// the shadow remain attached to the body. Skip unfamiliar model hierarchies.
+function rollingWheels(){
+  if(!['C10','B10'].includes(cfg.carType))return null;
+  const nodes=['LF','RF','LR','RR'].map(key=>window.car?.['wheel'+key+'2']);
+  if(nodes.some(node=>!node?.rotateZ)||new Set(nodes).size!==4)return null;
+  const points=wheelPoints();
+  if(points.some(p=>!p||!(p.y>.25&&p.y<.5)))return null;
+  const forward=points[0].clone().sub(points[2]).normalize();
+  const axle=forward.clone().set(0,1,0).cross(forward).normalize();
+  const wheels=nodes.map((node,i)=>{
+    const axis=axle.clone().set(0,0,1).transformDirection(node.matrixWorld);
+    const alignment=axis.dot(axle);
+    const sign=Math.sign(alignment*node.matrixWorld.determinant());
+    return {node,alignment,rate:sign/points[i].y};
+  });
+  return wheels.every(w=>Math.abs(w.alignment)>.95&&w.rate)?wheels:null;
+}
+let driveLevel=0,driveFrame=0,driveTime=0,driveSpeed=0,driveDistance=0,wheels;
+function updateTrackScroll(u){
+  if(!u?.trackScroll)return;
+  const scroll=u.trackScroll.value;
+  if(!u.trackProfile.value[3]){scroll.fill(0);return;}
+  // Wrap the two periodic signals separately to preserve shader precision.
+  const [back,,front,radius]=u.stage.value;
+  const cycles=.39*u.panoramaSize.value[3]/(radius*(.985-Math.max(front,back)-.024));
+  scroll[0]=(driveDistance*cycles)%1;
+  scroll[1]=driveDistance%(2*Math.PI);
+}
+function driveTick(now){
+  driveFrame=requestAnimationFrame(driveTick);
+  const elapsed=now-driveTime;
+  if(elapsed<1000/(quality==='power'?15:30)-1)return;
+  driveTime=now;
+  const dt=Math.min(.08,elapsed/1000);
+  driveSpeed+=(driveLevel*.09-driveSpeed)*(1-Math.exp(-dt*6));
+  const step=driveSpeed*dt;
+  driveDistance+=step;
+  for(const wheel of wheels)wheel.node.rotateZ(step*wheel.rate);
+  updateTrackScroll(skyNode()?.material?.uniforms);
+  redraw();
+}
 function syncMotion(){
-  const speed=full&&canDraw()&&inView&&!reduced?.matches&&typeof pose.speed==='number'?Math.max(0,Math.min(200,pose.speed)):0;
-  if(motionSpeed===speed)return;motionSpeed=speed;
-  // 仅作运动提示，避免 SDK 按实际车速滚动地面产生过强视觉刺激。
-  window.car?.handleVehicleMove?.(speed>0?Math.min(6,Math.max(.6,speed*.06)):0);
-  // 覆盖同名需求：行驶时至多 20 fps，驻车即结束持续渲染。
-  window.viewer?.setFPS?.(20,0,'VehicleMove');
-  if(speed)window.viewer?.setFPS?.(20,Infinity,'VehicleMove');
+  if(driveLevel&&full&&released&&canDraw()&&inView&&!reduced?.matches&&
+     (shared?desiredSurface==='home':homeView)&&!savedView&&!dashboardTires&&!tireView){
+    if(wheels===undefined)wheels=rollingWheels();
+    if(wheels&&!driveFrame){driveTime=performance.now();driveFrame=requestAnimationFrame(driveTick);}
+    return;
+  }
+  cancelAnimationFrame(driveFrame);driveFrame=0;driveSpeed=0;
 }
 reduced?.addEventListener?.('change',()=>{if(reduced.matches)stopOrbit();syncMotion();if(savedView)setTireView(tireView,true);});
 document.addEventListener('visibilitychange',()=>{if(document.hidden)stopOrbit();});
@@ -993,6 +1042,7 @@ window.addEventListener('resize',()=>{
   // 包装层监听先于 SDK 注册；等 SDK 更新 viewport/aspect 后再计算投影。
   tireResizeFrame=requestAnimationFrame(()=>{
     tireResizeFrame=0;
+    syncMotion();
     if(savedView&&canDraw()){frameHomeSky();setTireView(tireView,true);}
     else if(shared&&released&&canDraw()){frameHomeSky();scheduleSurface();redraw();}
   });
@@ -1076,15 +1126,19 @@ window.addEventListener("message",ev=>{
       dashboardTires=null;
       if(savedView)finishTireView(window.viewer.controls);
     }
-    desiredSurface=d.view;scheduleSurface();
+    desiredSurface=d.view;scheduleSurface();syncMotion();
+  }else if(d.t==='motion'&&appViewer&&Number.isInteger(d.level)&&d.level>=0&&d.level<=20){
+    driveLevel=d.level;syncMotion();
   }else if(d.t==='tire-view'&&shared&&appViewer&&Number.isSafeInteger(d.id)){
     if(d.open===true&&desiredSurface==='home'&&Number.isFinite(d.top)&&Number.isFinite(d.bottom)){
       dashboardTires={id:d.id,top:d.top,bottom:d.bottom};
+      syncMotion();
       if(!released||!full){post({t:'tire-projection',id:d.id,wheels:null});return;}
       setTireView(true,true);
     }else if(d.open===false){
       dashboardTires=null;
       setTireView(false);
+      syncMotion();
     }
   }else if(d.t==="visibility"&&appViewer){
     const visible=d.visible===true;
