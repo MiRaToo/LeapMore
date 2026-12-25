@@ -323,8 +323,8 @@ struct WidgetCard {
             this.overview()
           }
         }.width('100%').height('100%')
-          .padding({ left: this.metrics.side, right: this.metrics.side,
-            top: this.metrics.tight ? 2 : this.compact ? 6 : 9,
+          .padding({ left: this.metrics.contentSide, right: this.metrics.contentSide,
+            top: this.metrics.top,
             bottom: this.metrics.tight ? 1 : this.compact ? 3 : 5 })
       }.width('100%').layoutWeight(1).backgroundColor(this.overviewColor)
         .borderRadius({ topLeft: 23, topRight: 23 }).clip(true)

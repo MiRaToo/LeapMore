@@ -67,7 +67,7 @@ private struct CardContent: View {
     let width: CGFloat
     let height: CGFloat
     private var shortDetails: Bool { compact || height < 310 }
-    private var bodyWidth: CGFloat { max(0, width - 2 * layout.side) }
+    private var bodyWidth: CGFloat { max(0, width - 2 * layout.contentSide) }
     private var compact: Bool { layout.tier == 0 }
     private var detailLabel: CGFloat { compact ? 10 : layout.tier == 2 ? 12 : 11 }
     private var detailValue: CGFloat { compact ? 12 : layout.tier == 2 ? 16 : 14 }
@@ -298,7 +298,7 @@ private struct CardContent: View {
 
     private var summarySize: CGFloat {
         // Keep room for the header, range caption and the existing action targets.
-        min(layout.range, max(16, (height - layout.actionHeight - (layout.tight ? 34 : 48)) / 1.18))
+        min(layout.range, max(16, (height - layout.actionHeight - layout.top - (layout.tight ? 32 : 39)) / 1.18))
     }
 
     private var summaryCaption: String {
@@ -390,8 +390,8 @@ private struct CardContent: View {
                     summary
                 }
             }
-            .padding(.horizontal, layout.side)
-            .padding(.top, layout.tight ? 2 : compact ? 6 : large ? 12 : 9)
+            .padding(.horizontal, layout.contentSide)
+            .padding(.top, layout.top)
             .padding(.bottom, layout.tight ? 2 : large ? (compact ? 6 : 12) : 3)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background {

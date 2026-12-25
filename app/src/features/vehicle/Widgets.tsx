@@ -434,7 +434,14 @@ export function WidgetPreview() {
   const gas = sample ? '420 km' : details.fuelRange;
   const dual = !small && reev && !!electric && !!gas;
   const narrow = sizing.width < 260;
-  const distance = (km: string) => <strong className="num">{km.replace(/ km$/, '')}<small> km</small></strong>;
+  const bodyWidth = sizing.width - layout.contentSide * 2;
+  const distance = (km: string) => {
+    const digits = km.replace(/ km$/, '');
+    // Match the native single-line scaling on a narrow 2×2, including four-digit ranges.
+    const rangeWidth = bodyWidth * .57 - 4 - 16; // telemetry, gap and km
+    const fontSize = small ? Math.min(layout.range, Math.max(13, rangeWidth / (.62 * digits.length))) : undefined;
+    return <strong className="num" style={{ fontSize }}>{digits}<small> km</small></strong>;
+  };
   const car = vehicleArt && <img alt="" className="widget-car" src={asset(vehicleArt === 'c10' ? 'c10-widget.png' : 'b10.png')} />;
   const soc = value(current.soc) + (current.soc === null ? '' : '%');
   const fuel = sample ? '38%' : value(current.fuel) + (current.fuel == null ? '' : '%');
@@ -464,7 +471,7 @@ export function WidgetPreview() {
                 {distance(total)}
               </div>
             </div>
-            {!small && sizing.width - layout.side * 2 >= 232 && car}
+            {!small && bodyWidth >= 232 && car}
             <div className="widget-telemetry" data-fuel={showFuel || undefined}>
               <b className="widget-energy" aria-label={'电量 ' + soc}>
                 <Icon name="batterybar" size={small ? 16 : 22} />{soc}

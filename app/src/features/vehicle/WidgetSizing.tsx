@@ -33,13 +33,14 @@ export function useWidgetSizing(size: WidgetSize, columns: number, android: bool
   // Fit a wide simulated desktop into the phone only after computing its logical layout.
   const scale = lab ? Math.min(zoom, space / width) : 1;
   const frame = { width: width * scale, height: height * scale };
-  // Spend spare height on padding before reducing range text or action targets.
-  const vertical = Math.max(2, Math.min(9, Math.floor((height - layout.actionHeight - layout.range * 1.04 - 34) / 2)));
+  // Desktop hosts clip the outer corners. Keep the action row at its original width.
+  const radius = android ? 23 : large ? 29 : 26;
   const labelWidth = small ? (width / 2 - layout.side - layout.badge - 2) / 2 : 12;
   const style = {
     width, height, transform: scale === 1 ? undefined : 'scale(' + scale + ')',
     '--widget-inset': layout.side + 'px', '--widget-range': layout.range + 'px',
-    '--widget-pad': vertical + 'px',
+    '--widget-pad': layout.top + 'px', '--widget-content-side': layout.contentSide + 'px',
+    '--widget-radius': Math.min(radius, height * .2) + 'px',
     '--widget-badge': layout.badge + 'px', '--widget-hit': layout.actionHeight + 'px',
     '--widget-label': Math.min(12, labelWidth, layout.label * font) + 'px',
   } as CSSProperties;

@@ -8,7 +8,7 @@ export function writeWidgetLayout(platform) {
   const path = swift ? 'ios/App/LeapWidget/WidgetLayout.swift' : java ?
     'android/app/src/main/java/com/leapmore/app/WidgetLayout.java' :
     'openharmony/entry/src/main/ets/widget/WidgetLayout.ets';
-  const fields = ['side', 'range', 'badge', 'icon', 'actionHeight', 'label'];
+  const fields = ['side', 'contentSide', 'top', 'range', 'badge', 'icon', 'actionHeight', 'label'];
   const code = ['// Generated from src/data/widgetLayout.json by scripts/widget-layout.mjs.'];
   const reserve = sizes.fontReserve;
   if (swift) {

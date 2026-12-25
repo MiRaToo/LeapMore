@@ -207,19 +207,19 @@ public abstract class LeapWidget extends AppWidgetProvider {
             String feedback = stale ? "" : snapshot.optString("directFeedback");
             String status = stale ? "缓存车况" : feedback.isEmpty() ? snapshot.optString("state") : feedback;
             String reportTime = snapshot.isNull("reportTime") ? "" : snapshot.optString("reportTime").trim();
-            float bodyWidth = width - 2 * layout.side;
+            float bodyWidth = width - 2 * layout.contentSide;
             boolean showStatus = !status.isEmpty() && (!sentry || !"已驻车".equals(status) || bodyWidth >= 206);
             boolean showTime = !small && !layout.tight && !(layout.tier == 0 && sentry)
                 && !reportTime.isEmpty() && feedback.isEmpty() && bodyWidth >= (sentry ? 248 : 188);
             int nameSize = layout.label + (small || layout.tight ? 1 : 3);
             int statusSize = small ? layout.label - 1 : layout.label;
-            int vertical = layout.tight ? 2 : small ? 3 : 4 + 2 * layout.tier;
+            int bottom = layout.tight ? 2 : small ? 3 : 4 + 2 * layout.tier;
 
             RemoteViews view = layout(R.layout.leap_widget);
             background(view, R.id.widget_root, dark ? R.drawable.leap_widget_bg_dark : R.drawable.leap_widget_bg);
             // Some launchers paint child backgrounds even when clipToOutline is set on the root.
             background(view, R.id.widget_panel, dark ? R.drawable.leap_widget_panel_dark : R.drawable.leap_widget_panel);
-            view.setViewPadding(R.id.widget_overview, dp(layout.side), dp(vertical), dp(layout.side), dp(vertical));
+            view.setViewPadding(R.id.widget_overview, dp(layout.contentSide), dp(layout.top), dp(layout.contentSide), dp(bottom));
             text(view, R.id.widget_name, vehicle, ink);
             text(view, R.id.widget_report_time, bodyWidth >= (sentry ? 286 : 244) ? reportTime + " 更新" : reportTime, muted);
             view.setContentDescription(R.id.widget_report_time, "车况上报时间 " + reportTime);
@@ -241,7 +241,7 @@ public abstract class LeapWidget extends AppWidgetProvider {
             if (art != 0) view.setImageViewResource(R.id.widget_vehicle, art);
             // 16dp base per text column. Remaining width follows the XML weights.
             float unit = (bodyWidth - 32) / (art != 0 ? 13 : 9);
-            float available = height - layout.actionHeight - 2 * vertical - nameSize * 1.25f;
+            float available = height - layout.actionHeight - layout.top - bottom - nameSize * 1.25f;
             String fuelLevel = large && !snapshot.isNull("fuel") ? snapshot.optString("fuel").trim() : "";
             summary(view, layout, 16 + unit * 5, 16 + unit * 4,
                 showMetrics ? (available - 4) / 2.8f : available, small, fuelLevel);

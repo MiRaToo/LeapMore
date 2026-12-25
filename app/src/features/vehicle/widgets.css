@@ -43,13 +43,13 @@ html[data-theme=dark] .widget-desktop { background: linear-gradient(145deg,#2434
 .widget {
   display: flex; flex-direction: column; min-width: 0;
   transform-origin: top left; overflow: hidden; isolation: isolate;
-  background: var(--widget-surface); border-radius: 22px; box-shadow: var(--shadow-card);
-  clip-path: inset(0 round 22px);
+  background: var(--widget-surface); border-radius: var(--widget-radius); box-shadow: var(--shadow-card);
+  clip-path: inset(0 round var(--widget-radius));
   font-variant-numeric: tabular-nums; color: var(--widget-ink);
 }
 .widget-overview {
   position: relative; isolation: isolate; display: flex; flex-direction: column; flex: 1; min-height: 0;
-  background: var(--widget-overview); padding: var(--widget-pad) var(--widget-inset) 3px;
+  background: var(--widget-overview); padding: var(--widget-pad) var(--widget-content-side) 3px;
 }
 .widget-head, .widget-main, .widget-vehicle, .widget-state, .widget-condition,
 .widget-telemetry, .widget-level, .widget-stat { display: flex; align-items: center; min-width: 0; }
@@ -90,7 +90,7 @@ html[data-theme=dark] .widget-desktop { background: linear-gradient(145deg,#2434
 .widget-small[data-tier="0"] .widget-summary .widget-energy { font-size: 12px; }
 .widget-small[data-tier="0"] .widget-summary svg { display: none; }
 .widget[data-tight] .widget-summary .widget-stat { gap: 0; }
-.widget-large .widget-overview { padding-block: 12px; }
+.widget-large .widget-overview { padding-bottom: 12px; }
 .widget-large .widget-main { flex: 0 0 66px; }
 .widget-large .widget-telemetry[data-fuel] { gap: 2px; }
 .widget-large .widget-telemetry .widget-level { line-height: 1; }
@@ -154,7 +154,7 @@ html[data-theme=dark] .widget-desktop { background: linear-gradient(145deg,#2434
 .widget[data-tier="0"] .widget-range { gap: 2px; }
 .widget[data-tier="0"] .widget-telemetry { gap: 1px 4px; line-height: 12px; }
 .widget[data-tier="0"] .widget-pressures, .widget[data-tier="0"] .widget-metrics { gap: 1px 5px; line-height: 13px; }
-.widget-large[data-tier="0"] .widget-overview { padding-block: 6px; }
+.widget-large[data-tier="0"] .widget-overview { padding-bottom: 6px; }
 .widget-large[data-tier="0"] .widget-main { flex-basis: 48px; }
 .widget-large[data-tier="0"] .widget-telemetry { font-size: 10px; }
 .widget-large[data-tier="0"] .widget-energy { font-size: 14px; }
@@ -169,7 +169,7 @@ html[data-theme=dark] .widget-desktop { background: linear-gradient(145deg,#2434
 .widget-overview[data-narrow] .widget-pressures b, .widget-overview[data-narrow] .widget-metrics dd { font-size: 10px; }
 .widget-overview[data-narrow] .widget-stat small { font-size: 9px; }
 .widget[data-tight] .widget-action { gap: 0; }
-.widget[data-tight] .widget-overview { padding-block: 2px; }
+.widget[data-tight] .widget-overview { padding-bottom: 2px; }
 .widget[data-tight] .widget-vehicle b { font-size: 11px; }
 .widget[data-tight] .widget-range { gap: 1px; }
 @media(max-width:359px) {
