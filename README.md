@@ -81,6 +81,11 @@ LeapMore **0.2.1** 可继续连接 LeapToHA 0.4.0。使用 100.x 等自定义 IP
 
 LeapMore 与零跑汽车无隶属关系。遇到问题可在 [GitHub Issues](https://github.com/MiRaToo/LeapMore/issues) 提交版本号、设备系统和复现步骤。
 
+## 贡献者与致谢
+
+- [@paulzhaojoy](https://github.com/paulzhaojoy) 分享了 [iOS 蓝牙钥匙实现](https://github.com/paulzhaojoy/leapcontrol-ios-app) 和实车回执，帮助改进蓝牙认证与重连。
+- 感谢[所有代码贡献者](https://github.com/MiRaToo/LeapMore/graphs/contributors)和参与实车测试、反馈问题的车主。
+
 ## 赞赏
 
 如果 LeapMore 对你有帮助，欢迎自愿支持项目维护。下载、使用及全部功能均免费。
