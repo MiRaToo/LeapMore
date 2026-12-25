@@ -26,6 +26,21 @@ def existing():
 
 
 class MirrorTests(unittest.TestCase):
+    @patch.object(mirror, "BACKEND", True)
+    def test_backend_requires_release_set(self):
+        release = sample()
+        tag = release["tag_name"]
+        files = ["SHA256SUMS", f"LeapToHA-{tag}-HomeAssistant.zip"] + [
+            f"LeapMore-{tag}-{suffix}" for suffix in
+            ("Docker.zip", "ModelScope.zip", "ModelScope-Upload.zip", "ModelScope-Setup.html")]
+        release["assets"] = [dict(release["assets"][0], name=name,
+                                  browser_download_url=mirror.SOURCE + tag + "/" + name) for name in files]
+        self.assertEqual(set(mirror.select(release)), set(files))
+        for assets in (release["assets"][:-1], release["assets"] + sample()["assets"]):
+            with self.assertRaises(ValueError):
+                mirror.select(dict(release, assets=assets))
+        self.api.assert_not_called()
+
     def setUp(self):
         self.enterContext(patch.dict(os.environ, GITCODE_TOKEN="synthetic"))
         for key in ("api", "call", "verify_tag", "download", "generate", "upload"):

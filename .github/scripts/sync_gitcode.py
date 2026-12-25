@@ -15,10 +15,13 @@ from urllib.request import build_opener, HTTPRedirectHandler, Request
 
 from update_manifest import generate, PLATFORMS
 
-PROJECT = "MiraRato/LeapMore"
+BACKEND = os.environ.get("SYNC_COMPANION") == "1"
+REPO = "ha-leapmotor-cn" if BACKEND else "LeapMore"
+PROJECT = "MiraRato/" + REPO
 REMOTE = "https://gitcode.com/" + PROJECT
 API = "https://api.gitcode.com/api/v5/repos/" + PROJECT + "/releases"
-SOURCE = "https://github.com/MiRaToo/LeapMore/releases/download/"
+UPSTREAM = "https://github.com/MiRaToo/" + REPO
+SOURCE = UPSTREAM + "/releases/download/"
 
 
 class PendingTag(RuntimeError):
@@ -54,15 +57,25 @@ def git(*args):
     return subprocess.check_output(["git", *args], text=True).strip()
 
 
+def remote_tag(url, ref):
+    refs = {r: h for h, r in (line.split() for line in git(
+        "ls-remote", url + ".git", ref, ref + "^{}").splitlines())}
+    return refs.get(ref + "^{}", refs.get(ref))
+
+
 def verify_tag(tag):
     ref = "refs/tags/" + tag
-    sha = git("rev-parse", "--verify", ref + "^{commit}")
-    git("merge-base", "--is-ancestor", sha, "HEAD")
+    if BACKEND:
+        # Never check out or run companion code in the job holding the mirror token.
+        sha = remote_tag(UPSTREAM, ref)
+        if not sha or not re.fullmatch(r"[a-f0-9]{40}", sha):
+            raise ValueError("Missing GitHub backend tag")
+    else:
+        sha = git("rev-parse", "--verify", ref + "^{commit}")
+        git("merge-base", "--is-ancestor", sha, "HEAD")
     # GitCode manages Git refs for this read-only GitHub mirror (CH.00905403).
     # Publishing against main while it is behind would associate the wrong source.
-    refs = {r: h for h, r in (line.split() for line in git(
-        "ls-remote", REMOTE + ".git", ref, ref + "^{}").splitlines())}
-    previous = refs.get(ref + "^{}", refs.get(ref))
+    previous = remote_tag(REMOTE, ref)
     if not previous:
         raise PendingTag(f"GitCode has not mirrored {tag} yet. The next scheduled run will retry.")
     if previous != sha:
@@ -76,16 +89,25 @@ def select(release):
     if not re.fullmatch(r"v\d+\.\d+\.\d+", tag) or release["draft"] or release["prerelease"]:
         raise ValueError("A stable published release is required")
     selected = {}
+    backend_assets = {f"LeapToHA-{tag}-HomeAssistant.zip", "SHA256SUMS"} | {
+        f"LeapMore-{tag}-{suffix}" for suffix in
+        ("Docker.zip", "ModelScope.zip", "ModelScope-Upload.zip", "ModelScope-Setup.html")}
     for asset in release["assets"]:
         name = asset["name"]
         ext = name.rsplit(".", 1)[-1].lower()
-        if ext not in PLATFORMS and name not in ("SHA256SUMS", f"LeapMore-{tag}-source.zip"):
+        if BACKEND and name not in backend_assets:
+            raise ValueError("Unexpected backend asset")
+        if not BACKEND and ext not in PLATFORMS and name not in ("SHA256SUMS", f"LeapMore-{tag}-source.zip"):
             continue
         if (name in selected or asset.get("state") != "uploaded" or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.+-]*", name)
                 or asset["browser_download_url"] != SOURCE + tag + "/" + name
                 or not re.fullmatch(r"sha256:[a-f0-9]{64}", asset.get("digest") or "")):
             raise ValueError("Unverified GitHub asset")
         selected[name] = asset["digest"]
+    if BACKEND:
+        if selected.keys() != backend_assets:
+            raise ValueError("Incomplete backend release")
+        return selected
     for ext in PLATFORMS:
         files = [n for n in selected if n.lower().endswith("." + ext)]
         current = [n for n in files if not re.search(r"-build\d+\b", n, re.I)] or files
@@ -169,7 +191,13 @@ def sync(release):
         if changes:
             for name, digest in wanted.items():
                 download(SOURCE + tag + "/" + name, directory / name, digest)
-            generate(directory, release)
+            if BACKEND:
+                checksums = (directory / "SHA256SUMS").read_text().splitlines()
+                expected = [digest[7:] + "  " + name for name, digest in wanted.items() if name != "SHA256SUMS"]
+                if sorted(checksums) != sorted(expected):
+                    raise ValueError("Backend checksum list mismatch")
+            else:
+                generate(directory, release)
         if not prior:
             api("POST", "", dict(data, tag_name=tag, target_commitish=sha))
         for name in changes:
