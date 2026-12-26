@@ -39,12 +39,15 @@ jobs:
       - run: python3 -B ../.github/scripts/test_sync_gitcode.py
       - name: Build and check mobile identity for new app sources
         run: |
-          # A workflow-only commit after a release does not create a new mobile build.
+          # Docs and CI changes after a release do not create a new mobile build.
           tag="refs/tags/v$(node -p "require('./package.json').version")"
           if [[ "$GITHUB_REF_TYPE" != tag && "$GITHUB_EVENT_NAME" != workflow_dispatch ]] &&
              git merge-base --is-ancestor "$tag" HEAD &&
              [[ "$(git rev-parse "$tag^{commit}")" != "$GITHUB_SHA" ]] &&
-             git diff --quiet "$tag" HEAD -- ':/' ':(top,exclude).github/'; then
+             git diff --quiet "$tag" HEAD -- ':/' ':(top,exclude).github/' \
+               ':(top,exclude).gitignore' ':(top,exclude)README.md' \
+               ':(top,exclude,glob)docs/**/*.md' ':(top,exclude)app/README.md' \
+               ':(top,exclude,glob)app/tests/**/README.md'; then
             npm run build
           else
             npm run build:identity
