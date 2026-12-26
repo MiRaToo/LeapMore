@@ -6,7 +6,7 @@ LeapMore 使用 React、TypeScript 和 Vite。Android 与 iOS 使用 Capacitor�
 
 [魔搭免上传部署](../README.md#魔搭免上传部署) · [打开模板](https://modelscope.cn/studios/Sumitt/leapmore-backend) · [直接复制创空间](https://modelscope.cn/studios/fork?target=Sumitt/leapmore-backend)
 
-0.2.2 保留手机登录与旧版 HA 同步。[登录和记录切换](../docs/backend-migration.md)列出各模式的账号、权限和数据变化。[功能验收表](../docs/backend-feature-matrix.md)包含独立服务、隔离 HA、模拟车型以及原生平台的复测入口。[蓝牙专项](../docs/backend-bluetooth.md)说明设备限制。
+0.2.2 保留手机登录与旧版 HA 同步。[登录和记录切换](../docs/backend-migration.md)列出各模式的账号、权限和数据变化。[手机设置](../docs/backend-settings.md)说明记录和电量估算的来源。[蓝牙钥匙](../docs/backend-bluetooth.md)介绍配对权限、设备限制和故障诊断。
 
 ## 安装依赖和本地预览
 

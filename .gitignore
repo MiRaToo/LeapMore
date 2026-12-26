@@ -5,7 +5,20 @@
 /icons/brand/leaplink-logo-original.png
 /.release-review/
 /.release-signing/
-/docs/internal/PRIVATE-*.md
+# Local drafts, reviews and private notes
+/.codex-attachments/
+/docs/internal/
+/docs/social/
+/social/
+/design/
+/temp_images/
+/docs/acceptance/
+/docs/reviews/
+/docs/experiments/
+/docs/**/*.evidence.json
+PRIVATE-*
+/docs/backend-feature-matrix.md
+/docs/backend-role-audit.md
 /.pnpm-store/
 .env
 .env.*
