@@ -35,15 +35,13 @@ python3 -B tests/ios-backend/run.py --service ../../LeapToHA --device "$id" \
 
 已在本机缓存好 Swift 包时，可在 xcodebuild 命令加 `-clonedSourcePackagesDirPath` 指向缓存和 `-skipPackageUpdates -disableAutomaticPackageResolution`，避免测试期间更新。
 
-测试先在全新安装上打开配对链接、查看权限、进首页，随后终止进程并重开同一辆车。进入记录设置后核对一段行程、一次充电，点击「保存档案」，从系统文件选择器取消并检查返回状态。默认只验证取消路径，并检查界面上的档案名。上例另加 `--save-local`，会在同一次会话中第二次打开选择器，确认位置为「我的 iPhone」后保存。部分系统版本不向界面测试暴露完整文件名，所以保存模式在写入后直接核对文件名和内容。脚本只搜索本次专用模拟器的共享容器，要求恰好一个名为 `leapmore-archive-*.txt` 的新档案。配套 LeapToHA 校验器检查 SHA-256、字段范围、条数和采样关联。请勿向测试设备登录个人云盘。
+默认检查取消导出。加上 `--save-local` 可使用模拟器本地存储。请勿在真机或带有真实账号的设备上运行。
 
-独立服务模式须只配对一次、至少两次查询车况并拉取历史，全程不得发起车控、媒体或蓝牙请求。真机签名、蓝牙、系统后台行为与已有安装的安全存储迁移仍需单独验证。
-
-## 用临时 Home Assistant 复测
+## 连接临时 Home Assistant
 
 需要配套 LeapToHA 工作树，以及安装了 Home Assistant 的独立 Python 环境。确保回环端口 18123 空闲。另建一台全新模拟器，按上述步骤构建并运行，给 `run.py` 追加 `--ha-python /绝对路径/ha环境/bin/python`。在此模式下，脚本改用配套的 `tools/check_app_ha.py` 启动临时 HA，使用第 1 辆模拟车，走 HA 手动授权、配对、冷启动、历史读取和可选的本机保存流程。它只在临时测试环境接受 iOS 的 `capacitor://localhost` 来源。
 
-## 用局域网加密连接复测
+## 使用局域网加密连接
 
 在另一份新目录运行 `ruby tests/ios-backend/project.rb "$work/staging" --lan`，按上文构建并启动新的模拟器。运行 `run.py` 时同时传入 `--ha-python /绝对路径/ha环境/bin/python --lan "$work/staging"`。测试专用 App 只在临时目录把已通过校验的模拟地址指向回环 HA，不在家庭网络开放端口。安装包内的实际私网路由需要真机验证。
 
