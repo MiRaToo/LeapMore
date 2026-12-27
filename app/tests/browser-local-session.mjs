@@ -1306,10 +1306,17 @@ sessionTests: try {
     break sessionTests;
   }
   if (amapWeatherOnly) {
-    await tab.run('location.hash="/climate"');
+    await tab.send('Emulation.setDeviceMetricsOverride', { width: 320, height: 700, deviceScaleFactor: 1, mobile: true });
+    await tab.run('window.Capacitor.getPlatform = () => "ios"; location.hash="/climate"');
     await text(tab, /车内温度/);
     assert.equal(await tab.run('!!document.querySelector(".climate-weather")'), false);
     assert.deepEqual(weatherRequests, []);
+    const climateLayout = () => tab.run(`['.climate-bar', '.climate-page', '.climate-deck'].map(selector => {
+      const { top, height } = document.querySelector(selector).getBoundingClientRect();
+      return [top, height];
+    })`);
+    assert.equal(await tab.run('document.documentElement.dataset.platform'), 'ios');
+    const withoutWeather = await climateLayout();
     await tab.run('location.hash="/amap"');
     await until(tab, '!!document.querySelector(".amap-settings input:not(:disabled)")');
     await until(tab, '!!document.querySelector(\'[aria-label="高德地图 Key"]\')');
@@ -1322,6 +1329,7 @@ sessionTests: try {
     await until(tab, 'document.querySelector(".climate-weather")?.getAttribute("aria-label") === "室外 18℃ 多云"');
     assert.equal(reverseLookups.length, before);
     assert.deepEqual(weatherRequests, [['310115', 'base']]);
+    assert.deepEqual(await climateLayout(), withoutWeather, 'Weather arrival must not move the cabin or controls');
     await tab.run('location.hash="/mine"');
     await text(tab, /地图服务/);
     await tab.run('location.hash="/climate"');
@@ -1333,6 +1341,7 @@ sessionTests: try {
     await tab.run('const weatherClock = Date.now.bind(Date); Date.now = () => weatherClock() + 31 * 60000; location.hash="/climate"');
     await until(tab, '!!document.querySelector(".climate-weather time")');
     assert.equal(weatherRequests.length, 2);
+    assert.deepEqual(await climateLayout(), withoutWeather, 'Cached weather should fit the same header on a narrow screen');
     await tab.run('location.hash="/mine"');
     await text(tab, /地图服务/);
     await tab.run('location.hash="/climate"');

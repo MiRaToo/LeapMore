@@ -4,10 +4,10 @@ import type { Charge, Point, Trip } from './ha/measurements';
 import type { EnergyDay, Vehicle } from './types';
 
 const c16: Vehicle = { id: 'demo-c16', vin: 'DEMO••1606', nickname: '三排 C16', model: 'C16', carType: 'C16', year: 2025,
-  source: 'fixture', boundOwner: true, seatLayout: 1, abilitySource: 'abilities', abilities: ['6','12','21','22','30','32','42','43','50','60','67','85','88','89'] };
+  source: 'fixture', boundOwner: true, seatLayout: 1, abilitySource: 'abilities', abilities: ['6','12','21','22','30','32','42','43','49','50','60','67','85','88','89'] };
 export const demoVehicles: Vehicle[] = [
   { id: 'demo-c10', vin: 'DEMO••8821', nickname: '我的 C10', model: 'C10', carType: 'C10', year: 2026, declaredPowertrain: 'bev',
-    source: 'fixture', boundOwner: true, seatLayout: 0, abilitySource: 'abilities', abilities: ['6','12','21','30','32','42','43','50','60','88','89'] },
+    source: 'fixture', boundOwner: true, seatLayout: 0, abilitySource: 'abilities', abilities: ['6','12','21','30','32','42','43','49','50','60','88','89'] },
   { id: 'demo-b10', vin: 'DEMO••3106', nickname: '家里的 B10', model: 'B10', carType: 'B10', year: 2025, declaredPowertrain: 'bev',
     source: 'fixture', boundOwner: true, seatLayout: 0, abilitySource: 'abilities', abilities: ['12','21','30'], hvac: { temperature: { min: 18, max: 30 }, fan: { min: 1, max: 5 } } },
   c16, { ...c16, id: 'demo-c16-shared', vin: 'DEMO••1608', nickname: '共享 C16', boundOwner: false, shared: true,

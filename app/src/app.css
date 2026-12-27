@@ -963,6 +963,14 @@ html[data-theme="dark"] .cabin-stage::before { opacity: .9; }
 .climate-bar .grow { grid-column: 2; text-align: center; }
 .climate-bar .sub { margin-top: 0; font-size: 11px; }
 .climate-bar .iconbtn { width: 44px; height: 44px; }
+/* Weather can arrive after navigation. Reserve a single row for both readings. */
+html[data-platform=ios] .appbar.climate-bar { grid-template-rows: 44px; align-items: center; }
+html[data-platform=ios] .climate-bar .grow {
+  display: flex; flex-direction: column; justify-content: center; align-self: center; min-width: 0;
+}
+html[data-platform=ios] .climate-bar .title { line-height: 1.1; }
+html[data-platform=ios] .climate-bar .climate-readings { max-width: 100%; min-width: 0; white-space: nowrap; }
+html[data-platform=ios] .climate-bar .sub { white-space: nowrap; }
 .climate-inside { display: inline-flex; align-items: baseline; gap: 2px; font-size: 23px; font-weight: 500; line-height: 1; }
 .climate-inside small { font-size: 16px; }
 .climate-readings { display: flex; align-items: flex-start; gap: clamp(8px, 3vw, 16px); }

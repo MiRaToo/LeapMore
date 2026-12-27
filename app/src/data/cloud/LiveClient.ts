@@ -8,6 +8,7 @@ import { failureFacts, failureLabels, nativeSteps, nativeReasons, ServiceFailure
 import md5 from 'blueimp-md5';
 import { diagnosticFamily, diagnosticYear } from '../modelDiagnostics';
 import { modelYear, pictureUrls } from '../vehiclePicture';
+import { parkingPhotoSupport } from '../parkingPhoto';
 import type { ModelTrace } from '../modelDiagnostics';
 import type { Capability, CarState, EnergyDay, Vehicle, VehicleClient } from '../types';
 import { numberOf, vehicleCoordinates } from '../ha/measurements';
@@ -438,6 +439,7 @@ function mapVehicle(raw: Record<string, unknown>): Vehicle {
     nickname: String(raw.nickName || raw.vinNickname || raw.name || '我的零跑'),
     model: String(raw.seriesName || type || '零跑'),
     carType: String(raw.carType || raw.carTypeCode || '').trim().toUpperCase() || undefined,
+    ...(typeof raw.parkingPhotoSupported === 'boolean' && { parkingPhotoSupported: raw.parkingPhotoSupported }),
     abilities: abilities == null ? undefined : permissionCodes(abilities),
     abilitySource: raw.abilities != null || raw.ability != null ? 'abilities' : 'legacy',
     seatLayout: layout != null && Number.isInteger(layout) ? layout : undefined, hvac: cabinLimits(raw.funcConfig),
@@ -894,9 +896,13 @@ export class LiveVehicleClient implements VehicleClient {
     return { h5: await getZip(h5Key, 'h5'), src: await getZip(srcKey, 'src'), modelParam };
   }
 
-  async getParkingPhoto(vehicleId: string): Promise<{ url: string | null; uploadTime: number | null }> {
+  async getParkingPhoto(vehicleId: string, signal?: AbortSignal): Promise<{ url: string | null; uploadTime: number | null }> {
+    signal?.throwIfAborted();
     const vin = await this.resolveVin(vehicleId);
-    const res = await this.carGet('v3/api/chassis/query', { vin }, vin);
+    signal?.throwIfAborted();
+    if (parkingPhotoSupport(this.vehiclesById.get(vehicleId)) === false) return { url: null, uploadTime: null };
+    const res = await this.carGet('v3/api/chassis/query', { vin }, vin, true);
+    signal?.throwIfAborted();
     const data = (res.data && typeof res.data === 'object' ? res.data : {}) as Record<string, unknown>;
     const raw = typeof data.fileUrl === 'string' ? data.fileUrl : '';
     return { url: raw ? raw.replace(/^http:/, 'https:') : null, uploadTime: num(data.uploadTime) };

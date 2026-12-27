@@ -92,7 +92,7 @@ const samples = [
     frame('partial-range', { 1204: 20, 2188: 117, 3260: 126, 3261: 126 }),
     frame('zero-fuel', { 1204: 20, 2188: 117, 3259: 0, 3260: 126, 3261: 126 }),
     ...drive,
-  ], { seriesName: 'C16 增程' }),
+  ], { seriesName: 'C16 增程', abilities: base.abilities + ',49' }),
   sample('C10', [
     frame('parked-ac', { sts: now - 2500, 1204: 0, 2188: 0, 3257: 100, 3258: 100, 3262: 0, 1010: 0, 1319: 0,
       47: true, 1177: 391, 1178: -12, 1349: 0, 1182: 0, 3725: -31.5, 3724: -119.25 }),
@@ -215,6 +215,10 @@ for (const fixture of samples) {
   };
   const direct = new LiveVehicleClient({ hkdfKeyHex: '01'.repeat(32) }, { userId: 'fixture' }, 'fixture');
   const [car] = await direct.getVehicles();
+  if (fixture.model === 'C10') {
+    globalThis.cloudFixture = async () => assert.fail('parking photo request without ability 49');
+    assert.deepEqual(await direct.getParkingPhoto(car.id), { url: null, uploadTime: null });
+  }
   const states = fixture.reports.map(r => mapState(car.id, car.vin, r.payload, r.legacy));
   const stats = [];
   if (fixture === samples[0]) for (const check of checks) {
@@ -279,6 +283,10 @@ for (const [i, fixture] of samples.entries()) {
   };
   const client = new BackendVehicleClient({ accountScope: 'fixture', vehicles: [] });
   const [car] = await client.getVehicles();
+  if (fixture.model === 'C10') {
+    assert.deepEqual(await client.getParkingPhoto(car.id), { url: null, uploadTime: null });
+    assert.equal(queryIndex, 0, 'unsupported car makes no paired photo request');
+  }
   for (const key of ['id','vin','model','nickname','year','carType','shared','boundOwner','declaredPowertrain','hvac','seatLayout','abilitySource']) {
     compare(fixture.model, key, JSON.parse(JSON.stringify(expected.car))[key], car[key]);
   }

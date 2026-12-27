@@ -81,10 +81,11 @@ export function Home({ active, modelSlot, basicState, tires, toggleTires, driveR
     updateParams(next, { replace: true });
   }
   const pressure = tireSummary(model.current.tires, model.tireRange);
-  const [picture, showPicture] = useState(false);
+  const [picture, showPicture] = useState<string>();
+  const { visible: photoVisible, scope: photoScope } = model.parkingPhoto;
   useEffect(() => {
-    if (!active) showPicture(false);
-  }, [active]);
+    if (!active || !photoVisible || picture !== photoScope) showPicture(undefined);
+  }, [active, photoVisible, photoScope, picture]);
   const point = v.location && v.location.coordinate !== 'unknown' ? mapPoint(v.location) : null;
   const level = chargeLevel(v.soc);
   const reev = v.powertrain === 'reev';
@@ -167,7 +168,8 @@ export function Home({ active, modelSlot, basicState, tires, toggleTires, driveR
             {!point && <span className="map-missing">暂无定位</span>}
             {point && <span className="map-pin" aria-hidden="true" style={{ left: 100 * homeMapAnchor.x + '%', top: 100 * homeMapAnchor.y + '%' }}><Icon name="carFill" size={19} /></span>}
           </Link>
-          <div className="map-pills tile-actions"><button className="map-pill" aria-label="驻车照片" onClick={() => showPicture(true)}><span><Icon name="camera" size={18} />照片</span></button>
+          <div className="map-pills tile-actions">
+            {photoVisible && <button className="map-pill" aria-label="驻车照片" onClick={() => showPicture(photoScope)}><span><Icon name="camera" size={18} />照片</span></button>}
             {model.cabin.action(120) && <button className="map-pill" aria-label="鸣笛寻车" disabled={!!c.reason('find')} onClick={c.find}><span><Icon name="carHorn" size={18} />寻车</span></button>}
           </div></div> :
           <div className="card grant-card"><div className="confirm-ic"><Icon name="locate" /></div><b>车辆定位未授权</b>
@@ -187,6 +189,6 @@ export function Home({ active, modelSlot, basicState, tires, toggleTires, driveR
       {model.mode === 'ha' && <div className="home-caption"><Link className="link" to="/login">登录零跑查看实时车况</Link></div>}
     </div>
     {active && params.get('panel') === 'control' && <VehicleControl close={() => controls(false)} />}
-    {active && picture && <ParkingPhoto key={model.profileScope + ':' + model.vehicleId} close={() => showPicture(false)} />}
+    {active && photoVisible && picture === photoScope && <ParkingPhoto key={photoScope} close={() => showPicture(undefined)} />}
   </div>;
 }

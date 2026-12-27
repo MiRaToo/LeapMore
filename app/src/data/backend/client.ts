@@ -9,6 +9,7 @@ import type { StateIdentity } from '../cloud/stateIdentity';
 import type { ControlResult } from '../cloud/controlReceipts';
 import { BackendError, readBackendPackages, requestBackend, type BackendConnection } from '../ha/backend';
 import { energyRankOf } from '../energyRank';
+import { parkingPhotoSupport } from '../parkingPhoto';
 import { readSetting, saveSetting } from '../localDatabase';
 import type { ModelTrace } from '../modelDiagnostics';
 import { ServiceFailure } from '../serviceFailure';
@@ -279,8 +280,11 @@ export class BackendVehicleClient implements VehicleService {
     trace?.('received', { bytes: reply.h5.byteLength + reply.src.byteLength });
     return reply;
   }
-  async getParkingPhoto(id: string) {
-    const photo = await this.call<Reply<'getParkingPhoto'>>('media/parking', id);
+  async getParkingPhoto(id: string, signal?: AbortSignal) {
+    const vehicle = this.vehicle(id);
+    if (!vehicle.grants?.location || !vehicle.backendAccess?.media || vehicle.backendAccess.historyOnly) throw new BackendError('forbidden');
+    if (parkingPhotoSupport(vehicle) === false) return { url: null, uploadTime: null };
+    const photo = await this.call<Reply<'getParkingPhoto'>>('media/parking', id, {}, signal);
     if (!photo || photo.url !== null && !imageSource(photo.url) || photo.uploadTime !== null && !Number.isFinite(photo.uploadTime)) throw invalid();
     return photo;
   }

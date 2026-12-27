@@ -34,6 +34,7 @@ export interface Vehicle {
   /** Shared vehicle deadline in epoch milliseconds. 0 means no deadline, -1 an invalid deadline. */
   shareExpiresAt?: number;
   carType?: string;
+  parkingPhotoSupported?: boolean;
   abilities?: string[];
   abilitySource?: 'abilities' | 'legacy';
   seatLayout?: number;

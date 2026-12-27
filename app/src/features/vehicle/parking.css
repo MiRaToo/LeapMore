@@ -50,7 +50,7 @@
 .parking-description, .parking-note { color: var(--text2); margin: 0; line-height: 1.55; overflow-wrap: anywhere; }
 .parking-description { font-size: 14px; }
 .parking-note { font-size: 12px; margin: 10px 0 15px; }
-.loc-actions { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 6px; margin-bottom: 8px; }
+.loc-actions { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0,1fr); gap: 6px; margin-bottom: 8px; }
 .loc-actions .btn {
   gap: 4px; min-height: max(46px, var(--tap-size)); height: auto; padding: 5px 2px; font-weight: 500;
   font-size: clamp(12px,3.2vw,14px); border-radius: 13px; white-space: nowrap;

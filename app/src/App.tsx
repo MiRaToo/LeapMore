@@ -216,8 +216,8 @@ function Screen() {
   const diagnosticViewer = path === '/states' && new URLSearchParams(location.search).get('check') === '3d';
   const homeKey = m.booted && !m.expired && m.mode && m.activeId ? JSON.stringify([m.mode, m.cloudKey, m.activeId]) : '';
   const hasRecordTabs = m.mileage;
-  const snapshotScope = JSON.stringify([homeKey, m.profileScope, m.theme, m.themeAccent,
-    m.control, m.location, m.media, hasRecordTabs, m.tripScope]);
+  const snapshotScope = JSON.stringify([homeKey, m.profileScope, m.theme, m.colorScheme, m.themeAccent,
+    m.control, m.location, m.media, m.parkingPhotoVisible, hasRecordTabs, m.tripScope]);
   const recordTab = new URLSearchParams(location.search).get('tab');
   const onCharges = recordTab === 'charges';
   const atRecords = path === '/records' && recordTab !== 'cost';

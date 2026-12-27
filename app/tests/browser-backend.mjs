@@ -30,7 +30,7 @@ let down = false, interrupted = false, authError = '', locked = true, stale = fa
 let historyGrant = '';
 let historyFault = '';
 let legacyHistory = false;
-let mediaMode = '';
+let mediaMode = '', parkingEmpty = false;
 // Keep all synthetic sessions, the daily aggregate and the browser on the
 // same Shanghai date even when the suite happens to run just after midnight.
 const start = Date.now();
@@ -168,7 +168,7 @@ function fake(kind, op, input, token) {
     'media/manifest': mediaMode ? { data: { modelType: 3 }, picture: { urls: [inlinePicture] } } :
       { data: { modelType: 1 }, picture: { urls: [] } },
     'media/pictures': mediaMode === 'external' ? ['https://example.invalid/private'] : [inlinePicture],
-    'media/parking': { url: inlinePicture, uploadTime: fixtureNow() },
+    'media/parking': parkingEmpty ? { url: null, uploadTime: null } : { url: inlinePicture, uploadTime: fixtureNow() },
     'control/charge-plan': true,
     'bluetooth/status': { enrollment: 'unsupported', reason: 'device_binding_unverified' },
     'plans/charge': { percent: 80, beginTime: '07:00', endTime: '08:00', enabled: false, days: [] },
@@ -517,8 +517,22 @@ async function probeClient() {
   mediaMode = 'external';
   assert.equal(await probe('return client.getCarPictures(id).then(() => false, () => true)'), true);
   mediaMode = '';
+  const before = count('media/parking');
+  assert.equal(car.backendAccess, undefined);
+  await press('照片');
+  await until(has('未获取媒体权限信息'));
+  assert.equal(await b.run(exists('.parking-view img')), false);
+  assert.equal(count('media/parking'), before);
+  await b.click('.parking-photo-sheet [aria-label="关闭"]');
+  await until('!document.querySelector("dialog[open]")');
+  car.backendAccess = { media:true, historyOnly:false, control:true, bluetoothStatus:true };
+  await goto('/vehicle-access');
+  await press('刷新授权');
+  await until(has('授权已刷新'));
+  await goto('/home');
   await press('照片');
   await until('document.querySelector(".parking-view img")?.naturalWidth > 0');
+  assert.equal(count('media/parking'), before + 1);
   await b.click('.parking-photo-sheet [aria-label="关闭"]');
   await until('!document.querySelector("dialog[open]")');
 }
@@ -646,6 +660,44 @@ async function checkPairedMedia(kind) {
     await until('!document.querySelector("dialog[open]")');
   }
   assert.equal(count('pair'), 1);
+  // A capability denial applies to both entries. A supported, empty album
+  // must still be accessible, including after refreshing the same pairing.
+  const previous = count('media/parking');
+  for (const [flags, supported] of [
+    [{ parkingPhotoSupported: false }, false],
+    [{ parkingPhotoSupported: true }, true],
+    [{ abilitySource: 'legacy', abilities: ['110', '120'] }, false],
+    [{ abilitySource: 'legacy', abilities: ['110', '120', '422'] }, true],
+    [{ abilitySource: 'abilities', abilities: ['1', '2', '50'] }, false],
+    [{ abilitySource: 'abilities', abilities: ['1', '2', '49'] }, true],
+  ]) {
+    delete car.parkingPhotoSupported;
+    Object.assign(car, flags);
+    await goto('/vehicle-access');
+    await press('刷新授权');
+    await until(has('授权已刷新'));
+    await goto('/home');
+    await until(exists('.map-card [aria-label=鸣笛寻车]'));
+    assert.equal(await b.run(exists('.map-card [aria-label=驻车照片]')), supported);
+    await goto('/location');
+    await until(exists('.loc-actions'));
+    const labels = await b.run("[...document.querySelectorAll('.loc-actions button')].map(b=>b.textContent)");
+    assert.deepEqual(labels, supported ? ['步行到车','鸣笛寻车','驻车照片'] : ['步行到车','鸣笛寻车']);
+    const widths = await b.run("[...document.querySelectorAll('.loc-actions button')].map(b=>b.getBoundingClientRect().width)");
+    assert.ok(Math.max(...widths) - Math.min(...widths) < 1, 'equal-width map actions');
+  }
+  assert.equal(count('media/parking'), previous);
+  parkingEmpty = true;
+  await press('驻车照片');
+  await until(has('当前数据源暂无驻车照片'));
+  assert.equal(await b.run(exists('.parking-view img')), false);
+  assert.equal(count('media/parking'), previous + 1);
+  await b.click('.parking-photo-sheet [aria-label="关闭"]');
+  await until('!document.querySelector("dialog[open]")');
+  parkingEmpty = false;
+  delete car.abilitySource;
+  delete car.abilities;
+  console.log('PASS', kind, 'parking photo flag, ability 49, legacy 422 and equal-width map actions');
   // Only an authorized, full pairing may fall back to the current car's image.
   // A rejected package request must hide even the VIN image already cached above.
   mediaMode = 'upstream_unavailable';

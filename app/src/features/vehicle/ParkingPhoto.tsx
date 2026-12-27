@@ -8,11 +8,11 @@ import garage from './garage.svg';
 
 export function ParkingPhoto({ close }: { close: () => void }) {
   const m = useModelContext();
-  const mediaDenied = m.mode === 'backend' && m.vehicle?.backendAccess?.media === false;
-  const allowed = !mediaDenied && m.canSee('location');
+  const { mediaDenied, canRead: allowed } = m.parkingPhoto;
+  const missingAccess = m.mode === 'backend' && !m.vehicle?.backendAccess;
   const photo = useQuery({
     queryKey: ['cloud', 'parking-photo', m.profileScope, m.vehicleId],
-    queryFn: () => m.client!.getParkingPhoto(m.vehicleId),
+    queryFn: ({ signal }) => m.client!.getParkingPhoto(m.vehicleId, signal),
     enabled: !!m.client && allowed, retry: false, gcTime: 0,
   });
   const [ratio, setRatio] = useState<number>();
@@ -48,7 +48,7 @@ export function ParkingPhoto({ close }: { close: () => void }) {
       <div className="parking-heading"><h3>{title}</h3>
         <button type="button" className="iconbtn" aria-label={zoomLabel} onClick={() => setZoom(!zoom)}><Icon name={zoom ? 'minus' : 'plus'} size={21} /></button></div>
       {m.simulated && <p className="parking-description">世纪公园 · 模拟停车场景</p>}
-    </> : <p className="confirm-desc" role="status">{mediaDenied ? '后端未授权车图和媒体。' : !allowed ? '车辆定位未授权。' : photo.isFetching ? '正在读取驻车照片…'
+    </> : <p className="confirm-desc" role="status">{missingAccess ? '未获取媒体权限信息，请在车辆授权页刷新授权。' : mediaDenied ? '后端未授权车图和媒体。' : !allowed ? '车辆定位未授权。' : photo.isFetching ? '正在读取驻车照片…'
       : failed || photo.isError ? '驻车照片暂时无法加载。' : '当前数据源暂无驻车照片。'}</p>}
   </Sheet>;
 }

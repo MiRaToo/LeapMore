@@ -5,6 +5,10 @@
   box-shadow: -6px 0 24px #0003;
 }
 
+html[data-platform=ios] .app-screen[data-route=climate]:is(.page-entering,.swipe-back-previewing) > .app-view {
+  background: var(--card-2);
+}
+
 .swipe-back-snapshot.page-leaving {
   z-index: 40;
   box-shadow: -6px 0 24px #0003;

@@ -41,12 +41,12 @@ html[data-theme=dark] .charge-pool {
   -webkit-mask-image: linear-gradient(to right,#000 59%,transparent 82%);
   mask-image: linear-gradient(to right,#000 59%,transparent 82%);
 }
-/* Some Android WebViews apply a backdrop blur outside the mask. Fade the
+/* Avoid a blurred first frame on iOS and unmasked blur on Android. Fade the
    crest behind the readings directly, keeping both waves sharp on the right. */
-html[data-platform=android] .uc-veil {
+html:is([data-platform=android],[data-platform=ios]) .uc-veil {
   -webkit-backdrop-filter: none; backdrop-filter: none;
 }
-html[data-platform=android] .charging-status[data-fill=partial] .uc-liquid::after {
+html:is([data-platform=android],[data-platform=ios]) .charging-status[data-fill=partial] .uc-liquid::after {
   content: ""; position: absolute; inset: -22px 0 auto; height: 44px;
   background: linear-gradient(var(--card) 12%, var(--uc-liquid-top) 82%);
   -webkit-mask-image: linear-gradient(90deg, #000 22%, #000d 54%, transparent 80%);

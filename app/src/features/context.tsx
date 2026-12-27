@@ -20,6 +20,7 @@ import { UnverifiedClearTarget } from '../data/ha/clearTarget';
 import { savedLedgerKey } from '../data/ha/cacheKeys';
 import { clearLegacyTransfer } from '../data/historyTransfer';
 import { clearVehicleArchive, pendingVehicleRows, storeVehicleRows, vehicleHistoryScope } from '../data/vehicleHistory';
+import { parkingPhotoPolicy } from './vehicle/parkingPhotoPolicy';
 import { useChargeFees } from './records/useChargeFees';
 import { allGrants, defaultRecordSource, defaultTariff, sourceUsesHA, sourceUsesPhone, themeAccents, themeModes, useSetting } from '../data/preferences';
 import type { Favorite, Grant, Source, ThemeAccent, ThemeMode } from '../data/preferences';
@@ -169,6 +170,7 @@ function useModel(widgetControl: boolean, setToast: (notice: Notice) => void) {
   const [vehicleEnergySettings, setVehicleEnergySettings] = useSetting<Record<string, VehicleEnergySettings | null>>('vehicleEnergy', {});
   const [favoriteSets, setFavoriteSets] = useSetting<Record<string, Favorite[]>>('favorites.v2', {});
   const [widgetScale, setWidgetScale] = useSetting('widget.upperScale', 1);
+  const [photoSettings, setPhotoSettings] = useSetting<Record<string, boolean>>('parkingPhoto.visible', {});
   const [widgetArtSettings, setWidgetArtSettings] = useSetting<Record<string, boolean>>('widget.vehicleArt', {});
   const [paintSets, setPaintSets] = useSetting<Record<string, { hex: string; name: string }>>('paint', {});
   const [tireRanges, setTireRanges] = useSetting<Record<string, { min: number; max: number }>>('tireRanges', {});
@@ -821,6 +823,7 @@ function useModel(widgetControl: boolean, setToast: (notice: Notice) => void) {
   const haTripScope = canSee('mileage') && ha.config?.localScope && ha.vin ? JSON.stringify(['ha', ha.config.localScope, ha.vin]) : '';
   const tripScope = JSON.stringify([phoneTripScope, haTripScope]);
   const favoriteKey = favoriteScope(mode, cloudKey, ha.config?.localScope, ha.vin, currentId);
+  const parkingPhoto = parkingPhotoPolicy(mode, vehicle, canSee('location'), photoSettings[favoriteKey] !== false);
   const preferenceKeyFor = (car: Vehicle) => favoriteScope(mode, account ? account + ':' + car.id : '', ha.config?.localScope, ha.vin, car.id);
   const localVehicleName = (car: Vehicle) => names[preferenceKeyFor(car)];
   // Keep the account key solely for legacy reads and for unverified local sources.
@@ -1229,6 +1232,10 @@ function useModel(widgetControl: boolean, setToast: (notice: Notice) => void) {
     tireRange, setTireRange: (range: typeof tireRange) => setTireRanges(all => ({ ...all, [tireRangeKey]: range })),
     widgetScale: Number.isFinite(widgetScale) ? Math.min(1.15, Math.max(.85, widgetScale)) : 1,
     setWidgetScale,
+    parkingPhoto: { ...parkingPhoto, scope: favoriteKey },
+    setShowParkingPhoto: (show: boolean) => {
+      if (favoriteKey) setPhotoSettings(all => ({ ...all, [favoriteKey]: show }));
+    },
     showWidgetArt: widgetArtSettings[favoriteKey] !== false,
     setShowWidgetArt: (show: boolean) => {
       if (favoriteKey) setWidgetArtSettings(all => ({ ...all, [favoriteKey]: show }));
@@ -1257,6 +1264,7 @@ function useNavigationState(model: Model) {
     theme, themeAccent, tripScope, source, recordVehicleScope, setToast, vehicleRefresh } = model;
   const activeId = model.vehicle?.id;
   const media = model.vehicle?.backendAccess?.media;
+  const parkingPhotoVisible = model.parkingPhoto.visible;
   const control = model.canSee('control'), mileage = model.canSee('mileage'), location = model.canSee('location');
   const server = model.backendInfo?.kind === 'server';
   const simulateUpdate = model.demo && model.debug.updateAvailable;
@@ -1267,10 +1275,10 @@ function useNavigationState(model: Model) {
   return useMemo(() => ({
     mode, booted, resumeIssue, retryHandoff, expired, vehicleId, cloudKey, profileScope, colorScheme,
     theme, themeAccent, tripScope, source, recordVehicleScope, setToast, vehicleRefresh,
-    activeId, media, control, mileage, location, server, simulateUpdate, haUrl, haVin, haExpired, recentRecords,
+    activeId, media, parkingPhotoVisible, control, mileage, location, server, simulateUpdate, haUrl, haVin, haExpired, recentRecords,
   }), [mode, booted, resumeIssue, retryHandoff, expired, vehicleId, cloudKey, profileScope, colorScheme,
     theme, themeAccent, tripScope, source, recordVehicleScope, setToast, vehicleRefresh,
-    activeId, media, control, mileage, location, server, simulateUpdate, haUrl, haVin, haExpired, recentRecords]);
+    activeId, media, parkingPhotoVisible, control, mileage, location, server, simulateUpdate, haUrl, haVin, haExpired, recentRecords]);
 }
 
 const NavigationContext = createContext<ReturnType<typeof useNavigationState> | null>(null);

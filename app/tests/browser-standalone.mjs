@@ -144,6 +144,7 @@ async function checkHistoryGrant(location) {
 }
 async function checkDisplay(location, media) {
   await phone.run('location.hash="/home"');
+  await until(phone, `!!document.querySelector('${homeRefresh}')`, 'home after permission refresh');
   await lockEnabled(phone, true, 'control retained');
   if (location) await until(phone, '!!document.querySelector(".home-map-link .map-pin")', 'location on map');
   else {
@@ -281,6 +282,8 @@ async function run() {
   }
   await phone.run('location.hash="/home"');
   await homeReady(phone);
+  // The vehicle surface can remain mounted behind the records tab during navigation.
+  await until(phone, `!!document.querySelector('${homeRefresh}:enabled')`, 'home refresh after server restart');
   await phone.click(homeRefresh);
   await shows(phone, '70%');
   assert.ok(!await phone.run('JSON.stringify(localStorage).includes(' + JSON.stringify(code) + ')'));
@@ -303,14 +306,20 @@ async function run() {
     const before = fullOperations.filter(op => op.startsWith('media/')).length;
     await checkDisplay(location, media);
     if (location) {
-      await phone.click('.map-card [aria-label=驻车照片]');
-      await shows(phone, media ? '当前数据源暂无驻车照片' : '后端未授权车图和媒体');
-      await phone.click('.parking-photo-sheet [aria-label="关闭"]');
-      await until(phone, '!document.querySelector("dialog[open]")', 'parking sheet closed');
+      // The standalone simulator's C10 has no ability 49, even with media granted.
+      // browser-backend.mjs covers a capable car with and without media access.
+      assert.ok(await phone.run('!document.querySelector(".map-card [aria-label=驻车照片]")'));
+      await phone.click('.home-map-link');
+      await until(phone, '!!document.querySelector(".loc-actions")', 'location actions after grant change');
+      assert.deepEqual(await phone.run("[...document.querySelectorAll('.loc-actions button')].map(b=>b.textContent)"),
+        ['步行到车', '鸣笛寻车']);
+      await phone.run('location.hash="/home"');
+      // The vehicle surface may stay mounted while the map is still active.
+      await until(phone, `!!document.querySelector('${homeRefresh}:enabled')`, 'home active after map');
     }
     if (!media) assert.equal(fullOperations.filter(op => op.startsWith('media/')).length, before);
   }
-  assert.ok(fullOperations.includes('media/parking'));
+  assert.ok(!fullOperations.includes('media/parking'), 'no photo requests without ability 49');
   assert.equal(fullOperations.filter(op => op === 'pair').length, 1);
   assert.ok(!fullOperations.some(op => op.startsWith('bluetooth/') && op !== 'bluetooth/status'));
   assert.equal(controls.filter(row => row.kind !== 'status').length, expectedSubmits);
@@ -318,7 +327,8 @@ async function run() {
   console.log('PASS paired device control, location and media edited independently, retained phone and other vehicle, no key enrollment');
   await admin.click('#devices button');
   await shows(admin, '设备授权已撤销');
-  await phone.click(homeRefresh);
+  // A poll can already have redirected the phone to the revoked session.
+  await phone.run(`document.querySelector('${homeRefresh}:enabled')?.click()`);
   await shows(phone, '本机授权已失效');
   assert.equal(await phone.run('document.body.innerText.includes("原因待确认")'), false);
   if (packaged) {

@@ -14,7 +14,7 @@ function installFixture() {
   const account = sessionStorage.getItem('trip-fixture-account') ?? crypto.randomUUID();
   sessionStorage.setItem('trip-fixture-account', account);
   const scope = JSON.stringify([account, vehicle.id, vehicle.vin]);
-  for (const [key, value] of Object.entries({ mode: 'cloud', activeVehicle: vehicle.id, ...(!sessionStorage.getItem('android') && {source:'phone'}), theme: 'light', recordPeriod: 'week', recordListViews: { trips: 'simple', charges: 'simple' } })) {
+  for (const [key, value] of Object.entries({ mode: 'cloud', activeVehicle: vehicle.id, ...(!sessionStorage.getItem('android') && {source:'phone'}), theme: 'system', recordPeriod: 'week', recordListViews: { trips: 'simple', charges: 'simple' } })) {
     localStorage.setItem('leapmore.' + key, JSON.stringify(value));
   }
   localStorage.setItem('leapmore.experimentalLiquidGlass', sessionStorage.getItem('android') ? 'true' : 'false');
@@ -268,7 +268,7 @@ try {
     const cards = document.querySelector('.app-view .home-cards .grid2')?.getBoundingClientRect();
     const pressure = document.querySelector('.app-view .hero-tire');
     const tire = pressure?.getBoundingClientRect();
-    return cards && tire?.height >= 44 && tire.width >= 44 && /bar/.test(pressure.textContent) &&
+    return cards && tire?.height >= 44 && tire.width >= 44 && pressure.textContent === '—' && pressure.ariaLabel === '胎压，暂未上报' &&
       pressure.contains(document.elementFromPoint(tire.x + tire.width / 2, tire.y + tire.height / 2)) &&
       tools.map(item => item.textContent).join() === '充电管理,车辆控制' && tools.every(item => {
       const box = item.getBoundingClientRect();
@@ -325,10 +325,15 @@ try {
     assert.equal(await b.run(`Array.from(document.querySelectorAll('a[aria-label="返回"]')).some(a => a.getClientRects().length > 0)`), false, 'Root tabs have no page back button');
   }
   await until(`!!document.querySelector('a[href="#/mine/appearance"]')`);
+  const systemColor = value => b.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value }] });
+  await systemColor('light');
+  await until('document.documentElement.dataset.theme === "light"');
   await b.run(`(() => {
     window.appearanceEntered = false;
     const observer = new MutationObserver(() => {
-      if (document.querySelector('.page-entering > .app-view')) {
+      const view = document.querySelector('.page-entering > .app-view');
+      if (view) {
+        window.appearanceDurations = view.getAnimations().map(animation => animation.effect.getTiming().duration);
         window.appearanceEntered = true;
         observer.disconnect();
       }
@@ -338,6 +343,7 @@ try {
   })()`);
   await until('!!document.querySelector(".swipe-back-enabled") && location.hash === "#/mine/appearance"');
   await until('window.appearanceEntered');
+  assert.ok(await b.run('appearanceDurations.includes(340)'), 'iOS retains its 340 ms page transition');
   await until('!document.querySelector(".page-entering")');
   const edgeY = await b.run('document.querySelector(".settings-title, .appbar .title").getBoundingClientRect().top + 8');
   await touch('touchStart', { x: 5, y: edgeY });
@@ -386,6 +392,17 @@ try {
   assert.equal(await b.run('location.hash'), '#/mine/experiments', 'A dialog opening during native preview prevents navigation');
   await b.run('previewDialog.remove()');
   await until('window.edgeBackEnabled === true');
+  // The preference stays on system while the resolved appearance changes.
+  await systemColor('dark');
+  await until('document.documentElement.dataset.theme === "dark"');
+  await edge('began', 12);
+  await edge('moved', 96);
+  assert.ok(await b.run('!!document.querySelector(".swipe-back-previewing") && !document.querySelector(".swipe-back-snapshot")'),
+    'An edge gesture cannot reuse a parent preview captured in light mode');
+  await edge('cancelled', 96);
+  await until('!document.querySelector(".swipe-back-previewing")');
+  await systemColor('light');
+  await until('document.documentElement.dataset.theme === "light"');
   await edgeBack();
   await until('location.hash === "#/mine" && !document.querySelector(".swipe-back-snapshot")');
   await until(`!!document.querySelector('.mine-page a[href="#/appearance"]')`);
@@ -446,6 +463,8 @@ try {
   await until('recordingViews.at(-1)?.plugin === "LeapTrip" && recordingViews.at(-1)?.active');
   const tripView = await b.run('recordingViews.at(-1).id');
   await until('document.querySelector(".charging-status")?.innerText.includes("73%")');
+  assert.equal(await b.run('getComputedStyle(document.querySelector(".charging-status .uc-veil")).backdropFilter'), 'none');
+  assert.ok(await b.run('getComputedStyle(document.querySelector(".charging-status .uc-liquid"), "::after").backgroundImage.includes("linear-gradient")'));
   await capture('charging-recording');
   const stamp = await b.run('document.querySelector(".manual-trip time").dateTime');
   await route('/records?tab=charges'); await phase('recording');

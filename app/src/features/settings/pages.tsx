@@ -77,7 +77,7 @@ export function Experiments({ liquidGlass, setLiquidGlass }: { liquidGlass: bool
 export function AppAppearance({ androidGlass, setAndroidGlass }: {
   androidGlass: boolean; setAndroidGlass: (enabled: boolean) => void;
 }) {
-  const { theme, setTheme, themeAccent, setThemeAccent, colorScheme } = useModelContext();
+  const { theme, setTheme, themeAccent, setThemeAccent, colorScheme, parkingPhoto, setShowParkingPhoto } = useModelContext();
   const { iconsOnly, setIconsOnly } = useHomeTileButtons();
   return <SettingsPage title="应用外观" className="theme-page">
     <Section title="界面模式" className="app-theme-modes">
@@ -104,6 +104,10 @@ export function AppAppearance({ androidGlass, setAndroidGlass }: {
       <Seg label="首页悬浮按钮" options={[['icon', '仅图标'], ['label', '图标与文字']]}
         current={iconsOnly ? 'icon' : 'label'} choose={style => setIconsOnly(style === 'icon')} />
     </Section>
+    {parkingPhoto.configurable && <Section title="车辆位置">
+      <Row icon="camera" title="驻车照片" sub="在首页和位置页显示，仅对当前车辆生效"
+        right={<Switch label="显示驻车照片" checked={parkingPhoto.visible} action={() => setShowParkingPhoto(!parkingPhoto.visible)} />} />
+    </Section>}
     <AppIconSettings />
   </SettingsPage>;
 }
