@@ -1,21 +1,21 @@
 {
-  "tag": "v0.2.4",
-  "notes": "# LeapMore 0.2.4（Build 42）\n\n- **HTTP 配对**　配合 LeapToHA 0.4.3，支持虚拟组网、端口映射和反向代理，按手机实际访问的地址和端口填写即可。\n- **IPv6 和域名**　连接 Home Assistant 时，HTTP 加密配对支持 IPv4、IPv6 和域名。IPv6 地址请加方括号，例如 `[fd00::10]:8123`。\n- **配对提示**　优化端口和验证失败提示。明确填写 80 端口时，不再提示改用 8123。\n- **充电管理**　修复电量达到 100% 时，百分号与纯电续航数值重叠的问题。\n- **详情地图**　统一行程和充电详情的地图加载效果，底图就绪后再显示行程轨迹或充电位置。\n\n已有连接可以继续使用。HTTP 加密配对只加密车辆接口的请求和回复，HA 管理网页中的登录信息和长码仍需在可信网络中保护。",
+  "tag": "v0.2.5",
+  "notes": "# LeapMore 0.2.5（Build 43）\n\n- **车辆外观**　2D 车图和 3D 车模支持 70%～120% 缩放。每辆车分别记住两种比例，首页同步显示。\n- **桌面小组件**　修复鸿蒙卡片文字、图标缺失和布局异常，改善 iOS 与鸿蒙切换深浅色时的显示。\n- **鸿蒙页面**　修复页面上下留白，以及「统计」和「我的」切换时底部内容闪现的问题。\n\n更新后打开一次 App，让桌面小组件同步配色。",
   "packages": {
     "android": {
-      "name": "LeapMore-v0.2.4-android.apk",
-      "buildNumber": 42,
-      "revision": "3911df9d94ee910d"
+      "name": "LeapMore-v0.2.5-android.apk",
+      "buildNumber": 43,
+      "revision": "93fc805b8fd9757b"
     },
     "openharmony": {
-      "name": "LeapMore-v0.2.4-harmonyos-unsigned.hap",
-      "buildNumber": 42,
-      "revision": "5604ba5118db5b28"
+      "name": "LeapMore-v0.2.5-harmonyos-unsigned.hap",
+      "buildNumber": 43,
+      "revision": "6ae238d36c68e6a0"
     },
     "ios": {
-      "name": "LeapMore-v0.2.4-ios.ipa",
-      "buildNumber": 42,
-      "revision": "b809bcf2925b1db3"
+      "name": "LeapMore-v0.2.5-ios.ipa",
+      "buildNumber": 43,
+      "revision": "256c52dd9429b52d"
     }
   }
 }
