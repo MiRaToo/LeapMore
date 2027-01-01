@@ -3,10 +3,10 @@
   'use strict';
   const $ = selector => document.querySelector(selector);
   const all = selector => [...document.querySelectorAll(selector)];
-  const titles = { modelscope: '魔搭创空间', ha: 'Home Assistant', docker: 'Docker' };
+  const titles = { docker: 'Docker', ha: 'Home Assistant' };
   const steps = all('.step');
   const variants = all('[data-for], [data-use], [data-via]');
-  const actions = all('[data-source], [data-source-link], [data-mode], [data-net]');
+  const actions = all('[data-source], [data-mode], [data-net]');
   const jump = $('#jump'), chapters = $('#chapters'), guide = $('#guide');
   const previous = $('#prev'), next = $('#next'), view = $('#view');
   let route, lan, records, expanded, position, active;
@@ -16,8 +16,8 @@
     (index > 0 ? '-' + (index + 1) : '') + (showAll ? '-all' : '');
 
   function render(hash) {
-    const match = /^#(modelscope|ha|docker)(-lan)?(-records)?(?:-(\d+))?(-all)?$/.exec(hash);
-    route = match?.[1] || 'modelscope';
+    const match = /^#(ha|docker)(-lan)?(-records)?(?:-(\d+))?(-all)?$/.exec(hash);
+    route = match?.[1] || 'docker';
     lan = route === 'ha' && !!match?.[2];
     records = !!match?.[3];
     expanded = !!match?.[5];
@@ -88,7 +88,7 @@
     if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
     const {source, mode, net} = node.dataset;
-    if (source || node.hasAttribute('data-source-link')) return go(node.hash, 'options');
+    if (source) return go(node.hash, 'options');
     if (mode) records = mode === 'records';
     else if (net) lan = net === 'lan';
     go(url(position));
@@ -108,7 +108,7 @@
   view.addEventListener('click', () => go(url(position, !expanded), 'step'));
   window.addEventListener('hashchange', () => {
     render(location.hash);
-    if (!location.hash || /^#(modelscope|ha|docker)(-lan)?(-records)?$/.test(location.hash)) move('options');
+    if (!location.hash || /^#(ha|docker)(-lan)?(-records)?$/.test(location.hash)) move('options');
     else move(location.hash === '#help' ? 'help' : 'step');
   });
   for (const button of all('[data-copy]')) {
