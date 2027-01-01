@@ -88,7 +88,7 @@
             <p class="step-meta">电脑 · 飞牛 fnOS 桌面</p>
             <h2>在飞牛 NAS 上准备 Docker</h2>
             <p>用一台能持续开机的 NAS 记录行程和充电。下面用飞牛 fnOS 演示，先把部署包从电脑上传到 NAS，再通过 SSH 在 NAS 上运行命令。手机配对需要可信的 HTTPS 地址，第 4 步会介绍两种配置方法。</p>
-            <a class="button primary" href="https://github.com/MiRaToo/ha-leapmotor-cn/releases/download/v0.4.3/LeapMore-v0.4.3-Docker.zip">下载 Docker 部署包 · 0.4.3</a>
+            <a class="button primary" href="https://github.com/MiRaToo/ha-leapmotor-cn/releases/download/v0.4.4/LeapMore-v0.4.4-Docker.zip">下载 Docker 部署包 · 0.4.4</a>
             <ol>
               <li>电脑和 NAS 接入同一个家庭网络。用管理员账号登录飞牛，在<strong>「应用中心」</strong>搜索并安装 Docker。首次打开时按提示选择存储空间，确认 Docker 已运行。</li>
               <li>打开<strong>「文件管理 → 我的文件」</strong>，新建私人文件夹 <code>docker</code>，已有就直接打开。把上面的 ZIP 原样上传到这里，暂时不用解压。</li>
@@ -100,7 +100,7 @@
             </details>
             <details><summary>用其他 NAS 或 Linux 服务器怎么做？</summary><p>准备好 Python 3、<a href="https://docs.docker.com/compose/gettingstarted/" target="_blank" rel="noopener noreferrer">Docker 和 Compose</a>。把 ZIP 解压到独立目录，在主机终端进入含 <code>compose.yaml</code> 的那一层，从第 3 步继续。有 Docker 权限的用户可省去 Docker 命令前的 <code>sudo</code>。</p></details>
             <p class="tip">已有部署请先在管理台下载加密备份，保留原项目名、数据卷和 <code>.env</code>。下面的首次安装步骤只用来新建服务。</p>
-            <p class="checkpoint">Docker 正在运行，NAS 的文件夹里能看到 <code>LeapMore-v0.4.3-Docker.zip</code>。</p>
+            <p class="checkpoint">Docker 正在运行，NAS 的文件夹里能看到 <code>LeapMore-v0.4.4-Docker.zip</code>。</p>
           </section>
           <section class="step" data-for="docker" data-label="连接 NAS 并解压">
             <p class="step-meta">电脑 · PowerShell 或终端</p>
@@ -118,7 +118,7 @@ python3 --version
 sudo docker compose version</code><button type="button" data-copy>复制示例</button></div>
             <p>确认列表里有 ZIP，且两条版本命令都成功后，创建项目文件夹并解压。若已存在 <code>leapmore</code> 文件夹，先确认里面是否有旧部署。</p>
             <div class="commands"><code>mkdir leapmore &amp;&amp; cd leapmore &amp;&amp;
-python3 -m zipfile -e ../LeapMore-v0.4.3-Docker.zip .
+python3 -m zipfile -e ../LeapMore-v0.4.4-Docker.zip .
 ls -a</code><button type="button" data-copy>复制命令</button></div>
             <p class="checkpoint">同一层能看到 <code>compose.yaml</code>、<code>Dockerfile</code>、<code>.dockerignore</code> 和 <code>tools</code>。保持这个窗口打开。</p>
             <details><summary>提示找不到文件或命令？</summary><p>用 <code>pwd</code> 查看当前目录，用 <code>ls</code> 核对 ZIP 文件名。重新连接后要先回到项目目录，例如 <code>cd "/vol1/1000/docker/leapmore"</code>。若版本命令失败，先检查飞牛 Docker 应用和 Compose 插件，或补齐 Python 3。</p></details>
@@ -374,7 +374,7 @@ sudo docker compose ps</code><button type="button" data-copy>复制命令</butto
             <p data-via="lan">确认私网地址没有代理路径。安卓上如果有「检查地址」按钮，可先确认是否可达。复制含 <code>lmi1.</code> 前缀的完整长码，点「换新长码」。如果刚才超时，先核对 HA 已配对设备列表，撤销不用的授权。</p>
             <p data-via="https">在手机重新授权同一个 HA，检查证书是否有效。如有反向代理，请确认 HA 能正确识别外部 HTTPS 请求。</p>
           </details>
-          <details data-for="docker"><summary>电脑能打开，手机提示无法连接？</summary><p>先用手机浏览器打开自己的 HTTPS 地址。证书警告、只有本机可达、代理丢弃 POST 或授权头，都可能让手机配对失败。核对主机名称、证书、访问范围和 <code>LEAPMORE_PUBLIC_URL</code>，不要直接开放 7860 端口。<a href="https://github.com/MiRaToo/ha-leapmotor-cn/blob/v0.4.3/server/DOCKER.md" target="_blank" rel="noopener noreferrer">查看 Docker 说明</a></p></details>
+          <details data-for="docker"><summary>电脑能打开，手机提示无法连接？</summary><p>先用手机浏览器打开自己的 HTTPS 地址。证书警告、只有本机可达、代理丢弃 POST 或授权头，都可能让手机配对失败。核对主机名称、证书、访问范围和 <code>LEAPMORE_PUBLIC_URL</code>，不要直接开放 7860 端口。<a href="https://github.com/MiRaToo/ha-leapmotor-cn/blob/v0.4.4/server/DOCKER.md" target="_blank" rel="noopener noreferrer">查看 Docker 说明</a></p></details>
           <details data-use="records"><summary>两端都有车，为何匹配不到记录？</summary><p>需要完整车架号一致，只有车型或尾号一样不够。核对双方账号的共享车辆和里程权限。手机选「仅同步记录」，后端也要生成对应的只读配对码。暂时离线时，先等后端恢复再查看。若授权已撤销，需重新配对。</p></details>
           <details data-use="full"><summary>连上了，为什么没有定位、车图或控制权限？</summary>
             <p>先核对零跑账号的车辆共享权限和这部手机的授权。旧设备升级不会自动增加权限。误选「仅同步记录」时，需要改为完整连接并重新配对。</p>
@@ -391,7 +391,7 @@ sudo docker compose ps</code><button type="button" data-copy>复制命令</butto
         <div class="reading-links">
           <a href="#options" data-options>重选部署方式 ↑</a>
           <a href="https://github.com/MiRaToo/ha-leapmotor-cn/blob/v0.4.0/docs/LEAPMORE-HA.md" data-for="ha" target="_blank" rel="noopener noreferrer">HA 详细说明 ↗</a>
-          <a href="https://github.com/MiRaToo/ha-leapmotor-cn/blob/v0.4.3/server/DOCKER.md" data-for="docker" target="_blank" rel="noopener noreferrer">Docker 详细说明 ↗</a>
+          <a href="https://github.com/MiRaToo/ha-leapmotor-cn/blob/v0.4.4/server/DOCKER.md" data-for="docker" target="_blank" rel="noopener noreferrer">Docker 详细说明 ↗</a>
         </div>
       </div>
     </div>
