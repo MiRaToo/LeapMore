@@ -804,22 +804,21 @@ interface WidgetState {
 interface LargeForm { active: boolean; }
 interface PreviewResult { image: string; width: number; height: number; actual: boolean; }
 type PreviewSnapshot = (data: WidgetValues, width: number, height: number) => Promise<image.PixelMap>;
-interface WidgetAction { action?: string; invitation?: string; slot?: string; }
+interface WidgetAction { action?: string; invitation?: string; slot?: string; receivedAt?: number; }
 let pendingWidget: WidgetAction | undefined;
-let receivedAt = 0;
 
 // The system can launch an exported ability. Accept only a route hint, never
 // a vehicle, a preset, a PIN or an instruction to perform a command.
 export function acceptWidgetAction(action?: string, uri?: string, slot?: string): void {
+  const receivedAt = Date.now();
   if (uri) {
     if (uri.length > 4096 || !uri.startsWith('com.leapmore.app://pair#')) return;
-    pendingWidget = { invitation: uri };
+    pendingWidget = { invitation: uri, receivedAt: receivedAt };
   } else if (slot && /^[a-z0-9-]{1,32}$/.test(slot)) {
-    pendingWidget = { slot: slot };
+    pendingWidget = { slot: slot, receivedAt: receivedAt };
   } else if (action && ['open', 'location', 'lock', 'climate', 'trunk', 'find'].includes(action)) {
-    pendingWidget = { action: action };
-  } else return;
-  receivedAt = Date.now();
+    pendingWidget = { action: action, receivedAt: receivedAt };
+  }
 }
 export function widgetPrefs(context: common.Context): preferences.Preferences {
   return preferences.getPreferencesSync(context, { name: 'leapmore_widget' });
@@ -1043,7 +1042,8 @@ export class LeapWidget extends CapacitorPlugin {
     this.registerMethod('update', call => { this.updates = this.updates.then(() => this.store(call, false)); });
     this.registerMethod('clear', call => { this.updates = this.updates.then(() => this.store(call, true)); });
     this.registerMethod('take', call => {
-      const result: WidgetAction = pendingWidget && Date.now() - receivedAt < 300000 ? pendingWidget : {};
+      const age = Date.now() - (pendingWidget?.receivedAt ?? 0);
+      const result: WidgetAction = pendingWidget && age >= 0 && age < 300000 ? pendingWidget : {};
       pendingWidget = undefined;
       call.resolve(result);
     });

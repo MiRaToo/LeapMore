@@ -492,7 +492,7 @@ final class VehicleKeyConnection {
             if (serviceRunning) restoreConnection();
         } catch (Exception ignored) {
             if (request == operation) cancelPending();
-            call.reject("保存未完成，请保留本机记录并重新检查。","delivery_unknown");
+            call.reject("保存未完成，请保留本机记录并重新检查。","key_save_unconfirmed");
         }
     }
 

@@ -372,7 +372,7 @@ final class BackendTransport {
             if ("delivery_unknown".equals(code) && "bluetooth_signature".equals(error.opt("reason")))
                 throw new Failure("bluetooth_signature");
             throw new Failure(code.matches("unauthorized|upstream_auth|forbidden|history_only|vehicle_unavailable|stale_state|" +
-                "pin_locked|pin_unset|pin_rejected|rate_limited|invalid_format|unsupported|delivery_unknown|conflict|expired|bluetooth_address|binding_mismatch") ?
+                "pin_locked|pin_unset|pin_rejected|rate_limited|invalid_format|unsupported|delivery_unknown|conflict|expired|bluetooth_address|bluetooth_not_sent|binding_mismatch") ?
                 code : "unavailable");
         }
     }

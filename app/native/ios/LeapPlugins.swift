@@ -458,15 +458,18 @@ final class LeapWidgetPlugin: CAPPlugin, CAPBridgedPlugin {
             storage?.removeObject(forKey: "quick-review")
             if let at = review["at"] as? Date, (0..<60).contains(Date.now.timeIntervalSince(at)),
                let action = review["action"] as? String, let target = review["target"] as? String {
-                call.resolve(["action": action, "target": target]); return
+                call.resolve(["action": action, "target": target, "receivedAt": at.timeIntervalSince1970 * 1000]); return
             }
         }
-        let action = storage?.string(forKey: "widget-action")
-        let at = storage?.object(forKey: "widget-action-at") as? Date
+        let request = storage?.dictionary(forKey: "widget-action-request")
+        let action = request?["action"] as? String ?? storage?.string(forKey: "widget-action")
+        let at = request?["at"] as? Date ?? storage?.object(forKey: "widget-action-at") as? Date
+        storage?.removeObject(forKey: "widget-action-request")
         storage?.removeObject(forKey: "widget-action")
         storage?.removeObject(forKey: "widget-action-at")
-        if let action, let at, Date.now.timeIntervalSince(at) < 60 { call.resolve(["action": action]) }
-        else { call.resolve() }
+        if let action, let at, (0..<60).contains(Date.now.timeIntervalSince(at)) {
+            call.resolve(["action": action, "receivedAt": at.timeIntervalSince1970 * 1000])
+        } else { call.resolve() }
     }
 
     @objc func takeDemo(_ call: CAPPluginCall) {
@@ -481,6 +484,7 @@ final class LeapWidgetPlugin: CAPPlugin, CAPBridgedPlugin {
         } else { cleared = false }
         storage?.removeObject(forKey: "widget-action")
         storage?.removeObject(forKey: "widget-action-at")
+        storage?.removeObject(forKey: "widget-action-request")
         storage?.removeObject(forKey: "quick-targets")
         storage?.removeObject(forKey: "quick-pending")
         storage?.removeObject(forKey: "quick-review")

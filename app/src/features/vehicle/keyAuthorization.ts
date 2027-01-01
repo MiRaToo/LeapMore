@@ -23,6 +23,7 @@ export interface KeyAuthorizationDriver {
 
 type Approver = {
   bluetoothAuthorization(vehicleId: string, request: ApprovalRequest, signal: AbortSignal): Promise<unknown>;
+  bluetoothStatus?(vehicleId: string, signal: AbortSignal, recovery: boolean): Promise<unknown>;
 };
 
 const ref = (value: unknown): value is string => typeof value === 'string' &&
@@ -170,6 +171,7 @@ export async function authorizePhoneKey(driver: KeyAuthorizationDriver, client: 
   check();
   const end = Math.min(expires, started + 60_000);
   let complete = false;
+  let delivering = false;
   try {
     note?.('binding');
     const local = await waitForKeyStep(signal, end, () => driver.beginAuthorization(target));
@@ -183,6 +185,7 @@ export async function authorizePhoneKey(driver: KeyAuthorizationDriver, client: 
     check();
     if (!receipt(reply, request, started, expires)) throw new Error();
     note?.('delivery');
+    delivering = true;
     const saved = await waitForKeyStep(signal, Math.min(end, reply.expires_at), () =>
       driver.finishAuthorization({ ...target, ...settings, requestId: request.request_id, receiptId: reply.receipt_id,
         grantId: reply.grant_id, validUntil: reply.valid_until }));
@@ -200,12 +203,31 @@ export async function authorizePhoneKey(driver: KeyAuthorizationDriver, client: 
     if (code === 'studio_auth') throw new Error('请在连接设置中更新魔搭令牌。');
     if (code === 'unauthorized') throw new Error('当前配对已失效，请重新配对。');
     if (code === 'bluetooth_address') throw new Error('暂时读不到车辆蓝牙地址，本次没有申请钥匙。请稍后重试。');
+    if (code === 'bluetooth_not_sent' && target.purpose === 'enroll')
+      throw new Error('后端未能连接零跑云，本次钥匙申请未发出。请检查后端网络后再试。');
     if (code === 'rate_limited') throw new Error('请求过于频繁，请稍后再试。');
     if (code === 'binding_mismatch') throw new Error('原钥匙和本次授权不匹配，已保留本机记录。请核对后端登录的子账号。');
     if (code === 'bluetooth_signature')
       throw new Error('云端返回签名校验异常，钥匙签发结果待确认。请先检查本机钥匙和后端记录，勿重复申请。');
-    if (code === 'delivery_unknown' || code === 'activation_invalid')
-      throw new Error('钥匙申请结果待确认。请先检查本机钥匙和后端记录，勿重复申请。');
+    if (code === 'delivery_unknown' || code === 'activation_invalid' || code === 'key_save_unconfirmed') {
+      if (target.purpose === 'continue')
+        throw new Error('原钥匙续用结果待确认，未申请新钥匙。请保留本机数据并重新检查。');
+      const detail = code === 'activation_invalid' ? '本机未能验证下发的授权。' :
+        code === 'key_save_unconfirmed' ? '本机未能确认钥匙已保存。' : '';
+      let status = '钥匙申请结果待确认。';
+      // A receipt can be lost after enrollment. Only inspect this phone's new record.
+      if (delivering && offer.paired && client.bluetoothStatus && vehicle.backendAccess?.keyRecovery === 'manual-v1' &&
+          current() && currentLease(offer, deadline) && eligibleForDelegation(vehicle, target.vehicleId) && vehicle.vin === target.vin) {
+        const latest = await waitForKeyStep(signal, Math.min(end, Date.now() + 4000),
+          step => client.bluetoothStatus!(target.vehicleId, step, true)).then(keyOffer).catch(() => undefined);
+        signal.throwIfAborted();
+        if (current() && latest?.grantId === offer.grantId && latest.recovery && latest.recovery.id !== offer.recovery?.id) {
+          if (latest.recovery.stage === 'submitted') status = '后端已登记申请，云端签发结果待确认。';
+          if (latest.recovery.stage === 'sealed') status = '后端已生成授权，本机接收结果待确认。';
+        }
+      }
+      throw new Error(status + detail + '请先检查本机钥匙和后端记录，勿重复申请。');
+    }
     if (code === 'forbidden' && target.purpose === 'enroll') throw new Error('本机开通未获授权，请检查后端账号和配对权限。');
     if (code === 'conflict') throw new Error('授权正在办理或记录已变化。请稍后重新检查状态，勿重复提交。');
     throw new Error(target.purpose === 'continue' ? '未能核实原钥匙，未申请新钥匙。请重新检查本机授权。' :

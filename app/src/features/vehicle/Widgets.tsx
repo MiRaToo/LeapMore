@@ -12,6 +12,7 @@ import { NativeWidgetPreview, useWidgetLayouts } from './NativeWidgetPreview';
 import { WidgetCarousel } from './WidgetCarousel';
 import { WidgetEditor } from './WidgetEditor';
 import { widgetBridge } from '../../platform/widgets';
+import { markWidgetTiming } from '../../platform/widgetTiming';
 import type { WidgetControlRequest } from '../../platform/widgets';
 import { hasSurfacePin, removeSurfacePin, saveSurfacePin, surfacePinQueryKey, validOperationPin } from '../../platform/operationAuth';
 import type { ControlSurface } from '../../platform/operationAuth';
@@ -315,8 +316,9 @@ export function WidgetAction() {
     if (handled.current || !model.booted || !model.vehicle || !commands.demoControlsReady) return;
     if (model.backendAccessPending || model.live && !model.expired && !model.controlStateReady && model.scenario !== 'offline') return;
     handled.current = true;
+    markWidgetTiming('state-ready');
     navigate('/home', { replace: true });
-    if (commands.command || commands.step) return;
+    if (commands.command || commands.step) { model.setToast('请先完成当前控车操作。'); return; }
     // The launcher promises unlock even if the lock state changed since it was opened.
     if (kind === 'unlock') {
       const blocked = commands.reason('lock');
@@ -327,35 +329,36 @@ export function WidgetAction() {
       return;
     }
     if (intent?.enabled) intent.invoke();
-    else if (intent) model.setToast('当前状态无法执行该控车操作。');
+    else if (intent) model.setToast(commands.reason(intent.id)?.[0] ?? '当前状态无法执行该控车操作。');
   }, [model, commands, kind, intent, navigate]);
-  return <p className="loading">正在打开车辆…</p>;
+  return <p className="loading" role="status">正在读取控车权限与车况…</p>;
 }
 
 export function WidgetControl({ request }: { request: WidgetControlRequest }) {
   const { controls, model, commands } = useWidgetData();
   const intent = controls.find(control => control.id === request.action);
-  const waiting = !model.booted || !commands.demoControlsReady || model.backendAccessPending || model.live && !!model.vehicle && !model.expired &&
-    !model.controlStateReady && model.scenario !== 'offline';
+  const waiting = !model.resumeIssue && (!model.booted || !commands.demoControlsReady || model.backendAccessPending ||
+    model.live && !model.expired && (!model.client || !!model.vehicle && !model.controlStateReady && model.scenario !== 'offline'));
   const [showProgress, setShowProgress] = useState(false);
   useEffect(() => {
     if (!waiting) return;
     const timer = setTimeout(() => setShowProgress(true), 800);
     return () => clearTimeout(timer);
   }, [waiting]);
-  const error = waiting ? '' : model.expired || !model.vehicle ? '请打开 LeapMore 登录并同步车况。' :
+  const error = waiting ? '' : model.resumeIssue ? '请打开 LeapMore 恢复登录和车辆授权。' : model.expired || !model.vehicle ? '请打开 LeapMore 登录并同步车况。' :
     request.vehicle !== widgetVehicle(model) ? '桌面卡片里的车辆已切换，请打开 LeapMore 更新卡片。' :
     !intent?.enabled ? commands.reason(intent?.id ?? 'find')?.[0] ?? '当前状态无法执行该控车操作。' : '';
   const started = useRef(false);
   useEffect(() => {
     if (started.current || waiting || error || !intent) return;
     started.current = true;
+    markWidgetTiming('state-ready');
     intent.invoke();
   }, [waiting, error, intent]);
   if (started.current || !waiting && !error) return commands.step === 'confirmed' ? <PublishWidget /> : null;
   if (waiting && !showProgress) return null;
   return <Sheet title="桌面控车" close={widgetBridge.closeControl} showClose>
-    <p className="confirm-desc" role="status">{error || '正在读取车况…'}</p>
+    <p className="confirm-desc" role="status">{error || (!model.booted || model.live && !model.client ? '正在恢复登录会话…' : '正在读取控车权限与车况…')}</p>
   </Sheet>;
 }
 

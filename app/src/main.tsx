@@ -7,6 +7,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import App from './App';
 import { ModelProvider } from './features/context';
 import { androidWidgetControl } from './platform/widgets';
+import { markWidgetTiming } from './platform/widgetTiming';
 import './theme.css';
 import './app.css';
 import './ui/surfaces.css';
@@ -27,7 +28,10 @@ import './ui/iosMotion.css';
 installIosMotion();
 const queries = new QueryClient({ defaultOptions: { queries: { staleTime: 15_000, refetchOnReconnect: 'always', retry: 1 } } });
 const widgetControl = androidWidgetControl();
-if (widgetControl) document.documentElement.classList.add('widget-control-window');
+if (widgetControl) {
+  markWidgetTiming('launch', Number(new URLSearchParams(location.search).get('receivedAt')) || undefined);
+  document.documentElement.classList.add('widget-control-window');
+}
 createRoot(document.getElementById('root')!).render(
   <QueryClientProvider client={queries}><AppRouter><ModelProvider widgetControl={!!widgetControl}><App widgetControl={widgetControl} /></ModelProvider></AppRouter></QueryClientProvider>,
 );

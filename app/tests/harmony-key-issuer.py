@@ -35,7 +35,10 @@ async def exercise(root):
         return cloud.Prepared(None, "https://example.invalid", (host.client.session.account_id,
                               host.client.session.device_id, vin), base64.b64decode(phone_key))
 
-    async def enroll(_host, _vehicle, prepared):
+    async def enroll(_host, _vehicle, prepared, *, before_send=None, recovery=None):
+        assert recovery is None
+        if before_send is not None:
+            await before_send("center")
         lab.provider.calls.append("enroll")
         return cloud._activation({"code": 0, "data": {"vin": vin, "ecdhPublicKey": args["peer"],
             "passwordCard": "synthetic" * 10, "plainText": "a;b;c;d;e;f", "signResult": "YWJjZA==",

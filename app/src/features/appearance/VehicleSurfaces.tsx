@@ -31,9 +31,9 @@ export function VehicleSurfaces({ view, nightSky }: { view: 'home' | 'appearance
   const schematic = showingTires && (!cameraActive || wheels === null);
   const imported = visual.files.usesModel;
   useEffect(() => {
-    if (atHome) setPaused(false);
-    else setTiresOpen(false);
-  }, [atHome]);
+    if (view !== 'appearance') setPaused(false);
+    if (!atHome) setTiresOpen(false);
+  }, [view, atHome]);
   useLayoutEffect(() => {
     if (!cameraActive) {
       setWheels(undefined);

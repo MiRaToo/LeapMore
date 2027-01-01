@@ -78,6 +78,9 @@ const errors = {
   upstream_auth: '后端登录失效', studio_auth: '魔搭访问受限', unauthorized: '配对失效',
   bluetooth_address: '未取得车辆蓝牙地址', rate_limited: '请求受限', binding_mismatch: '原钥匙或配对不匹配',
   bluetooth_signature: '云端签名校验异常，签发结果待确认',
+  bluetooth_not_sent: '后端未能连接零跑云，钥匙申请未发出',
+  activation_invalid: '本机未能验证下发的授权',
+  key_save_unconfirmed: '本机未能确认钥匙已保存',
   delivery_unknown: '申请结果待确认', conflict: '存在其他申请或已有钥匙', expired: '授权已过期',
   forbidden: '授权不足', timeout: '等待超时', unavailable: '服务不可用',
 };

@@ -5,6 +5,7 @@ import android.content.SharedPreferences;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
+import android.util.Log;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebView;
@@ -33,6 +34,8 @@ final class DirectQuickControl {
     private String enteredPin;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final long deadline = SystemClock.elapsedRealtime() + 30000;
+    private final long startedAt = SystemClock.elapsedRealtime();
+    private long workerReadyAt;
     private final Runnable timeout = () -> complete("操作超时，请查看车况", "");
     private WebView runtime;
     private volatile boolean finished;
@@ -53,20 +56,20 @@ final class DirectQuickControl {
     }
 
     static void run(Context context, VehicleTile.Action action, String id, String approval, String pin, Consumer<String> notify) {
-        run(context, action.key, null, id, approval, pin, (message, effect) -> notify.accept(message));
+        run(context, action.key, null, id, approval, pin, () -> {}, (message, effect) -> notify.accept(message));
     }
 
-    static void runWidget(Context context, String action, String slot, String id, BiConsumer<String, String> notify) {
-        run(context, action, slot, id, "", "", notify);
+    static void runWidget(Context context, String action, String slot, String id, Runnable started, BiConsumer<String, String> notify) {
+        run(context, action, slot, id, "", "", started, notify);
     }
 
     private static void run(Context context, String action, String slot, String id, String approval, String pin,
-                            BiConsumer<String, String> notify) {
+                            Runnable started, BiConsumer<String, String> notify) {
         try {
             QuickAccess access = new QuickAccess(id, slot != null, "prepare".equals(action) || "prepare-2".equals(action));
             String vehicle = new JSONArray().put(access.account).put(access.vin).toString();
             if (!vehiclesInFlight.add(vehicle)) { notify.accept("该车正在执行操作", ""); return; }
-            new DirectQuickControl(context, action, slot, id, vehicle, approval, pin, notify, access).start();
+            new DirectQuickControl(context, action, slot, id, vehicle, approval, pin, notify, access).start(started);
         } catch (Exception ignored) { notify.accept("绑定的车辆无效", ""); }
     }
 
@@ -82,8 +85,9 @@ final class DirectQuickControl {
         }
     }
 
-    private void start() {
+    private void start(Runnable started) {
         try {
+            started.run();
             String script = read(context.getAssets().open("public/native/quick.js"));
             runtime = new WebView(context);
             runtime.getSettings().setJavaScriptEnabled(true);
@@ -95,7 +99,9 @@ final class DirectQuickControl {
             runtime.setWebViewClient(new WebViewClient() {
                 @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) { return true; }
                 @Override public void onPageFinished(WebView view, String url) {
-                    if (!finished) view.evaluateJavascript(script + "\n;LeapDirect.run(" + JSONObject.quote(action) + "," + JSONObject.quote(targetId) + "," + JSONObject.quote(approval) + ");", null);
+                    if (finished || workerReadyAt != 0) return;
+                    workerReadyAt = SystemClock.elapsedRealtime();
+                    view.evaluateJavascript(script + "\n;LeapDirect.run(" + JSONObject.quote(action) + "," + JSONObject.quote(targetId) + "," + JSONObject.quote(approval) + ");", null);
                 }
             });
             main.postDelayed(timeout, 30000);
@@ -215,6 +221,10 @@ final class DirectQuickControl {
             } catch (Exception ignored) { message = "无法保存模拟车况"; }
         }
         finished = true;
+        long finishedAt = SystemClock.elapsedRealtime();
+        Log.i("LeapMoreQuick", (widgetSlot == null ? "tile" : "widget")
+            + " workerReadyMs=" + (workerReadyAt == 0 ? -1 : workerReadyAt - startedAt)
+            + " elapsedMs=" + (finishedAt - startedAt));
         enteredPin = "";
         main.removeCallbacks(timeout);
         vehiclesInFlight.remove(vehicleKey);

@@ -59,6 +59,10 @@ struct WidgetSnapshot: Decodable {
         }
     }
 
+    func mapNeedsBlending(dark: Bool) -> Bool {
+        mapAutoScheme == (dark ? "light" : "dark")
+    }
+
     func visibleFields(size: String) -> [WidgetField] {
         let selected = layouts?[size]?.fields?.compactMap(WidgetField.init(rawValue:))
             ?? (size == "large" ? WidgetField.allCases : [])

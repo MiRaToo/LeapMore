@@ -737,7 +737,7 @@ private final class IOSVehicleKeyConnection: NSObject, @preconcurrency CBCentral
             restoreConnection()
         } catch {
             if finishing === progress { cancelPending() }
-            call.reject("保存未完成，请保留本机记录并重新检查。", "delivery_unknown")
+            call.reject("保存未完成，请保留本机记录并重新检查。", "key_save_unconfirmed")
         }
     }
 

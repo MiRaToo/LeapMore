@@ -13,8 +13,7 @@ struct VehicleActionIntent: AppIntent {
 
     func perform() async throws -> some IntentResult {
         if ["lock", "climate"].contains(action), let prefs = LeapWidgetStorage.defaults {
-            prefs.set(action, forKey: "widget-action")
-            prefs.set(Date.now, forKey: "widget-action-at")
+            prefs.set(["action": action, "at": Date.now], forKey: "widget-action-request")
         }
         return .result()
     }

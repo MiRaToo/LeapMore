@@ -41,7 +41,7 @@ class VehicleBluetooth extends CapacitorPlugin {
     catch (err) {
       const detail = (err as Error).message;
       const code = ['upstream_auth', 'studio_auth', 'unauthorized', 'bluetooth_address', 'rate_limited',
-        'binding_mismatch', 'bluetooth_signature'].includes(detail) ? detail : 'vehicle_key';
+        'binding_mismatch', 'bluetooth_signature', 'bluetooth_not_sent', 'delivery_unknown'].includes(detail) ? detail : 'vehicle_key';
       const message = /^[\u4e00-\u9fff，。]{4,80}$/.test(detail) ? detail : '蓝牙操作未完成，请核对授权并在车旁重试。';
       call.rejectMessage(code, message);
     }

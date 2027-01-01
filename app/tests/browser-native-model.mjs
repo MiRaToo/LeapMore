@@ -34,6 +34,10 @@ async function exercise(platform, id, h5, src, restart, modelParam) {
       if (name !== 'Filesystem') throw Error('Unexpected native request');
       calls.push(op + '/' + path.split('/').pop());
       if (op === 'writeFile') { files.set(path, data); return {}; }
+      if (op === 'rmdir') {
+        for (const file of files.keys()) if (file.startsWith(path + '/')) files.delete(file);
+        return {};
+      }
       if (!files.has(path)) throw Error('No such file or directory');
       if (op === 'getUri') return { uri: 'file:///' + path };
       if (op === 'readFile') return { data: atob(files.get(path)) };
@@ -55,7 +59,11 @@ async function exercise(platform, id, h5, src, restart, modelParam) {
     const entry = nativeModelPath(await modelCacheId(id)) + '/view.html';
     files.delete(entry);
     await prepare(id);
-    return { calls, events, downloads, repaired: files.has(entry) };
+    const repaired = files.has(entry) && downloads === 1;
+    await dropCloud3D(id);
+    const cleared = files.size === 0;
+    await prepare(id);
+    return { calls, events, downloads, repaired, cleared, restored: files.has(entry) };
   }
   if (!restart && !modelParam) return { calls, events, downloads, bytes: await cloud3DCacheBytes() };
   const frame = document.createElement('iframe');
@@ -103,13 +111,15 @@ for (const platform of ['ios', 'android', 'openharmony']) {
     const id = 'native-model-' + crypto.randomUUID();
     const run = restart => tab.run('(' + exercise.toString() + ')(...' + JSON.stringify([platform, id, h5, src, restart]) + ')');
     const first = await run(false);
-    assert.equal(first.downloads, 1);
     if (platform !== 'openharmony') {
+      assert.equal(first.downloads, 2);
+      assert.ok(first.cleared && first.restored);
       assert.ok(first.repaired && first.events.includes('hit'));
       const uri = first.calls.indexOf('getUri/view.html');
       assert.ok(uri > first.calls.indexOf('writeFile/view.html') && uri < first.calls.indexOf('writeFile/manifest.json'));
-      assert.equal(first.calls.filter(call => call === 'getUri/view.html').length, 2);
+      assert.equal(first.calls.filter(call => call === 'getUri/view.html').length, 3);
     } else {
+      assert.equal(first.downloads, 1);
       assert.ok(first.bytes > 0 && !first.calls.some(call => call.startsWith('getUri/')));
       await tab.reload();
       const next = await run(true);

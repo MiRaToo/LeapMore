@@ -105,7 +105,7 @@ try {
       },
     };
     const { clearCloud3DCache, writeModelCache } = await import('/src/data/cloud/modelCache.ts');
-    const client = { cancelQueries: async () => {}, getQueriesData: () => [], removeQueries: () => {} };
+    const client = { cancelQueries: async () => {}, getQueriesData: () => [], resetQueries: async () => {} };
     let finishWrite;
     const writing = writeModelCache(() => new Promise(resolve => { finishWrite = resolve; }).then(() => folders.add('cloud3d-v6')));
     const clearing = clearCloud3DCache(client);

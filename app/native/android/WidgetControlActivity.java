@@ -36,7 +36,7 @@ public class WidgetControlActivity extends BridgeActivity {
             config = new CapConfig.Builder(this)
                 .setHostname(main.getHostname())
                 .setAndroidScheme(main.getAndroidScheme())
-                .setStartPath("/?widget-control=" + action + "&vehicle=" + Uri.encode(vehicle))
+                .setStartPath("/?widget-control=" + action + "&vehicle=" + Uri.encode(vehicle) + "&receivedAt=" + System.currentTimeMillis())
                 .setBackgroundColor("#00000000")
                 .setWebContentsDebuggingEnabled(main.isWebContentsDebuggingEnabled())
                 .setResolveServiceWorkerRequests(false)

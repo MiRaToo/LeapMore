@@ -6,6 +6,7 @@ import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Rect;
+import android.graphics.drawable.GradientDrawable;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.FrameLayout;
@@ -123,6 +124,13 @@ public class WidgetLayoutTest {
         for (String theme : new String[] {"light", "dark"}) {
             for (int[] spec : new int[][] {{2, 156, 156}, {4, 192, 105}, {4, 260, 120}, {4, 322, 156}, {4, 360, 160}, {4, 368, 156}, {6, 230, 230}, {6, 300, 240}, {6, 322, 330}, {6, 368, 330}}) {
                 View view = render(spec[0], spec[1], spec[2], theme, true);
+                boolean dark = theme.equals("dark");
+                GradientDrawable upper = (GradientDrawable) view.findViewById(R.id.widget_panel).getBackground();
+                GradientDrawable lower = (GradientDrawable) view.findViewById(R.id.widget_root).getBackground();
+                assertEquals(context.getColor(dark ? R.color.widget_overview_dark : R.color.widget_overview_light),
+                    upper.getColor().getDefaultColor());
+                assertEquals(context.getColor(dark ? R.color.widget_surface_dark : R.color.widget_surface_light),
+                    lower.getColor().getDefaultColor());
                 assertNull(view.findViewById(R.id.widget_car));
                 TextView range = view.findViewById(R.id.widget_range);
                 assertEquals("195 km", range.getText().toString());

@@ -5,6 +5,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createServer } from 'node:http';
 import { WebSocketServer } from 'ws';
+import { strToU8, zipSync } from 'fflate';
 import { browser, wait } from './cdp.mjs';
 import { autoSwitch, checked, phoneSwitch, sourceIs, supplementSwitch, syncSwitch } from './record-sources.mjs';
 
@@ -155,6 +156,14 @@ function fake(kind, op, input, token) {
     assert.equal(input.vin, vin);
     if (input.pin === '0000') return { result: { verified: true } };
     return error(input.pin === '1111' ? 'pin_locked' : input.pin === '2222' ? 'pin_unset' : 'pin_rejected');
+  }
+  if (op === 'media/packages' && mediaMode === 'model') {
+    const zip = files => Buffer.from(zipSync(files)).toString('base64');
+    return { result: {
+      h5: zip({ 'index.js': strToU8('window.newInit = () => { window.onFirstFrame(); window.onFullCarLoaded(); };') }),
+      src: zip({ 'C10_2026/C10_2026_full_car.fbx': new Uint8Array([42]) }),
+      modelParam: { carType: 'C10', year: 2026 },
+    } };
   }
   if (op === 'media/packages') return mediaMode === 'ready'
     ? { result: { h5: 'AQID', src: 'BAUG', modelParam: { carType: 'C10' } } } : error(mediaMode || 'no_model');
@@ -714,6 +723,21 @@ async function checkPairedMedia(kind) {
   await until(() => count('media/packages') > requests, 'explicit model retry');
   await until(exists('.vehicle-scene .car-image-missing'));
   assert.equal(await b.run(exists('.vehicle-scene img.static3d')), false, 'denied model did not expose the saved picture');
+  mediaMode = 'model';
+  await press('重新加载车模');
+  const ready = '!!document.querySelector(".vehicle-scene iframe") && document.querySelector(".appearance-sheet .pill")?.innerText === "已缓存"';
+  await until(ready, 'paired model loaded');
+  requests = count('media/packages');
+  await press('清理模型缓存');
+  await until(has('已清理下载的车模缓存'));
+  await until(has('车模加载已暂停'));
+  assert.equal(await b.run(exists('.vehicle-scene iframe')), false);
+  assert.equal(count('media/packages'), requests, 'clearing must not immediately redownload');
+  await press('重新加载车模');
+  await until(ready, 'model reloaded after clearing');
+  assert.equal(count('media/packages'), requests + 1);
+  await press('清理模型缓存');
+  await until(has('已清理下载的车模缓存'));
   requests = count('media/packages');
   mediaMode = 'picture_only';
   await press('重新加载车模');
@@ -966,7 +990,7 @@ async function check(kind) {
   assert.equal(await b.run(`document.querySelector('[aria-label="充电上限"]').innerText.includes('80%')`), false, 'remove cached limit on revocation');
   assert.equal(await b.run(`document.querySelector('[aria-label="预约充电"]').disabled`), true);
   await goto('/widgets');
-  await until(has('需要后端授权这部手机控制当前车辆'));
+  await until(exists('[role="switch"][aria-label="小组件免密码控车"][aria-checked="false"]:disabled'));
   await goto('/quick-controls?slot=lock-only');
   await until(has(first.nickname));
   assert.equal(await b.run(`document.querySelector('dialog[open]')?.innerText.includes('${car.nickname}')`), false);

@@ -30,7 +30,7 @@ enum BackendTransport {
     private static let errors: Set<String> = [
         "unauthorized", "upstream_auth", "forbidden", "history_only", "vehicle_unavailable", "stale_state", "pin_rejected", "pin_unset", "pin_locked",
         "rate_limited", "invalid_format", "unsupported", "delivery_unknown", "conflict", "expired",
-        "bluetooth_address", "activation_invalid", "binding_mismatch"
+        "bluetooth_address", "bluetooth_not_sent", "activation_invalid", "binding_mismatch"
     ]
     private static func json(_ raw: String?) -> Object? {
         guard let raw else { return nil }

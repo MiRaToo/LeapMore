@@ -160,8 +160,14 @@ test('Harmony launch mailbox never accepts vehicle targets or arbitrary URLs, an
       return JSON.parse(JSON.stringify(result));
     };
   const url = 'com.leapmore.app://pair#kind=server&url=https%3A%2F%2Ffixture.invalid&code=fixture';
+  const check = (expected: object, since: number) => {
+    const { receivedAt, ...payload } = take();
+    assert.deepEqual(payload, expected);
+    assert.ok(receivedAt >= since && receivedAt <= Date.now());
+  };
+  let since = Date.now();
   acceptWidgetAction('lock', url, 'find');
-  assert.deepEqual(take(), { invitation: url });
+  check({ invitation: url }, since);
   assert.deepEqual(take(), {});
   for (const malformed of [
     url + 'a'.repeat(4096),
@@ -171,10 +177,11 @@ test('Harmony launch mailbox never accepts vehicle targets or arbitrary URLs, an
     acceptWidgetAction('lock', malformed);
     assert.deepEqual(take(), {});
   }
+  since = Date.now();
   acceptWidgetAction(undefined, undefined, 'find');
-  assert.deepEqual(take(), { slot: 'find' });
+  check({ slot: 'find' }, since);
   acceptWidgetAction('location');
-  assert.deepEqual(take(), { action: 'location' });
+  check({ action: 'location' }, since);
   acceptWidgetAction('unlock');
   assert.deepEqual(take(), {});
   const settings = new (ark('LeapNative', common).LeapSettings)({});

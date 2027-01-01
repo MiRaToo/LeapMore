@@ -300,7 +300,7 @@ export function useVehicleVisual(paused = false, visible = true, diagnostic = fa
     source: usesPhoto ? 'imported' as const : source, setSource, manifestKey, files, setPaint,
     setMarket: (next: MarketSelection) => setMarketByVehicle(previous => ({ ...previous, [pictureKey]: next })),
     paint, colors, picture, failPicture, retryPicture, pictureNote, canRetryPicture: !fetchingPhoto && (readOfficial || source === 'market' && !!market?.image), cloud, visible, autoPicture, fetchingPhoto,
-    cacheId, mediaDenied, noModel, retryingModel, allowPreview, phase, setPhase, fallback, canRetryModel: read3D && !diagnostic,
+    cacheId, paused, mediaDenied, noModel, retryingModel, allowPreview, phase, setPhase, fallback, canRetryModel: read3D && !diagnostic,
     retryModel,
     modelRetryFailed: matchingRetry && modelRetry.isError,
     reviewC10, pose, motionLevel, plate, setPlate,
@@ -619,7 +619,8 @@ export function VehicleModel({ visual, home = false, editingWrap = false, onStat
     {(status === 'missing' || status === 'unavailable') && <div className="car-image-missing">
       <Icon name="car" size={48} />
       <span className="tiny" role="status">{files.usesModel ? '本机车模无法显示，请重新导入或切回自动获取' :
-        visual.mediaDenied ? '后端未授权车图和媒体' : visual.modelRetryFailed ? '无法重新加载车模' :
+        visual.mediaDenied ? '后端未授权车图和媒体' : visual.paused ? '车模加载已暂停，可在高级设置中重新加载' :
+        visual.modelRetryFailed ? '无法重新加载车模' :
         status === 'missing' ? '零跑云暂未提供车模素材' : '3D 车模暂不可用'}</span>
       {visual.canRetryModel && <button className="link" onClick={visual.retryModel}>重新加载车模</button>}
     </div>}

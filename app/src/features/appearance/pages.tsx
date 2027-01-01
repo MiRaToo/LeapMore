@@ -49,7 +49,12 @@ export function AppearancePage({ active, show, setShow, visual, setPaused, model
   const clearModel = useMutation({
     mutationFn: () => clearCloud3DCache(qc, { id: visual.cacheId, scope: m.cloudKey }),
     onMutate: () => setPaused(true),
+    onError: () => setPaused(false),
   });
+  function reloadModel() {
+    clearModel.reset();
+    setPaused(false);
+  }
   const status = clearModel.isError ? '车模缓存未能完全清理，请重试。' : clearModel.isSuccess ?
     clearModel.data ? '已清理下载的车模缓存。' : '没有可清理的车模缓存。' : '';
   const rendering = modelStatus === 'full';
@@ -104,7 +109,7 @@ export function AppearancePage({ active, show, setShow, visual, setPaused, model
     {show === 'settings' && <>
       <div className="c3d-sec appearance-choice"><div className="c3d-sec-h">显示模式</div>
         <Seg options={[[ '3d', '3D 车模'], ['2d', '2D 车图']]} current={mode}
-          choose={next => { setPaused(false); setMode(next); }} label="显示模式" /></div>
+          choose={next => { if (!clearModel.isPending) { reloadModel(); setMode(next); } }} label="显示模式" /></div>
       <div className="c3d-sec appearance-choice">
         <label className="c3d-sec-h" htmlFor="vehicle-scale">缩放比例</label>
         <div className="vehicle-scale">
@@ -147,7 +152,9 @@ export function AppearancePage({ active, show, setShow, visual, setPaused, model
       </>}
       <div className="appearance-advanced">
         <div className="c3d-sec-h">高级设置</div>
-        <AppearanceFiles key={files.key + mode} visual={visual} activate={() => setPaused(false)} />
+        <AppearanceFiles key={files.key + mode} visual={visual} activate={reloadModel} />
+        {show3DSettings && clearModel.isSuccess && !files.usesModel && !visual.mediaDenied &&
+          <button className="link" onClick={reloadModel}>重新加载车模</button>}
         {show3DSettings && !files.usesModel && (cloud.data || clearModel.isPending || clearModel.isError) && <button className="link" disabled={clearModel.isPending}
           onClick={() => clearModel.mutate()}>{clearModel.isPending ? '正在清理…' : '清理模型缓存'}</button>}
       </div>

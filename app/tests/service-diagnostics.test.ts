@@ -25,6 +25,17 @@ test('a pending phone key records only the known outcome field, never a backend 
   }
 });
 
+test('phone enrollment reports only the two known service routes', () => {
+  for (const [route, label] of [['center', '车辆区域服务'], ['gateway', '零跑公共网关'], [secret, '']]) {
+    const entry = { ...remote.recent[0], purpose: 'enroll', stage: 'issue', result: 'delivery_unknown', route };
+    const report = backendReport({ ...remote, recent: [entry] }, false);
+    const text = diagnosticText(report.fields, []);
+    assert.equal(text.includes('车辆区域服务'), label === '车辆区域服务');
+    assert.equal(text.includes('零跑公共网关'), label === '零跑公共网关');
+    assert.ok(!text.includes(secret));
+  }
+});
+
 test('synced diagnostics show authorized timing, not server-provided strings or sensitive fields', () => {
   const report = backendReport(remote, false);
   assert.equal(report.fields['service.reportLagSeconds'], '12');

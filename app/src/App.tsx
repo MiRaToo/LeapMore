@@ -35,7 +35,8 @@ import { tabSwipeRouteKey, useTabSwipe } from './ui/useTabSwipe';
 import { Icon } from './ui/Icon';
 import { Sheet, SheetButtons, useNativeBack, useIosEdgeBack } from './ui/components';
 import { widgetBridge } from './platform/widgets';
-import type { WidgetControlRequest } from './platform/widgets';
+import type { WidgetControlRequest, WidgetLaunch } from './platform/widgets';
+import { markWidgetTiming } from './platform/widgetTiming';
 import { deferred, pageLoading } from './ui/deferred';
 
 const settings = () => import('./features/settings/pages');
@@ -82,83 +83,117 @@ function NativeLinks() {
   }, []);
   useEffect(() => {
     if (!Capacitor.isNativePlatform()) return;
-    let receivedWidgetLink = false;
-    let lastUrl = '', lastOpen = 0;
+    const harmony = Capacitor.getPlatform() === 'openharmony';
+    const polls = harmony || Capacitor.getPlatform() === 'ios';
+    let active = true;
+    let receivedLaunch = false;
+    const recent = new Map<string, number>();
     let lastInvitation = '', forgetInvitation = 0;
-    const open = (url: string) => {
-      if (lastInvitation && url === lastInvitation) return;
+    const route = (path: string, receivedAt?: number) => {
+      receivedLaunch = true;
+      if (/^\/(widget|quick)-action\?/.test(path)) markWidgetTiming('launch', receivedAt);
+      latestNavigate.current(path);
+    };
+    const open = (url: string, source: 'event' | 'restore' | 'mailbox', receivedAt?: number) => {
+      if (!active || url === lastInvitation) return;
       if (receiveInvitation(url)) {
         lastInvitation = url;
         window.clearTimeout(forgetInvitation);
         forgetInvitation = window.setTimeout(() => { lastInvitation = ''; }, 1200);
-        receivedWidgetLink = true;
-        latestNavigate.current('/backend');
+        route('/backend');
         return;
       }
       const prefix = 'com.leapmore.app://widget/';
       if (!url.startsWith(prefix)) return;
-      const now = Date.now();
-      if (lastUrl === url && now - lastOpen < 400) return;
-      lastUrl = url;
-      lastOpen = now;
       // Older Android WebViews expose custom-scheme URLs as opaque paths.
       let intent: URL;
       try { intent = new URL('https://widget/' + url.slice(prefix.length)); } catch { return; }
+      const action = intent.searchParams.get('action');
+      const now = performance.now();
+      for (const [key, at] of recent) if (now - at >= 400) recent.delete(key);
+      if (recent.has(url)) return;
+      const openRoute = (path: string) => {
+        recent.set(url, now);
+        route(path, receivedAt);
+      };
       if (intent.pathname === '/quick' || intent.pathname === '/configure') {
-        receivedWidgetLink = true;
         const path = intent.pathname === '/quick' ? '/quick-action' : '/quick-controls';
-        latestNavigate.current(path + intent.search);
+        openRoute(path + intent.search);
         return;
       }
-      const action = intent.searchParams.get('action');
       if (intent.pathname === '/launcher') {
-        receivedWidgetLink = true;
         // iOS getLaunchUrl retains the last URL across WebView reloads.
         const request = intent.searchParams.get('request');
         if (request && /^[\da-f-]{36}$/i.test(request)) {
           if (sessionStorage.getItem('leapmore.launcher.request') === request) return;
           sessionStorage.setItem('leapmore.launcher.request', request);
         }
-        if (action === 'climate') latestNavigate.current('/climate');
-        else if (action === 'walk') latestNavigate.current('/location', { state: { walkToCar: true } });
-        else if (action === 'unlock' || action === 'find') latestNavigate.current('/widget-action?action=' + action);
+        if (action === 'climate') openRoute('/climate');
+        else if (action === 'walk') {
+          recent.set(url, now);
+          receivedLaunch = true;
+          latestNavigate.current('/location', { state: { walkToCar: true } });
+        } else if (action === 'unlock' || action === 'find') openRoute('/widget-action?action=' + action);
         return;
       }
       if (intent.pathname !== '/action') return;
-      receivedWidgetLink = true;
-      if (action === 'location') latestNavigate.current('/location');
-      else if (action && ['lock', 'climate', 'trunk', 'find'].includes(action)) latestNavigate.current('/widget-action?action=' + action);
-      else latestNavigate.current('/home');
+      const control = action && ['lock', 'climate', 'trunk', 'find'].includes(action);
+      if (source !== 'mailbox') {
+        // getLaunchUrl is a cached value. Only remember allowlisted action
+        // names, so a reload cannot replay a consumed URL. Live taps still work.
+        const key = 'leapmore.widget.launch.' + (control || action === 'location' ? action : 'open');
+        if (source === 'restore' && sessionStorage.getItem(key)) return;
+        sessionStorage.setItem(key, '1');
+      }
+      if (action === 'location') openRoute('/location');
+      else if (control) openRoute('/widget-action?action=' + action);
+      else openRoute('/home');
     };
-    let stopPolling = () => {};
-    if (['openharmony', 'ios'].includes(Capacitor.getPlatform())) {
-      let running = false;
-      const take = () => {
-        if (document.hidden || running) return;
-        running = true;
-        void widgetBridge.take().then(({ action, target, invitation, slot }) => {
-          if (invitation) {
-            if (invitation.startsWith('com.leapmore.app://pair#')) open(invitation);
-          } else if (slot) {
-            const path = launcherShortcutPath(slot);
-            if (path) latestNavigate.current(path);
-          } else if (action && target) open('com.leapmore.app://widget/quick?' + new URLSearchParams({ action, target }));
-          else if (action) open('com.leapmore.app://widget/action?action=' + encodeURIComponent(action));
-        }).catch(() => {}).finally(() => { running = false; });
-      };
-      if (Capacitor.getPlatform() === 'openharmony') take();
-      const timer = setInterval(take, 1250);
-      document.addEventListener('visibilitychange', take);
-      stopPolling = () => { window.clearTimeout(forgetInvitation); clearInterval(timer); document.removeEventListener('visibilitychange', take); };
+    let pending: { event: WidgetLaunch; expiresAt: number } | undefined;
+    let running = false;
+    function deliver({ action, target, invitation, slot, receivedAt }: WidgetLaunch) {
+      if (invitation) {
+        if (invitation.startsWith('com.leapmore.app://pair#')) open(invitation, 'mailbox');
+      } else if (slot) {
+        const path = launcherShortcutPath(slot);
+        if (path) route(path, receivedAt);
+      } else if (action && target) open('com.leapmore.app://widget/quick?' + new URLSearchParams({ action, target }), 'mailbox', receivedAt);
+      else if (action) open('com.leapmore.app://widget/action?action=' + encodeURIComponent(action), 'mailbox', receivedAt);
     }
-    if (Capacitor.getPlatform() === 'openharmony') return stopPolling;
-    const listener = NativeApp.addListener('appUrlOpen', e => open(e.url));
-    // A cold start can arrive before this listener, including when another plugin listener registered first.
-    let active = true;
-    void listener.then(() => NativeApp.getLaunchUrl()).then(event => {
-      if (active && !receivedWidgetLink && event?.url) open(event.url);
+    const take = () => {
+      if (!active || document.hidden || running) return;
+      if (pending) {
+        const next = pending;
+        pending = undefined;
+        if (Date.now() < next.expiresAt) { deliver(next.event); return; }
+      }
+      running = true;
+      void widgetBridge.take().then(event => {
+        if (!active || !(event.action || event.invitation || event.slot)) return;
+        if (document.hidden) pending = { event, expiresAt: (event.receivedAt ?? Date.now()) + (harmony ? 300_000 : 60_000) };
+        else deliver(event);
+      }).catch(() => {}).finally(() => { running = false; });
+    };
+    const listener = harmony ? undefined : NativeApp.addListener('appUrlOpen', event => open(event.url, 'event'));
+    // Register the listener before the cold-start fallback. A fresh URL or
+    // mailbox route takes priority over a cached launch URL.
+    if (listener) void listener.catch(() => {}).then(() => active ? NativeApp.getLaunchUrl() : undefined).then(event => {
+      if (!receivedLaunch && event?.url) open(event.url, 'restore');
     }).catch(() => {});
-    return () => { active = false; stopPolling(); void listener.then(x => x.remove()).catch(() => {}); };
+    const stopFocus = polls ? focusManager.subscribe(focused => { if (focused) take(); }) : undefined;
+    const timer = polls ? window.setInterval(take, 1250) : undefined;
+    if (polls) {
+      document.addEventListener('visibilitychange', take);
+      take();
+    }
+    return () => {
+      active = false;
+      window.clearTimeout(forgetInvitation);
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', take);
+      stopFocus?.();
+      void listener?.then(x => x.remove()).catch(() => {});
+    };
   }, []);
   return null;
 }
@@ -320,7 +355,7 @@ function Screen() {
       </div> : !m.booted ? <Routes>
         <Route path="/trips/:id" element={<TripDetail restoringSession />} />
         <Route path="/charges/:id" element={<ChargeDetail restoringSession />} />
-        <Route path="*" element={<p className="loading">正在读取会话…</p>} />
+        <Route path="*" element={<p className="loading" role="status">正在读取会话…</p>} />
       </Routes> :
       staleLogin ? <Navigate to="/home" replace /> :
       !m.mode && !publicRoutes.includes(path) && !preview ? <Navigate to="/welcome" replace /> :

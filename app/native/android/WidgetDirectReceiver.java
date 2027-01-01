@@ -55,8 +55,10 @@ public final class WidgetDirectReceiver extends BroadcastReceiver {
         SharedPreferences prefs = LeapWidgetPlugin.storage(context);
         long at = prefs.getLong("at", 0);
         PendingResult pending = goAsync();
-        DirectQuickControl.runWidget(context, action, slot, target, (message, effect) -> {
+        Toast progress = Toast.makeText(context, "正在处理桌面控车…", Toast.LENGTH_SHORT);
+        DirectQuickControl.runWidget(context, action, slot, target, progress::show, (message, effect) -> {
             try {
+                progress.cancel();
                 Toast.makeText(context, message, Toast.LENGTH_SHORT).show();
                 if (at != prefs.getLong("at", 0) || !canRun(context, slot, action, target)) return;
                 JSONObject next = snapshot(prefs);

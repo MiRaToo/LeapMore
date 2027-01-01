@@ -17,7 +17,7 @@ interface HARequest { device_token: string; params: Record<string, Object>; }
 interface HACredentials { origin: string; access: string; refresh?: string; client?: string; expiresAt?: number; }
 interface HARefresh { access_token: string; refresh_token?: string; expires_in: number; }
 interface ResponseBody { status: number; body: string; }
-interface ReplyError { code: string; }
+interface ReplyError { code: string; reason?: string; }
 interface Envelope { result?: Object; error?: ReplyError; }
 interface SelectedState {
   vehicleId: string; vin?: string; updatedAt: number; receivedAt?: number; reportedAt?: number; recordingFallbackAt?: number;
@@ -265,10 +265,11 @@ export async function sendBackend(raw: string, target: string[], session: string
     if (lan && (Object.keys(reply).length !== 1 || (reply.result === undefined && typeof reply.error?.code !== 'string')))
       return unavailable;
     if (reply.error) {
-      const code = reply.error.code;
+      const code = purpose === 'key' && reply.error.code === 'delivery_unknown' && reply.error.reason === 'bluetooth_signature'
+        ? 'bluetooth_signature' : reply.error.code;
       if (typeof code !== 'string' || !['unauthorized', 'forbidden', 'history_only', 'vehicle_unavailable', 'upstream_auth', 'stale_state',
         'expired', 'pin_rejected', 'pin_unset', 'pin_locked', 'rate_limited', 'conflict', 'unsupported', 'invalid_format',
-        'binding_mismatch', 'bluetooth_signature', 'bluetooth_address'].includes(code)) return '';
+        'binding_mismatch', 'bluetooth_signature', 'bluetooth_address', 'bluetooth_not_sent', 'delivery_unknown'].includes(code)) return '';
       const error: Envelope = { error: { code: code } };
       return JSON.stringify(error);
     }

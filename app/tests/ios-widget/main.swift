@@ -71,6 +71,11 @@ for mode in ["system", "dark", "light", "system"] {
     }
 }
 precondition(WidgetSnapshot().usesDarkPalette(systemDark: true))
+for dark in [true, false] {
+    precondition(!WidgetSnapshot().mapNeedsBlending(dark: dark))
+    precondition(!WidgetSnapshot(mapAutoScheme: dark ? "dark" : "light").mapNeedsBlending(dark: dark))
+    precondition(WidgetSnapshot(mapAutoScheme: dark ? "light" : "dark").mapNeedsBlending(dark: dark))
+}
 precondition(!WidgetSnapshot(colorScheme: "unknown").usesDarkPalette(systemDark: false))
 print("PASS system and fixed widget palettes, map replacement, feedback and expiry")
 var authorised = chosen.value

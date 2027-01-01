@@ -14,6 +14,7 @@ const results = {
   upstream_unavailable: '云端暂不可用', unavailable: '暂不可用', archive_unavailable: '归档不可用',
   unsupported: '后端暂不支持，请检查版本', delivery_unknown: '结果待确认，请勿重复操作',
   bluetooth_signature: '云端签名校验异常，签发结果待确认',
+  bluetooth_not_sent: '后端未能连接零跑云，钥匙申请未发出',
   bluetooth_address: '未取得车辆蓝牙地址', pairing_scope_required: '缺少钥匙申请权限',
   phone_binding_required: '未登记本机', account_unavailable: '后端登录不可用',
   phone_already_bound: '已有其他手机绑定', device_binding_unverified: '无法核实设备绑定',
@@ -48,6 +49,8 @@ function event(raw: unknown, history: boolean): Event | undefined {
     parts.push(stages[item.stage] + ' ' + (item.ms - previous) + ' ms');
     previous = item.ms;
   }
+  if (raw.kind === 'delivery' && raw.purpose === 'enroll' && (raw.route === 'center' || raw.route === 'gateway'))
+    parts.push(raw.route === 'center' ? '车辆区域服务' : '零跑公共网关');
   if (raw.result === 'bluetooth_signature' && (raw.field === 'code' || raw.field === 'status' || raw.field === 'result'))
     parts.push('异常字段 ' + raw.field);
   const purpose = raw.purpose === 'continue' ? '续用' : raw.purpose === 'enroll' ? '开通' : '';

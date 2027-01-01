@@ -64,7 +64,7 @@ interface WidgetStatus {
 export type WidgetControlRequest = { action: string; vehicle: string };
 type QuickTarget = { id: string; title: string; preset: boolean };
 type QuickCatalog = { targets: QuickTarget[]; tiles: Record<string, QuickTarget> };
-type WidgetLaunch = { action?: string; target?: string; invitation?: string; slot?: string };
+export type WidgetLaunch = { action?: string; target?: string; invitation?: string; slot?: string; receivedAt?: number };
 export type DemoQuickEffect = { action: string; vehicleId: string; preset?: PreparationPreset };
 const plugin = registerPlugin<{
   preview(options: WidgetRender): Promise<WidgetImage>;

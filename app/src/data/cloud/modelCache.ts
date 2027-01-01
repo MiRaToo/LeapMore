@@ -123,14 +123,18 @@ export function dropCloud3D(vehicleId: string) {
   return serializeCleanup(() => removeModelFiles(vehicleId));
 }
 
-export function clearCloud3DCache(client: QueryClient, vehicle?: { id: string; scope: string }) {
-  return serializeCleanup(async () => {
-    const filters = vehicle ? { queryKey: cloud3DQueryKey(vehicle.scope), exact: true } : { queryKey: queryPrefix };
-    await client.cancelQueries(filters);
-    const hadQueryData = client.getQueriesData(filters).some(([, data]) => data !== undefined);
-    client.removeQueries(filters);
-    return await removeModelFiles(vehicle?.id) || hadQueryData;
-  });
+export async function clearCloud3DCache(client: QueryClient, vehicle?: { id: string; scope: string }) {
+  const filters = vehicle ? { queryKey: cloud3DQueryKey(vehicle.scope), exact: true } : { queryKey: queryPrefix };
+  try {
+    return await serializeCleanup(async () => {
+      await client.cancelQueries(filters);
+      const hadQueryData = client.getQueriesData(filters).some(([, data]) => data !== undefined);
+      return await removeModelFiles(vehicle?.id) || hadQueryData;
+    });
+  } finally {
+    // Keep mounted observers attached. A refetch can write files, so release the cleanup lock first.
+    await client.resetQueries(filters);
+  }
 }
 
 // Measure only the cache folders removed by clearCloud3DCache.

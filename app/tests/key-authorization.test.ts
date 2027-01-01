@@ -58,12 +58,62 @@ function setup(purpose: 'enroll' | 'continue' = 'enroll') {
 test('a cloud signature indication keeps the outcome unconfirmed and never sends a second request', async () => {
   for (const [code, message] of [
     ['bluetooth_signature', /签名校验异常.*待确认/], ['delivery_unknown', /待确认.*勿重复申请/],
+    ['bluetooth_not_sent', /申请未发出.*后端网络/],
     ['conflict', /重新检查状态/], ['forbidden', /未获授权/],
   ] as const) {
     const s = setup();
     s.driver.finishAuthorization = async () => { s.calls.push('finish'); throw { code, body: 'private' }; };
     await assert.rejects(s.execute(), message);
     assert.deepEqual(s.calls, ['begin', 'approve', 'finish', 'cancel']);
+  }
+});
+
+test('ambiguous enrollment reads only a matching recovery record, never resubmits', async () => {
+  for (const [stage, code, message] of [
+    ['submitted', 'delivery_unknown', /后端已登记申请.*云端签发结果待确认/],
+    ['sealed', 'activation_invalid', /后端已生成授权.*本机未能验证/],
+    ['sealed', 'key_save_unconfirmed', /后端已生成授权.*未能确认钥匙已保存/],
+    ['unchanged', 'delivery_unknown', /钥匙申请结果待确认。请先检查/],
+    ['mismatch', 'delivery_unknown', /钥匙申请结果待确认。请先检查/],
+    ['unreachable', 'delivery_unknown', /钥匙申请结果待确认。请先检查/],
+  ] as const) {
+    const s = setup();
+    s.vehicle.backendAccess!.keyRecovery = 'manual-v1';
+    s.driver.finishAuthorization = async () => { s.calls.push('finish'); throw { code }; };
+    const recovery = stage === 'unchanged' ? { stage: 'sealed' as const, id: 'f'.repeat(64) } : undefined;
+    const client = { async bluetoothAuthorization(id: string, body: Record<string, unknown>, signal: AbortSignal) {
+      const { recovery_id, ...request } = body;
+      assert.equal(recovery_id, recovery?.id);
+      return s.client.bluetoothAuthorization(id, request, signal);
+    }, async bluetoothStatus(id: string, signal: AbortSignal, recovery: boolean) {
+      s.calls.push(id === car.id && recovery && !signal.aborted ? 'status' : 'invalid');
+      if (stage === 'unreachable') throw Error('offline');
+      return { ...status, delegation: 'paired-android-v1', enrollment: 'unsupported', recovery_id: 'f'.repeat(64),
+        recovery: stage === 'submitted' ? 'submitted' : 'sealed', grant_id: stage === 'mismatch' ? crypto.randomUUID() : offer.grantId };
+    } };
+    await assert.rejects(authorizePhoneKey(s.driver, client, s.vehicle, s.target, s.settings, { ...offer, paired: true, recovery },
+      s.controller.signal, () => true), message);
+    assert.deepEqual(s.calls, ['begin', 'approve', 'finish', 'status', 'cancel']);
+  }
+});
+
+test('continuation, cancellation and failed approvals do not probe enrollment recovery', async () => {
+  for (const phase of ['continue', 'cancel', 'approval']) {
+    const s = setup(phase === 'continue' ? 'continue' : 'enroll');
+    s.vehicle.backendAccess!.keyRecovery = 'manual-v1';
+    const client = { ...s.client, async bluetoothStatus() { s.calls.push('status'); } };
+    if (phase === 'approval') client.bluetoothAuthorization = async () => {
+      s.calls.push('approve');
+      throw { code: 'delivery_unknown' };
+    };
+    s.driver.finishAuthorization = async () => {
+      s.calls.push('finish');
+      if (phase === 'cancel') s.controller.abort();
+      throw { code: 'delivery_unknown' };
+    };
+    await assert.rejects(authorizePhoneKey(s.driver, client, s.vehicle, s.target, s.settings, { ...offer, paired: true },
+      s.controller.signal, () => true), phase === 'continue' ? /未申请新钥匙/ : phase === 'cancel' ? /AbortError/ : /申请结果待确认/);
+    assert.deepEqual(s.calls, phase === 'approval' ? ['begin', 'approve', 'cancel'] : ['begin', 'approve', 'finish', 'cancel']);
   }
 });
 

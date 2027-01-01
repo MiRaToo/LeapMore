@@ -277,7 +277,7 @@ struct CardContent: View {
                     Image(uiImage: map).renderingMode(.original).resizable()
                         .frame(width: map.size.width * scale, height: map.size.height * scale)
                         .offset(x: x - px * scale, y: y - py * scale)
-                        .opacity(dark && item.mapAutoScheme == "light" ? 0.55 : 1)
+                        .opacity(item.mapNeedsBlending(dark: dark) ? 0.55 : 1)
                 } else if example {
                     Image(dark ? "widget_roads_dark" : "widget_roads_light")
                         .renderingMode(.original).resizable().scaledToFill().frame(width: w, height: h)
@@ -506,9 +506,20 @@ struct CardContent: View {
             .background {
                 if !systemStyled && large && item.canLocate == true { mapBackground(mapImage) }
             }
-            .background(color("overview")).clipped()
-            actions.padding(.horizontal, layout.side)
-                .background(systemStyled ? Color.clear : background).layoutPriority(1)
+            .clipped()
+            actions.padding(.horizontal, layout.side).layoutPriority(1)
+        }
+    }
+
+    // Render both bands in one WidgetKit layer so a theme change applies to both.
+    @ViewBuilder private var backdrop: some View {
+        if !systemStyled && item.vehicleName?.isEmpty == false {
+            VStack(spacing: 0) {
+                color("overview")
+                background.frame(height: barHeight)
+            }
+        } else {
+            background
         }
     }
 
@@ -535,14 +546,14 @@ struct CardContent: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         if preview {
             // WidgetKit provides the container shape only inside a real widget.
-            content.background(background)
+            content.background { backdrop }
                 .clipShape(RoundedRectangle(cornerRadius: min(large ? 29 : 26, height * 0.2), style: .continuous))
         } else {
             let widget = content.clipShape(ContainerRelativeShape())
                 .widgetURL(URL(string: "com.leapmore.app://widget/action?action=open"))
             if #available(iOS 17.0, iOSApplicationExtension 17.0, *) {
-                widget.containerBackground(for: .widget) { ContainerRelativeShape().fill(background) }
-            } else { widget.background(background, in: ContainerRelativeShape()) }
+                widget.containerBackground(for: .widget) { backdrop.clipShape(ContainerRelativeShape()) }
+            } else { widget.background { backdrop.clipShape(ContainerRelativeShape()) } }
         }
     }
 }

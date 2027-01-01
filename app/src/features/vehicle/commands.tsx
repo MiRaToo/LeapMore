@@ -1,3 +1,4 @@
+import { markWidgetTiming } from '../../platform/widgetTiming';
 import { freshCommandReport, watchCommandReport } from '../../data/backend/commandFeedback';
 import { shortcutRight } from '../../data/cabin';
 import { backendChargeRight, backendCommandKey } from '../../data/backend/protocol';
@@ -28,7 +29,7 @@ export type Command = { kind: RemoteCommand['kind']; title: string; description?
   stillRequested?: () => boolean; remote?: RemoteCommand; apply?: () => void; onComplete?: () => void };
 type CabinOperation = Extract<RemoteCommand, { kind: 'climate' | 'seat' | 'cabinHeat' }>;
 export type CabinCommand = Command & { kind: CabinOperation['kind']; remote: CabinOperation };
-type Request = Command & { settings?: CabinCommand[]; shortcut?: boolean; directVerification?: boolean };
+type Request = Command & { settings?: CabinCommand[]; shortcut?: boolean; widget?: boolean; directVerification?: boolean };
 type Success = 'confirmed' | 'saved' | 'preheatSaved' | 'preparationSaved';
 const status = {
   sending: '正在发送', accepted: '云端已受理', waiting: '等待车辆确认',
@@ -62,6 +63,7 @@ function useCommandModel(onClose?: () => void) {
   const [pin, setPin] = useState('');
   const [manual, setManual] = useState(false);
   const [verifying, setVerifying] = useState(false);
+  const [checkingReviewAuth, setCheckingReviewAuth] = useState(false);
   const [authNote, setAuthNote] = useState('');
   const { mode, saved: savedPin, biometric: savedBioPin } = auth.data ?? defaultOperationAuth;
   const shortcutAuth = useQuery({ queryKey: surfacePinQueryKey('shortcut', scope),
@@ -69,7 +71,10 @@ function useCommandModel(onClose?: () => void) {
     retry: false, networkMode: 'always' });
   const useSaved = (command?.shortcut ? shortcutAuth.data === true : mode !== 'verify' && savedPin) && !manual;
   const useBiometrics = !command?.shortcut && mode === 'verify' && savedBioPin && !!biometrics.data && !manual;
-  const authLoading = command?.shortcut ? shortcutAuth.isLoading : auth.isLoading;
+  const authLoading = checkingReviewAuth || (command?.shortcut ? shortcutAuth.isLoading : auth.isLoading);
+  useEffect(() => {
+    if (command?.widget || command?.shortcut) markWidgetTiming(step ?? 'review');
+  }, [command, step]);
   const [checking, setChecking] = useState(false);
   const timers = useRef<ReturnType<typeof setTimeout>[]>([]);
   const operation = useRef<AbortController | null>(null);
@@ -98,7 +103,7 @@ function useCommandModel(onClose?: () => void) {
     healthOperation.current?.abort();
     healthOperation.current = null;
     setPendingHealth(null);
-    clear(); setCommand(null); setStep(null); setPin(''); setChecking(false); setVerifying(false);
+    clear(); setCheckingReviewAuth(false); setCommand(null); setStep(null); setPin(''); setChecking(false); setVerifying(false);
   }, [scope, vehicle, model.mode, model.expired]);
 
   function reason(kind?: Command['kind'], remote?: RemoteCommand) {
@@ -162,6 +167,7 @@ function useCommandModel(onClose?: () => void) {
     setChecking(false);
     setStep(null);
     if (quickLink) { setCommand({ ...next, shortcut: true }); return; }
+    if (widgetLink || onClose) next = { ...next, widget: true };
     const directTemperature = !onClose && !widgetLink && temperatureOnly(next);
     if (latest.current.simulated || !scope) {
       setCommand(next);
@@ -171,11 +177,16 @@ function useCommandModel(onClose?: () => void) {
 
     const controller = new AbortController();
     operation.current = controller;
+    if (next.widget) {
+      setCommand(next);
+      setCheckingReviewAuth(true);
+    }
     // Another app window may have changed this vehicle's preference since it was opened.
     const prefs = await qc.fetchQuery({ queryKey: operationAuthKey(scope), queryFn: () => operationAuth(scope),
       staleTime: 0, retry: false, networkMode: 'always' }).catch(() => null);
     if (controller.signal.aborted || !sameVehicle()) return;
     if (next.stillRequested && !next.stillRequested()) { close(); return; }
+    setCheckingReviewAuth(false);
     // Only a deliberate in-app action can immediately request biometrics.
     // Keep external links and automatic parking reminders on the review path.
     const inApp = !onClose && !widgetLink && !(next.kind === 'sentry' && next.stillRequested);
@@ -200,7 +211,7 @@ function useCommandModel(onClose?: () => void) {
       operation.current = null;
     }
   }
-  function close() { clear(); setPin(''); setStep(null); setCommand(null); setVerifying(false); onClose?.(); }
+  function close() { clear(); setCheckingReviewAuth(false); setPin(''); setStep(null); setCommand(null); setVerifying(false); onClose?.(); }
   const after = (delay: number, action: () => void) => timers.current.push(setTimeout(action, delay));
   function complete(next: Command, step: Success) {
     next.onComplete?.();
@@ -668,10 +679,10 @@ export function CommandProvider({ children, onClose }: { children: ReactNode; on
       {model.backendClient && model.scenario === 'stale' && <p className="confirm-desc">
         车辆上报有延迟。后端会在发送前自动查询车况，条件不符时不会下发。
       </p>}
-      {!model.simulated && run.useBiometrics && <button type="button" className="link command-password-entry" disabled={run.verifying}
+      {!model.simulated && run.useBiometrics && <button type="button" className="link command-password-entry" disabled={run.verifying || run.loadingAuth}
         onClick={run.showPassword}>输入密码</button>}
       {!model.simulated && <>
-        {run.loadingAuth ? <p className="confirm-desc">读取本机控车设置…</p> :
+        {run.loadingAuth ? <p className="confirm-desc" role="status">读取本机控车设置…</p> :
           run.useBiometrics || run.useSaved ? null :
             <><div className="field command-pin"><input ref={pinInput} type="password" inputMode="numeric" autoComplete="off"
               maxLength={6} aria-label="零跑操作密码" placeholder="输入零跑操作密码" value={run.pin}
@@ -681,7 +692,7 @@ export function CommandProvider({ children, onClose }: { children: ReactNode; on
       </>}
       {!model.simulated && run.useBiometrics ? <div className="confirm-btns">
         <button type="button" className="btn ghost" onClick={close}>取消</button>
-        <button type="button" className="btn accent" disabled={run.verifying} onClick={() => send('biometrics')}>
+        <button type="button" className="btn accent" disabled={run.verifying || run.loadingAuth} onClick={() => send('biometrics')}>
           <Icon name="fingerprint" size={17} />{run.verifying ? '验证中…' : '指纹或面容解锁'}
         </button>
       </div> : <SheetButtons cancel={close} action={() => send()} label={run.verifying ? '验证中…' : verifyTemperature || passwordPrompt ? '验证并发送' : '确认发送'}

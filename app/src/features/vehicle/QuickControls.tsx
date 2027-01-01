@@ -7,6 +7,7 @@ import { Row, Section, Sheet } from '../../ui/components';
 import { permitsCommand, preparationContent, allowsPreparationContent } from '../../data/cloud/preparation';
 import { readSetting, saveSetting } from '../../data/localDatabase';
 import { widgetBridge } from '../../platform/widgets';
+import { markWidgetTiming } from '../../platform/widgetTiming';
 import { Capacitor } from '@capacitor/core';
 import { SettingsPage } from '../settings/SettingsPage';
 import { applyRecordingShortcut, usePendingRecordingShortcut } from '../../platform/iosTrip';
@@ -223,7 +224,7 @@ export function QuickAction() {
     staleTime: Infinity, gcTime: 0, retry: false, refetchOnWindowFocus: false, networkMode: 'always',
   });
   useEffect(() => {
-    if (handled.current || !m.booted || m.backendAccessPending) return;
+    if (handled.current || !m.booted || m.backendAccessPending || !c.demoControlsReady || m.live && !m.expired && !m.client) return;
     function finish(note?: string) {
       handled.current = true;
       if (note) m.setToast(note);
@@ -235,6 +236,7 @@ export function QuickAction() {
     if (m.live && !m.controlStateReady && m.scenario !== 'offline') return;
     if (checkPower && report.isPending) return;
     if (checkPower && !report.data) { finish('无法读取绑定车辆的车况，请稍后重试。'); return; }
+    markWidgetTiming('state-ready');
     const recent = m.simulated || (report.data?.vehicleId === m.vehicleId &&
       Date.now() - (report.data?.reportedAt ?? report.data?.updatedAt ?? 0) < 90_000);
     const selectedClimate = quickClimatePreset(slot);
@@ -261,5 +263,5 @@ export function QuickAction() {
     }
     finish();
   }, [m, c, car, preset, slot, navigate, checkPower, report.data, report.isPending]);
-  return <p className="loading">正在读取绑定车辆…</p>;
+  return <p className="loading" role="status">正在读取绑定车辆与控车权限…</p>;
 }
