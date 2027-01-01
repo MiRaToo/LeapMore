@@ -1,21 +1,21 @@
 {
-  "tag": "v0.2.5",
-  "notes": "# LeapMore 0.2.5（Build 43）\r\n\r\n- **车辆外观**　2D 车图和 3D 车模支持 70%～120% 缩放。每辆车分别记住两种比例，首页同步显示。\r\n- **桌面小组件**　修复鸿蒙卡片文字、图标缺失和布局异。\r\n- **鸿蒙页面**　修复页面上下留白，以及「统计」和「我的」切换时底部内容闪现的问题。\r\n\r\n更新后打开一次 App，让桌面小组件同步配色。",
+  "tag": "v0.2.6",
+  "notes": "# LeapMore 0.2.6（Build 44）\n\n- **桌面小组件**　修复点击偶尔无响应的问题。加快从小组件唤起 App 后读取操作的速度，等待车况和权限时显示进度，暂时无法操作时提示原因。解锁等操作保留原有安全确认。\n- **iOS 小组件**　改善深浅色切换时的配色异常，保留车况区和按钮区的上下分区。\n- **3D 车模**　修复清理缓存后无法重新加载的问题。在「车辆外观」的「高级设置」中新增「重新加载车模」入口。\n- **蓝牙钥匙**　优化申请状态检查，区分申请未发出、云端签发待确认和手机接收待确认。部分提示需配合 LeapToHA 0.4.4。\n\n更新后请打开一次 App，同步桌面小组件。若钥匙申请结果仍待确认，请先检查本机钥匙和后端记录，避免重复申请。",
   "packages": {
     "android": {
-      "name": "LeapMore-v0.2.5-android.apk",
-      "buildNumber": 43,
-      "revision": "93fc805b8fd9757b"
+      "name": "LeapMore-v0.2.6-android.apk",
+      "buildNumber": 44,
+      "revision": "5e2d9b971c277d1d"
     },
     "openharmony": {
-      "name": "LeapMore-v0.2.5-harmonyos-unsigned.hap",
-      "buildNumber": 43,
-      "revision": "6ae238d36c68e6a0"
+      "name": "LeapMore-v0.2.6-harmonyos-unsigned.hap",
+      "buildNumber": 44,
+      "revision": "0f5384bbc7a9d832"
     },
     "ios": {
-      "name": "LeapMore-v0.2.5-ios.ipa",
-      "buildNumber": 43,
-      "revision": "256c52dd9429b52d"
+      "name": "LeapMore-v0.2.6-ios.ipa",
+      "buildNumber": 44,
+      "revision": "e519f766b5a6e0ce"
     }
   }
 }
