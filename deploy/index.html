@@ -108,7 +108,7 @@
             <p>打开飞牛<strong>「系统设置 → SSH」</strong>，启用 SSH 并记下端口。首位管理员默认有权限，其他管理员可查看<a href="https://help.fnnas.com/articles/v1/contact/user-role" target="_blank" rel="noopener noreferrer">飞牛的 SSH 权限说明</a>。只在可信内网操作，无需在路由器上开放端口。</p>
             <h3>在电脑上连接</h3>
             <p>Windows 打开 PowerShell，Mac 打开「终端」。把示例中的 <code>22</code>、<code>admin</code> 和 IP 换成自己的 SSH 端口、飞牛用户名和 NAS 地址。</p>
-            <div class="commands"><code>ssh -p 22 admin@192.168.1.20</code><button type="button" data-copy>复制示例</button></div>
+            <div class="commands"><code>ssh -p 22 -l admin 192.168.1.20</code><button type="button" data-copy>复制示例</button></div>
             <p>首次连接先核对主机指纹，再输入 <code>yes</code>。按提示输入飞牛账号密码，输入时屏幕不显示字符，按回车确认。</p>
             <h3>在 NAS 上检查环境</h3>
             <p>登录后，在同一窗口逐行执行。把第一行换成上一步记下的文件夹路径。遇到 <code>sudo</code> 提示时输入飞牛管理员密码。</p>
